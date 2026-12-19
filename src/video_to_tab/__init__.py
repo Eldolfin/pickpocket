@@ -4,6 +4,7 @@ from pathlib import Path
 from .download import download
 from .frames import extract_pages
 from .ocr import read_pages
+from .typst import compile_pdf, slug, song_meta, to_typst
 
 
 def main() -> None:
@@ -23,7 +24,11 @@ def main() -> None:
         print(f"  #{p.index:<3} {p.start:7.1f}s - {p.end:7.1f}s")
     print(f"Contact sheet: {work / 'contact_sheet.jpg'}")
 
-    bars = read_pages(pages, work)
-    missing = sorted(set(range(1, max(bars) + 1)) - set(bars)) if bars else []
-    print(f"Read {len(bars)} bars -> {work / 'bars.txt'}" + (f" (missing: {missing})" if missing else ""))
-    print(f"OCR check sheet: {work / 'ocr_sheet.jpg'}")
+    text = read_pages(pages, work)
+    print(f"Tab text -> {work / 'tab.txt'}  (OCR check sheet: {work / 'ocr_sheet.jpg'})")
+
+    title, music, arranged = song_meta(video.title, video.uploader)
+    typ = work / f"{slug(title)}.typ"
+    typ.write_text(to_typst(text, title, music, arranged))
+    print(f"Typst -> {typ}")
+    print(f"PDF -> {compile_pdf(typ)}")

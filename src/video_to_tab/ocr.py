@@ -19,8 +19,8 @@ from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
-import pytesseract
 
+from . import tess
 from .frames import ink_mask
 
 LINE_THRESHOLD = 200  # staff lines are thin antialiased grey
@@ -60,6 +60,9 @@ class Bar:
     x1: int
     events: list[Event] = field(default_factory=list)
     chords: list[tuple[float, str]] = field(default_factory=list)  # (x, name)
+    repeat_start: bool = False
+    repeat_end: bool = False
+    repeat_count: int = 2  # times played, for a bar ending a repeat
 
 
 @dataclass
@@ -102,7 +105,8 @@ def find_staff_lines(gray: np.ndarray) -> list[float]:
     return best
 
 
-def find_barlines(gray: np.ndarray, lines: list[float]) -> list[int]:
+def find_barlines(gray: np.ndarray, lines: list[float]) -> list[tuple[int, int]]:
+    """Barlines as (x0, x1) column extents (thick/double barlines are one extent)."""
     top, bot = int(lines[0]), int(round(lines[-1]))
     band = gray[top : bot + 1] < 170
     cols = band.mean(axis=0) > 0.95
@@ -115,7 +119,22 @@ def find_barlines(gray: np.ndarray, lines: list[float]) -> list[int]:
             xs[-1].append(int(x))
         else:
             xs.append([int(x)])
-    return [int(np.mean(g)) for g in xs]
+    return [(g[0], g[-1]) for g in xs]
+
+
+def repeat_marks(gray: np.ndarray, lines: list[float], extent: tuple[int, int]) -> tuple[bool, bool]:
+    """(ends a repeat ':|', starts a repeat '|:') for a barline. Repeat barlines are thick,
+    with two dots in the middle spaces of the staff on the repeated side."""
+    x0, x1 = extent
+    if x1 - x0 < 6 or len(lines) < 5:
+        return False, False
+    s = float(np.median(np.diff(lines)))
+    dot_rows = [(lines[1] + lines[2]) / 2, (lines[-3] + lines[-2]) / 2]
+
+    def dots(a: int, b: int) -> bool:
+        return all((gray[int(y - 4) : int(y + 5), max(0, a) : b] < 150).sum() >= 15 for y in dot_rows)
+
+    return dots(int(x0 - 0.9 * s), x0 - 2), dots(x1 + 3, int(x1 + 0.9 * s))
 
 
 def _erase_lines(ink: np.ndarray, spacing: float) -> np.ndarray:
@@ -148,8 +167,7 @@ def _tess(crop: np.ndarray, whitelist: str, psm: int, scale: float = 3) -> str:
     crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
     _, crop = cv2.threshold(crop, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     crop = cv2.copyMakeBorder(crop, 30, 30, 30, 30, cv2.BORDER_CONSTANT, value=255)
-    cfg = f"--psm {psm} -c tessedit_char_whitelist={whitelist}"
-    return pytesseract.image_to_string(crop, config=cfg).strip()
+    return tess.ocr(crop, psm, whitelist)
 
 
 def _crop(gray: np.ndarray, box: tuple[int, int, int, int], pad: int = 4) -> np.ndarray:
@@ -171,7 +189,9 @@ def analyse_strip(img_bgr: np.ndarray) -> StripTab:
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     lines = find_staff_lines(gray)
     s = float(np.median(np.diff(lines)))
-    barlines = find_barlines(gray, lines)
+    extents = find_barlines(gray, lines)
+    barlines = [(a + b) // 2 for a, b in extents]
+    marks = [repeat_marks(gray, lines, e) for e in extents]
 
     ink = ink_mask(img_bgr, INK_THRESHOLD).astype(np.uint8)
     clean = _erase_lines(ink, s)
@@ -201,7 +221,10 @@ def analyse_strip(img_bgr: np.ndarray) -> StripTab:
         )
 
     # --- bars + bar numbers (small grey digits above the top line, around each barline)
-    bars = [Bar(None, barlines[i], barlines[i + 1]) for i in range(len(barlines) - 1)]
+    bars = [
+        Bar(None, barlines[i], barlines[i + 1], repeat_start=marks[i][1], repeat_end=marks[i + 1][0])
+        for i in range(len(barlines) - 1)
+    ]
     num_y0, num_y1 = int(lines[0] - 1.6 * s), int(lines[0] - 0.3 * s)
     num_ink = clean[num_y0:num_y1]
     n, _, nstats, _ = cv2.connectedComponentsWithStats(num_ink, connectivity=8)
@@ -337,6 +360,10 @@ def bar_to_text(bar: Bar) -> str:
         if chords and chords[0][0] < ev.x + 10:
             prefix = f"@{chords.pop(0)[1]} "
         out.append(prefix + event_to_dsl(ev))
+    if bar.repeat_start:
+        out.insert(0, "|:")
+    if bar.repeat_end:
+        out.append(f":|x{bar.repeat_count}")
     return " ".join(out)
 
 
@@ -377,17 +404,26 @@ def debug_overlay(img_bgr: np.ndarray, tab: StripTab) -> np.ndarray:
 
 def merge_bars(tabs: list[StripTab]) -> tuple[dict[int, Bar], list[tuple[int, int]]]:
     """Merge pages by bar number (first reading wins). Repeated pages double as a
-    consistency check: returns (bars, [(bar number, page position) that disagree])."""
+    consistency check: returns (bars, [(bar number, page position) that disagree]).
+    A repeat's play count is how many times the video shows its first bar."""
     merged: dict[int, Bar] = {}
+    shown: Counter[int] = Counter()
     conflicts = []
     for i, tab in enumerate(tabs):
         for bar in tab.bars:
             if bar.number is None:
                 continue
+            shown[bar.number] += 1
             if bar.number not in merged:
                 merged[bar.number] = bar
             elif bar_to_text(merged[bar.number]) != bar_to_text(bar):
                 conflicts.append((bar.number, i))
+    start = None
+    for n, bar in sorted(merged.items()):
+        if bar.repeat_start:
+            start = n
+        if bar.repeat_end:
+            bar.repeat_count = max(2, shown[start]) if start is not None else 2
     return merged, conflicts
 
 
@@ -395,9 +431,26 @@ def format_bars(bars: dict[int, Bar]) -> str:
     return "".join(f"bar {n:>3}: {bar_to_text(b)}\n" for n, b in sorted(bars.items()))
 
 
-def read_pages(pages, out_dir) -> dict[int, Bar]:
-    """OCR all page strips; save overlays + merged bars. Returns {bar number: Bar}."""
-    import json
+def format_tab(bars: dict[int, Bar], tabs: list[StripTab], labels: list[str]) -> str:
+    """The intermediate tab text: '== Section' headings (from the video labels), one
+    block of bars per video page (blank line between), each bar only once."""
+    out, seen, section = [], set(), None
+    for tab, label in zip(tabs, labels):
+        nums = [b.number for b in tab.bars if b.number in bars and b.number not in seen]
+        if not nums:
+            continue
+        seen.update(nums)
+        if label != section:
+            out.append(f"\n== {label or 'Section'}\n")
+            section = label
+        else:
+            out.append("\n")
+        out += [f"bar {n:>3}: {bar_to_text(bars[n])}\n" for n in nums]
+    return "".join(out).lstrip("\n")
+
+
+def read_pages(pages, out_dir) -> str:
+    """OCR all page strips; save overlays and the tab text (tab.txt). Returns the tab text."""
     from pathlib import Path
 
     out_dir = Path(out_dir)
@@ -416,18 +469,6 @@ def read_pages(pages, out_dir) -> dict[int, Bar]:
     merged, conflicts = merge_bars(tabs)
     for num, page in conflicts:
         print(f"  ! bar {num} reads differently on page {pages[page].index}")
-    (out_dir / "bars.txt").write_text(format_bars(merged))
-    data = {
-        n: [
-            {"chord": None, "notes": [{"fret": nt.fret, "string": nt.string, "tied": nt.tied} for nt in ev.notes]}
-            for ev in b.events
-        ]
-        for n, b in sorted(merged.items())
-    }
-    for n, b in merged.items():  # attach chord names to the first event at/after their x
-        chords = list(b.chords)
-        for ev, d in zip(b.events, data[n]):
-            if chords and chords[0][0] < ev.x + 10:
-                d["chord"] = chords.pop(0)[1]
-    (out_dir / "bars.json").write_text(json.dumps(data, indent=1))
-    return merged
+    text = format_tab(merged, tabs, [p.label for p in pages])
+    (out_dir / "tab.txt").write_text(text)
+    return text

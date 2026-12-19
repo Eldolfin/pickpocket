@@ -1,0 +1,125 @@
+"""Step 4: tab text (tab.txt) -> Typst source using the fretwork package, in the same
+layout as the hand-written ukulele tabs: one `== Section` + `#tab(...)` per section,
+one tab line per video page, `|:` / `:|xN` repeats, `@Chord` names."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HEADER = '#import "@preview/fretwork:0.2.0": *\n'
+TAB_ARGS = "  tuning: tunings.standard,\n  theme: theme(staff-space: 2.5mm),\n  warn: false,  // rhythm is approximated (all eighths)\n"
+
+
+@dataclass
+class Section:
+    name: str
+    lines: list[list[str]] = field(default_factory=list)  # lines of bars, each bar = its tokens
+
+
+def parse_tab_text(text: str) -> list[Section]:
+    sections: list[Section] = []
+    new_line = True
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("=="):
+            sections.append(Section(line.lstrip("= ").strip()))
+            new_line = True
+        elif not line:
+            new_line = True
+        elif m := re.match(r"bar\s+\d+:\s*(.*)", line):
+            if not sections:
+                sections.append(Section("Tab"))
+            if new_line:
+                sections[-1].lines.append([])
+                new_line = False
+            sections[-1].lines[-1].append(m[1])
+    return sections
+
+
+def _resolve_ties(sections: list[Section]) -> None:
+    """'(7)/3' means 'still holding the 7 on string 3': write it as a plain note and
+    put fretwork's tie mark '~' on the previous note played on that string."""
+    bars = [(line, b) for sec in sections for line in sec.lines for b in range(len(line))]
+    tokens = [line[b].split() for line, b in bars]
+    # notes are kept as [fret, string, suffix] so a later tie can append "~" to the suffix
+    last: dict[str, list[str]] = {}
+    for toks in tokens:
+        for t, tok in enumerate(toks):
+            parts = re.split(r"(\(\d+\)/\d+|\d+/\d+)", tok)
+            for p, part in enumerate(parts):
+                if m := re.fullmatch(r"(\()?(\d+)(?:\))?/(\d+)", part):
+                    if m[1] and m[3] in last:
+                        last[m[3]][2] += "~"
+                    note = [m[2], m[3], ""]
+                    last[m[3]] = note
+                    parts[p] = note  # type: ignore[call-overload]
+            toks[t] = parts  # type: ignore[call-overload]
+    for (line, b), toks in zip(bars, tokens):
+        line[b] = " ".join(
+            "".join(f"{p[0]}/{p[1]}{p[2]}" if isinstance(p, list) else p for p in parts) for parts in toks
+        )
+
+
+def _tab_line(bars: list[str]) -> str:
+    out = ""
+    after_repeat_end = False
+    for i, bar in enumerate(bars):
+        content = bar
+        if content.startswith("|:"):
+            opener, content = "|:", content[2:].strip()
+        elif after_repeat_end and i > 0:
+            opener = ""  # ':|x2' already closes the previous bar
+        else:
+            opener = "|"
+        content = content or "r"  # empty bar -> rest
+        out += (" " if out else "") + (f"{opener} {content}" if opener else content)
+        after_repeat_end = bool(re.search(r":\|x\d+$", content))
+    return out
+
+
+def to_typst(text: str, title: str, music: str = "", arranged: str = "") -> str:
+    sections = parse_tab_text(text)
+    _resolve_ties(sections)
+    meta = [f"  title: {_str(title)},"]
+    if music:
+        meta.append(f"  music: {_str(music)},")
+    if arranged:
+        meta.append(f"  arranged: {_str(arranged)},")
+    out = [HEADER, "#show: song.with(", *meta, ")", ""]
+    for sec in sections:
+        out += [f"== {sec.name}", "", "#tab(", TAB_ARGS.rstrip("\n"), "  ```"]
+        lines = [_tab_line(line) for line in sec.lines]
+        if lines:  # note values are sticky: eighths unless written otherwise
+            lines[0] = re.sub(r"^(\|:?) ", r"\1 e ", lines[0]) if lines[0].startswith("|") else "e " + lines[0]
+        out += [f"  {line}" for line in lines]
+        out += ["  ```,", ")", ""]
+    return "\n".join(out)
+
+
+def _str(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def song_meta(video_title: str, uploader: str) -> tuple[str, str, str]:
+    """'The Winner Takes It All - ABBA - Fingerstyle Guitar Tutorial + TAB' ->
+    (title, music, arranged), following the ukulele tabs' conventions."""
+    parts = [p.strip() for p in re.split(r"\s+[-–|]\s+", video_title) if p.strip()]
+    title = parts[0] if parts else video_title
+    music = parts[1] if len(parts) > 2 else ""
+    arranged = f"{uploader} - {video_title}" if uploader else video_title
+    return title, music, arranged
+
+
+def slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-") or "tab"
+
+
+def compile_pdf(typ: Path) -> Path:
+    pdf = typ.with_suffix(".pdf")
+    r = subprocess.run(["typst", "compile", str(typ), str(pdf)], capture_output=True, text=True)
+    if r.returncode != 0:  # only show typst's output (incl. font warnings) on failure
+        raise RuntimeError(f"typst compile failed:\n{r.stderr}")
+    return pdf

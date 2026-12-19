@@ -9,6 +9,7 @@ chord names), which the light highlight/playhead don't affect.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -25,7 +26,8 @@ class Page:
     start: float  # seconds
     end: float
     strip: str  # path to cropped tab strip
-    frame: str  # path to full frame (for section label, debugging)
+    frame: str  # path to full frame (for debugging)
+    label: str = ""  # section label shown above the tab ("Intro", "Verse 1", ...)
 
 
 def _strip_top(gray: np.ndarray, min_height: int) -> int | None:
@@ -161,12 +163,54 @@ def extract_pages(
         frame_path = frames_dir / f"page_{i:03d}_frame.jpg"
         cv2.imwrite(str(strip_path), frame[top:height])
         cv2.imwrite(str(frame_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        pages.append(Page(i, round(seg["start"], 2), round(seg["end"], 2), str(strip_path), str(frame_path)))
+        # the label OCR is a bit noisy: vote over a few frames of the page
+        votes = []
+        for f_idx in seg["frames"][:: max(1, len(seg["frames"]) // 5)][:5]:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
+            ok, f = cap.read()
+            if ok:
+                votes.append(read_label(f, top))
+        label = Counter(v for v in votes if v).most_common(1)[0][0] if any(votes) else ""
+        pages.append(Page(i, round(seg["start"], 2), round(seg["end"], 2), str(strip_path), str(frame_path), label))
     cap.release()
 
     (out_dir / "pages.json").write_text(json.dumps([asdict(p) for p in pages], indent=2))
     _contact_sheet(pages, out_dir / "contact_sheet.jpg")
     return pages
+
+
+def read_label(frame: np.ndarray, strip_top: int) -> str:
+    """OCR the section label: white outlined text just above the tab strip, bottom-left."""
+    from . import tess
+
+    h, w = frame.shape[:2]
+    crop = frame[max(0, strip_top - w * 9 // 192) : strip_top, : w // 4]  # ~90px tall at 1920 wide
+    if crop.size == 0:
+        return ""
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    white = (hsv[..., 2] > 200) & (hsv[..., 1] < 60)
+    img = np.where(white, 0, 255).astype(np.uint8)  # black text on white
+    scale = 2 * 1920 / w
+    img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    img = cv2.copyMakeBorder(img, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+    text = tess.ocr(img, psm=7)
+    return _clean_label(" ".join(t for t in text.split() if any(c.isalnum() for c in t)))
+
+
+SECTION_WORDS = "intro outro verse chorus pre-chorus prechorus bridge solo riff interlude part section theme".split()
+
+
+def _clean_label(text: str) -> str:
+    """Fix the classic 1 -> l/I/| confusion: "Versel", "Verse l" -> "Verse 1"."""
+    words = []
+    for t in text.split():
+        if t in ("l", "I", "|"):
+            t = "1"
+        elif t[-1] in "lI|" and t[:-1].lower() in SECTION_WORDS:
+            t = t[:-1] + " 1"
+        words.append(t)
+    text = " ".join(words)
+    return text[:1].upper() + text[1:]
 
 
 def _contact_sheet(pages: list[Page], path: Path, width: int = 960) -> None:

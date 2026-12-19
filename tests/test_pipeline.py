@@ -45,6 +45,6 @@ def test_ocr_notes(case, ocr_lines):
     assert strip_chords(ocr_lines) == strip_chords(expected_lines(case))
 
 
-@pytest.mark.xfail(reason="chord-name OCR: Em read as E, D/F# as D/F", strict=True)
+@pytest.mark.xfail(reason="chord-name OCR: bar 3 Em read as E, bar 37 D/F# as D/Fi", strict=True)
 def test_ocr_chords(case, ocr_lines):
     assert ocr_lines == expected_lines(case)
