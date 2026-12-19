@@ -1,0 +1,21 @@
+[package]
+name = "vtt-core"
+description = "video-to-tab core: YouTube guitar tutorial video -> tab text -> Typst/PDF"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+image.workspace = true
+rayon.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+libtest-mimic.workspace = true
+
+[[test]]
+name = "cases"
+harness = false
