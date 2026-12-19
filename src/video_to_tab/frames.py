@@ -39,7 +39,7 @@ def _strip_top(gray: np.ndarray, min_height: int) -> int | None:
             top, gap = y, 0
         else:
             gap += 1
-            if gap > 25:
+            if gap > gray.shape[1] // 75:  # ~25px at 1920 wide
                 break
         y -= 1
     if top is None or h - top < min_height:
@@ -65,11 +65,20 @@ def detect_strip(cap: cv2.VideoCapture, samples: int = 30) -> int:
     return int(np.median(tops))
 
 
+def ink_mask(bgr: np.ndarray, threshold: int) -> np.ndarray:
+    """Dark pixels, except the light-blue playhead (bluish and not very dark)."""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    playhead = (hsv[..., 0] > 70) & (hsv[..., 0] < 130) & (hsv[..., 1] > 15) & (gray > 120)
+    return (gray < threshold) & ~playhead
+
+
 def _ink(strip_bgr: np.ndarray) -> np.ndarray:
     """Downscaled binary ink mask, slightly dilated to tolerate compression jitter."""
-    gray = cv2.cvtColor(strip_bgr, cv2.COLOR_BGR2GRAY)
-    small = cv2.resize(gray, (gray.shape[1] // 2, gray.shape[0] // 2), interpolation=cv2.INTER_AREA)
-    mask = (small < INK_THRESHOLD).astype(np.uint8)
+    h, w = strip_bgr.shape[:2]
+    if w > 1000:
+        strip_bgr = cv2.resize(strip_bgr, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+    mask = ink_mask(strip_bgr, INK_THRESHOLD).astype(np.uint8)
     return cv2.dilate(mask, np.ones((3, 3), np.uint8)).astype(bool)
 
 

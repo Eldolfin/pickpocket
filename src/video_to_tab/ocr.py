@@ -21,6 +21,8 @@ import cv2
 import numpy as np
 import pytesseract
 
+from .frames import ink_mask
+
 LINE_THRESHOLD = 200  # staff lines are thin antialiased grey
 INK_THRESHOLD = 190
 FEAT_W, FEAT_H = 20, 26
@@ -171,10 +173,7 @@ def analyse_strip(img_bgr: np.ndarray) -> StripTab:
     s = float(np.median(np.diff(lines)))
     barlines = find_barlines(gray, lines)
 
-    # Ink = dark pixels, except the light-blue playhead (bluish and not very dark).
-    hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
-    playhead = (hsv[..., 0] > 70) & (hsv[..., 0] < 130) & (hsv[..., 1] > 15) & (gray > 120)
-    ink = ((gray < INK_THRESHOLD) & ~playhead).astype(np.uint8)
+    ink = ink_mask(img_bgr, INK_THRESHOLD).astype(np.uint8)
     clean = _erase_lines(ink, s)
 
     # --- candidate glyphs inside the staff
