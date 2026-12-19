@@ -42,6 +42,15 @@ def run(url: str, out: Path, emit: Emit = lambda e: None) -> Path:
     }
     _write_meta(work, meta)
     emit({"stage": "download", "progress": 1.0, "meta": meta})
+    try:
+        return _process(video, work, meta, emit)
+    except Exception as e:
+        meta.update(status="error", error=str(e))
+        _write_meta(work, meta)
+        raise
+
+
+def _process(video, work: Path, meta: dict, emit: Emit) -> Path:
 
     emit({"stage": "pages", "progress": 0.0})
     pages = extract_pages(

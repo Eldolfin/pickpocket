@@ -50,6 +50,92 @@ def _strip_top(gray: np.ndarray, min_height: int) -> int | None:
     return top
 
 
+@dataclass
+class Region:
+    """Where the tab is in the frame. `invert`: light-on-dark tab, flipped to dark-on-light
+    (lightness only, colours kept) so the rest of the pipeline sees the usual look."""
+
+    top: int
+    bottom: int
+    invert: bool = False
+    at_bottom: bool = True  # the classic layout: a light strip along the bottom edge
+
+    def crop(self, frame: np.ndarray) -> np.ndarray:
+        strip = frame[self.top : self.bottom]
+        if not self.invert:
+            return strip
+        lab = cv2.cvtColor(strip, cv2.COLOR_BGR2LAB)
+        lab[..., 0] = 255 - lab[..., 0]
+        return cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+
+
+def _find_staff(gray: np.ndarray, dark_lines: bool) -> tuple[float, float] | None:
+    """(first line y, spacing) of a 6-line staff: thin lines across most of the width."""
+    g = gray.astype(np.int16)
+    up, down = np.roll(g, 3, axis=0), np.roll(g, -3, axis=0)
+    contrast = ((up + down) // 2 - g) if dark_lines else (g - (up + down) // 2)
+    w = g.shape[1]
+    score = (contrast[:, w // 10 : w - w // 10] > 20).mean(axis=1)
+    score[:4] = score[-4:] = 0
+    rows = np.flatnonzero(score > 0.4)
+    groups: list[list[int]] = []
+    for y in rows:
+        if groups and y - groups[-1][-1] <= 2:
+            groups[-1].append(int(y))
+        else:
+            groups.append([int(y)])
+    centers = [float(np.mean(gr)) for gr in groups]
+    best: list[float] = []
+    for i in range(len(centers)):
+        for j in range(i + 1, len(centers)):
+            d = centers[j] - centers[i]
+            if d < 6:
+                continue
+            run = [centers[i]]
+            for c in centers[i + 1 :]:
+                if abs(c - run[-1] - d) < 2.5:
+                    run.append(c)
+            if len(run) > len(best):
+                best = run
+    if len(best) < 6:
+        return None
+    return best[0], float(np.median(np.diff(best[:6])))
+
+
+def detect_region(cap: cv2.VideoCapture, samples: int = 30) -> Region:
+    """The classic light strip at the bottom if there is one; otherwise wherever a 6-line
+    staff is visible (tab in the middle of the screen, light-on-dark tab, ...)."""
+    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    try:
+        return Region(detect_strip(cap, samples), h)
+    except RuntimeError:
+        pass
+    n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    found: list[tuple[float, float, bool]] = []
+    for i in np.linspace(0, n - 1, samples + 2)[1:-1]:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(i))
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        for dark in (True, False):
+            if staff := _find_staff(gray, dark):
+                y, sp = staff
+                # polarity from the staff's background: light-on-dark tab gets inverted
+                band = gray[int(y) : int(y + 5 * sp)]
+                found.append((y, sp, float(np.median(band)) < 110))
+                break
+    if not found:
+        raise RuntimeError("Could not find a guitar tab (6-line staff) in the video")
+    invert = Counter(f[2] for f in found).most_common(1)[0][0]
+    ys = [f[0] for f in found if f[2] == invert]
+    sp = float(np.median([f[1] for f in found if f[2] == invert]))
+    y0 = float(np.median(ys))
+    top = max(0, int(y0 - 3.5 * sp))
+    bottom = min(h, int(y0 + 5 * sp + 3 * sp))
+    return Region(top, bottom, invert, at_bottom=False)
+
+
 def detect_strip(cap: cv2.VideoCapture, samples: int = 30) -> int:
     """Find the tab strip's top y by taking the median over frames sampled across the video."""
     n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -132,8 +218,8 @@ def extract_pages(
 ) -> list[Page]:
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS)
-    height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    top = detect_strip(cap)
+    region = detect_region(cap)
+    top, height = region.top, region.bottom
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     min_ink = 0.01  # below this, there's no tab displayed (e.g. title card)
 
@@ -150,14 +236,19 @@ def extract_pages(
             ok, frame = cap.retrieve()
             if not ok:
                 break
-            strip = frame[top:height]
+            strip = region.crop(frame)
             mask = _ink(strip)
             t = idx / fps
             if on_progress and idx % (step * 20) == 0:
                 on_progress(min(1.0, idx / max(1, total_frames)))
-            has_tab = mask.mean() > min_ink and _strip_top(
-                cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), min_height=(height - top) // 2
-            ) is not None
+            if region.at_bottom:
+                has_tab = mask.mean() > min_ink and _strip_top(
+                    cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), min_height=(height - top) // 2
+                ) is not None
+            else:
+                has_tab = mask.mean() > min_ink and _find_staff(
+                    cv2.cvtColor(strip, cv2.COLOR_BGR2GRAY), dark_lines=True
+                ) is not None
             cur = segments[-1] if segments else None
             if not has_tab:
                 if cur is not None and cur["mask"] is not None:
@@ -203,7 +294,7 @@ def extract_pages(
                 frames.append(f)
         if not frames:
             continue
-        strip = np.median(np.stack([f[top:height] for f in frames]), axis=0).astype(np.uint8)
+        strip = np.median(np.stack([region.crop(f) for f in frames]), axis=0).astype(np.uint8)
         strip_path = frames_dir / f"page_{i:03d}_strip.png"
         frame_path = frames_dir / f"page_{i:03d}_frame.jpg"
         cv2.imwrite(str(strip_path), strip)

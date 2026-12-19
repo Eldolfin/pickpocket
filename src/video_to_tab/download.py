@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+import re
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import yt_dlp
@@ -26,6 +28,9 @@ def download(url: str, out_dir: Path, max_height: int = 1080, on_progress=None) 
     Re-running is cheap: yt-dlp skips the download if the file already exists.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Already downloaded: don't touch the network (YouTube rate-limits repeated requests).
+    if (vid := _video_id(url)) and (cached := _cached(out_dir / vid)):
+        return cached
     opts = {
         # Video-only stream is enough for frame extraction; prefer mp4 for ffmpeg/opencv.
         "format": (
@@ -50,7 +55,7 @@ def download(url: str, out_dir: Path, max_height: int = 1080, on_progress=None) 
         info = ydl.extract_info(url, download=True)
         path = Path(ydl.prepare_filename(info))
 
-    return DownloadedVideo(
+    video = DownloadedVideo(
         id=info["id"],
         title=info.get("title", ""),
         uploader=info.get("uploader", ""),
@@ -59,3 +64,21 @@ def download(url: str, out_dir: Path, max_height: int = 1080, on_progress=None) 
         height=int(info.get("height") or 0),
         path=path,
     )
+    (path.parent / "info.json").write_text(
+        json.dumps({k: v for k, v in asdict(video).items() if k != "path"} | {"file": path.name}, indent=2)
+    )
+    return video
+
+
+def _video_id(url: str) -> str | None:
+    m = re.search(r"(?:v=|youtu\.be/|shorts/|embed/)([\w-]{11})", url)
+    return m[1] if m else (url if re.fullmatch(r"[\w-]{11}", url) else None)
+
+
+def _cached(work: Path) -> DownloadedVideo | None:
+    info = work / "info.json"
+    if not info.exists():
+        return None
+    d = json.loads(info.read_text())
+    path = work / d.pop("file")
+    return DownloadedVideo(**d, path=path) if path.exists() else None

@@ -116,10 +116,16 @@ def song_meta(video_title: str, uploader: str) -> tuple[str, str, str]:
     """'The Winner Takes It All - ABBA - Fingerstyle Guitar Tutorial + TAB' ->
     (title, music, arranged), following the ukulele tabs' conventions."""
     clean = "".join(c for c in video_title if unicodedata.category(c) != "So")  # emoji
-    clean = re.sub(r"\(([^)]*)\)", lambda m: "" if GENERIC.sub("", m[1]).strip(" &+,") == "" else m[0], clean)
+    generic = lambda m: "" if GENERIC.sub("", m[1]).strip(" &+,") == "" else m[0]  # noqa: E731
+    clean = re.sub(r"\(([^)]*)\)", generic, clean)
+    clean = re.sub(r"\[([^\]]*)\]", generic, clean)  # "[TAB]", "[TABS]"
+    clean = re.sub(r"^how to play\s+", "", clean, flags=re.IGNORECASE).replace("'", "'")
     parts = [p.strip(" .,") for p in re.split(r"\s+[-–—|]\s+", clean) if p.strip(" .,")]
     # drop the "Fingerstyle Guitar Tutorial + TAB & Lyrics" kind of parts
     parts = [p for p in parts if re.sub(r"[^a-z]", "", GENERIC.sub("", p).lower())] or parts
+    # trailing generic words: "The Legend of Zelda Fingerstyle Guitar Cover" -> "The Legend of Zelda"
+    trailing = re.compile(rf"(\s*[+&,]?\s*(?:{GENERIC.pattern}))+\s*$", re.IGNORECASE)
+    parts = [trailing.sub("", p).strip(" '\"\u2018\u2019\u201c\u201d") or p for p in parts]
     title = parts[0] if parts else video_title
     music = parts[1] if len(parts) > 1 else ""
     if m := re.fullmatch(r"(.+?)\s*\(([^)]+)\)", title):  # "River Flows In You (Yiruma)"

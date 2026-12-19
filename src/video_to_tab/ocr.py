@@ -165,7 +165,9 @@ def _erase_staff_rows(ink: np.ndarray, lines: list[float]) -> np.ndarray:
     return out
 
 
-def _erase_lines(ink: np.ndarray, spacing: float, staff_bottom: float | None = None) -> np.ndarray:
+def _erase_lines(
+    ink: np.ndarray, spacing: float, staff_bottom: float | None = None, staff_top: float | None = None
+) -> np.ndarray:
     """Remove long horizontal (staff) and vertical (barline) strokes from an ink mask, and
     note stems: shorter vertical strokes that run on below the staff, down to the beams."""
     k = max(15, int(spacing * 2))
@@ -176,6 +178,8 @@ def _erase_lines(ink: np.ndarray, spacing: float, staff_bottom: float | None = N
         short = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, kv)))
         n, labels, st, _ = cv2.connectedComponentsWithStats(short, connectivity=4)
         stems = [i for i in range(1, n) if st[i][1] + st[i][3] > staff_bottom + 0.3 * spacing and st[i][1] < staff_bottom]
+        if staff_top is not None:  # stems pointing up, above the staff
+            stems += [i for i in range(1, n) if st[i][1] < staff_top - 0.8 * spacing and st[i][1] + st[i][3] > staff_top - 0.6 * spacing]
         if stems:
             vert = vert | np.isin(labels, stems).astype(np.uint8)
     out = ink & ~horiz & ~vert
@@ -244,7 +248,7 @@ def analyse_strip(img_bgr: np.ndarray) -> StripTab:
     marks = [repeat_marks(gray, lines, e) for e in extents]
 
     ink = ink_mask(img_bgr, INK_THRESHOLD).astype(np.uint8)
-    clean = _erase_lines(_erase_staff_rows(ink, lines), s, staff_bottom=lines[-1])
+    clean = _erase_lines(_erase_staff_rows(ink, lines), s, staff_bottom=lines[-1], staff_top=lines[0])
 
     # --- candidate glyphs inside the staff
     top, bot = lines[0] - 0.5 * s, lines[-1] + 0.5 * s
