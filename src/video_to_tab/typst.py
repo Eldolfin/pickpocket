@@ -31,7 +31,7 @@ def parse_tab_text(text: str) -> list[Section]:
             new_line = True
         elif m := re.match(r"bar\s+\d+:\s*(.*)", line):
             if not sections:
-                sections.append(Section("Tab"))
+                sections.append(Section(""))  # bars before any heading
             if new_line:
                 sections[-1].lines.append([])
                 new_line = False
@@ -90,7 +90,8 @@ def to_typst(text: str, title: str, music: str = "", arranged: str = "") -> str:
         meta.append(f"  arranged: {_str(arranged)},")
     out = [HEADER, "#show: song.with(", *meta, ")", ""]
     for sec in sections:
-        out += [f"== {sec.name}", "", "#tab(", TAB_ARGS.rstrip("\n"), "  ```"]
+        out += [f"== {sec.name}", ""] if sec.name else []
+        out += ["#tab(", TAB_ARGS.rstrip("\n"), "  ```"]
         lines = [_tab_line(line) for line in sec.lines]
         if lines:  # note values are sticky: eighths unless written otherwise
             lines[0] = re.sub(r"^(\|:?) ", r"\1 e ", lines[0]) if lines[0].startswith("|") else "e " + lines[0]
@@ -103,14 +104,31 @@ def _str(s: str) -> str:
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+GENERIC = re.compile(
+    r"\b(fingerstyle|finger ?style|guitar|tutorial|tabs?|cover|lyrics?|chords?|easy|simple|"
+    r"intermediate|advanced?|level|lesson|arrangement|how to play)\b",
+    re.IGNORECASE,
+)
+
+
 def song_meta(video_title: str, uploader: str) -> tuple[str, str, str]:
     """'The Winner Takes It All - ABBA - Fingerstyle Guitar Tutorial + TAB' ->
     (title, music, arranged), following the ukulele tabs' conventions."""
-    parts = [p.strip() for p in re.split(r"\s+[-–|]\s+", video_title) if p.strip()]
+    parts = [p.strip(" .") for p in re.split(r"\s+[-–—|]\s+", video_title) if p.strip(" .")]
+    # drop the "Fingerstyle Guitar Tutorial + TAB & Lyrics" kind of parts
+    parts = [p for p in parts if re.sub(r"[^a-z]", "", GENERIC.sub("", p).lower())] or parts
     title = parts[0] if parts else video_title
-    music = parts[1] if len(parts) > 2 else ""
+    music = parts[1] if len(parts) > 1 else ""
+    if m := re.fullmatch(r"(.+?)\s*\(([^)]+)\)", title):  # "River Flows In You (Yiruma)"
+        title, music = m[1], music or m[2]
+    title, music = _uncaps(title), _uncaps(music)
     arranged = f"{uploader} - {video_title}" if uploader else video_title
     return title, music, arranged
+
+
+def _uncaps(s: str) -> str:
+    """'SOMEONE YOU LOVED' -> 'Someone You Loved' (leave mixed-case text alone)."""
+    return s.title() if s.isupper() and len(s) > 4 else s
 
 
 def slug(s: str) -> str:

@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 INK_THRESHOLD = 110  # gray level below which a pixel counts as ink
+INK_CONTRAST = 70  # how much darker than its surroundings a pixel must be to count as ink
 BRIGHT_THRESHOLD = 200  # gray level above which a pixel counts as strip background
 
 
@@ -68,11 +69,22 @@ def detect_strip(cap: cv2.VideoCapture, samples: int = 30) -> int:
 
 
 def ink_mask(bgr: np.ndarray, threshold: int) -> np.ndarray:
-    """Dark pixels, except the light-blue playhead (bluish and not very dark)."""
+    """Dark pixels, except the blue playhead line."""
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    return (gray < threshold) & ~playhead_mask(bgr)
+
+
+def playhead_mask(bgr: np.ndarray) -> np.ndarray:
+    """The blue playhead line. It is light blue in some videos (then digits under it stay
+    dark and are not part of it) and dark blue in others (then the whole line is)."""
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    playhead = (hsv[..., 0] > 70) & (hsv[..., 0] < 130) & (hsv[..., 1] > 15) & (gray > 120)
-    return (gray < threshold) & ~playhead
+    blue = (hsv[..., 0] > 70) & (hsv[..., 0] < 135) & (hsv[..., 1] > 15)
+    count = blue.sum(axis=0)
+    line_cols = count > 0.5 * bgr.shape[0]  # columns the playhead runs through
+    mean_gray = (gray * blue).sum(axis=0) / np.maximum(count, 1)
+    dark_cols = line_cols & (mean_gray < 140)
+    return blue & ((gray > 120) | dark_cols[None, :])
 
 
 def _ink(strip_bgr: np.ndarray) -> np.ndarray:
@@ -80,8 +92,25 @@ def _ink(strip_bgr: np.ndarray) -> np.ndarray:
     h, w = strip_bgr.shape[:2]
     if w > 1000:
         strip_bgr = cv2.resize(strip_bgr, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
-    mask = ink_mask(strip_bgr, INK_THRESHOLD).astype(np.uint8)
-    return cv2.dilate(mask, np.ones((3, 3), np.uint8)).astype(bool)
+    # Ink = strong contrast with the local background (not a fixed grey level): a coloured
+    # highlight box darkens light-grey digits, which must not make them count as new ink.
+    gray = cv2.cvtColor(strip_bgr, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    background = cv2.dilate(gray, np.ones((9, 9), np.uint8))
+    mask = ((background - gray) > INK_CONTRAST) & ink_mask(strip_bgr, 256)  # 256: only drops the playhead
+    return cv2.dilate(mask.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+
+
+def _change(a: np.ndarray, b: np.ndarray, bands: int = 8) -> float:
+    """How much the tab changed between two ink masks: the largest _diff over horizontal
+    bands, so a change confined to one thin row (e.g. only the bar numbers, when a
+    phrase repeats with identical notes) still counts as a new page."""
+    h = a.shape[0]
+    out = [0.0]
+    for i in range(bands):
+        sa, sb = a[i * h // bands : (i + 1) * h // bands], b[i * h // bands : (i + 1) * h // bands]
+        if max(sa.sum(), sb.sum()) >= 30:  # ignore near-empty bands (noise)
+            out.append(_diff(sa, sb))
+    return max(out)
 
 
 def _diff(a: np.ndarray, b: np.ndarray) -> float:
@@ -96,7 +125,7 @@ def extract_pages(
     video: Path,
     out_dir: Path,
     sample_fps: float = 4.0,
-    change_threshold: float = 0.25,
+    change_threshold: float = 0.65,
     min_duration: float = 1.0,
 ) -> list[Page]:
     cap = cv2.VideoCapture(str(video))
@@ -128,10 +157,11 @@ def extract_pages(
             if not has_tab:
                 if cur is not None and cur["mask"] is not None:
                     segments.append({"start": t, "end": t, "mask": None, "frames": []})
-            elif cur is None or cur["mask"] is None or _diff(cur["mask"], mask) > change_threshold:
-                segments.append({"start": t, "end": t, "mask": mask, "frames": [idx]})
-            else:
+            elif cur is None or cur["mask"] is None or _change(cur["last"], mask) > change_threshold:
+                segments.append({"start": t, "end": t, "mask": mask, "last": mask, "frames": [idx]})
+            else:  # compare consecutive samples: page flips are abrupt, playhead drift is not
                 cur["frames"].append(idx)
+                cur["last"] = mask
             if segments:
                 segments[-1]["end"] = t
         idx += 1
@@ -142,34 +172,39 @@ def extract_pages(
     for seg in segments:
         if seg["mask"] is None or seg["end"] - seg["start"] < min_duration:
             continue
-        if kept and _diff(kept[-1]["mask"], seg["mask"]) <= change_threshold:
+        if kept and _change(kept[-1]["last"], seg["mask"]) <= change_threshold:
             kept[-1]["end"] = seg["end"]
             kept[-1]["frames"] += seg["frames"]
+            kept[-1]["last"] = seg["last"]
         else:
             kept.append(seg)
 
-    # 3. Save the middle frame of each segment (furthest from any transition).
+    # 3. Per page: the strip is the per-pixel median of a few frames spread over the page.
+    #    The playhead and highlight move while the tab stays, so the median keeps only the
+    #    tab (a single frame would lose the digits hidden under the playhead).
     frames_dir = out_dir / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     for old in frames_dir.glob("*"):
         old.unlink()
     pages: list[Page] = []
     for i, seg in enumerate(kept):
-        cap.set(cv2.CAP_PROP_POS_FRAMES, seg["frames"][len(seg["frames"]) // 2])
-        ok, frame = cap.read()
-        if not ok:
-            continue
-        strip_path = frames_dir / f"page_{i:03d}_strip.png"
-        frame_path = frames_dir / f"page_{i:03d}_frame.jpg"
-        cv2.imwrite(str(strip_path), frame[top:height])
-        cv2.imwrite(str(frame_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        # the label OCR is a bit noisy: vote over a few frames of the page
-        votes = []
-        for f_idx in seg["frames"][:: max(1, len(seg["frames"]) // 5)][:5]:
+        idxs = seg["frames"]
+        picks = sorted({idxs[int(k)] for k in np.linspace(len(idxs) * 0.1, len(idxs) * 0.9 - 1, 5).clip(0)})
+        frames = []
+        for f_idx in picks:
             cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
             ok, f = cap.read()
             if ok:
-                votes.append(read_label(f, top))
+                frames.append(f)
+        if not frames:
+            continue
+        strip = np.median(np.stack([f[top:height] for f in frames]), axis=0).astype(np.uint8)
+        strip_path = frames_dir / f"page_{i:03d}_strip.png"
+        frame_path = frames_dir / f"page_{i:03d}_frame.jpg"
+        cv2.imwrite(str(strip_path), strip)
+        cv2.imwrite(str(frame_path), frames[len(frames) // 2], [cv2.IMWRITE_JPEG_QUALITY, 90])
+        # the label OCR is a bit noisy: vote over the same frames
+        votes = [read_label(f, top) for f in frames]
         label = Counter(v for v in votes if v).most_common(1)[0][0] if any(votes) else ""
         pages.append(Page(i, round(seg["start"], 2), round(seg["end"], 2), str(strip_path), str(frame_path), label))
     cap.release()
@@ -180,7 +215,8 @@ def extract_pages(
 
 
 def read_label(frame: np.ndarray, strip_top: int) -> str:
-    """OCR the section label: white outlined text just above the tab strip, bottom-left."""
+    """OCR the section label just above the tab strip, bottom-left. Styles differ between
+    videos (white outlined text, dark text on a light box), so try both polarities."""
     from . import tess
 
     h, w = frame.shape[:2]
@@ -188,29 +224,41 @@ def read_label(frame: np.ndarray, strip_top: int) -> str:
     if crop.size == 0:
         return ""
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
-    white = (hsv[..., 2] > 200) & (hsv[..., 1] < 60)
-    img = np.where(white, 0, 255).astype(np.uint8)  # black text on white
+    white_text = (hsv[..., 2] > 200) & (hsv[..., 1] < 60)
+    dark_text = (hsv[..., 2] < 110) & (hsv[..., 1] < 80)
     scale = 2 * 1920 / w
-    img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-    img = cv2.copyMakeBorder(img, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
-    text = tess.ocr(img, psm=7)
-    return _clean_label(" ".join(t for t in text.split() if any(c.isalnum() for c in t)))
+    for text_mask in (white_text, dark_text):
+        img = np.where(text_mask, 0, 255).astype(np.uint8)  # black text on white
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        img = cv2.copyMakeBorder(img, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+        text = tess.ocr(img, psm=7)
+        if label := _clean_label(" ".join(t for t in text.split() if any(c.isalnum() for c in t))):
+            return label
+    return ""
 
 
-SECTION_WORDS = "intro outro verse chorus pre-chorus prechorus bridge solo riff interlude part section theme".split()
+SECTION_WORDS = set(
+    """intro outro verse chorus pre-chorus prechorus post-chorus refrain reff ref bridge solo riff
+    interlude instrumental part section theme coda ending break hook breakdown""".split()
+)
 
 
 def _clean_label(text: str) -> str:
-    """Fix the classic 1 -> l/I/| confusion: "Versel", "Verse l" -> "Verse 1"."""
-    words = []
-    for t in text.split():
-        if t in ("l", "I", "|"):
-            t = "1"
-        elif t[-1] in "lI|" and t[:-1].lower() in SECTION_WORDS:
-            t = t[:-1] + " 1"
-        words.append(t)
-    text = " ".join(words)
-    return text[:1].upper() + text[1:]
+    """Keep '<section word> [number]' and drop anything else (OCR noise from the video).
+    Also fixes the classic 1 -> l/I/| confusion: "Versel", "Verse l" -> "Verse 1"."""
+    tokens = text.replace("|", " | ").split()
+    for i, t in enumerate(tokens):
+        word, number = t, ""
+        if t[-1:] in ("l", "I") and t[:-1].lower() in SECTION_WORDS:
+            word, number = t[:-1], "1"
+        if word.lower() not in SECTION_WORDS:
+            continue
+        if not number and i + 1 < len(tokens):
+            nxt = tokens[i + 1]
+            number = "1" if nxt in ("l", "I", "|") else nxt if nxt.isdigit() else ""
+        label = word[:1].upper() + word[1:].lower()
+        return f"{label} {number}".strip()
+    return ""
 
 
 def _contact_sheet(pages: list[Page], path: Path, width: int = 960) -> None:

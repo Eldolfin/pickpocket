@@ -23,6 +23,9 @@ def main() -> None:
     for p in pages:
         print(f"  #{p.index:<3} {p.start:7.1f}s - {p.end:7.1f}s")
     print(f"Contact sheet: {work / 'contact_sheet.jpg'}")
+    if pages and sum(p.end - p.start for p in pages) / len(pages) < 2.5:
+        print("  ! the tab seems to scroll continuously instead of flipping pages; this layout")
+        print("    is not supported yet, expect duplicated or garbled bars")
 
     text = read_pages(pages, work)
     print(f"Tab text -> {work / 'tab.txt'}  (OCR check sheet: {work / 'ocr_sheet.jpg'})")

@@ -47,3 +47,12 @@ def ocr(img: np.ndarray, psm: int, whitelist: str = "") -> str:
     img = np.ascontiguousarray(img, dtype=np.uint8)  # 8-bit grayscale
     api.SetImageBytes(img.tobytes(), img.shape[1], img.shape[0], 1, img.shape[1])
     return api.GetUTF8Text().strip()
+
+
+def ocr_words(img: np.ndarray, psm: int, whitelist: str = "") -> list[tuple[str, int]]:
+    """Words with tesseract's confidence (0-100)."""
+    api = _api(psm, whitelist)
+    img = np.ascontiguousarray(img, dtype=np.uint8)
+    api.SetImageBytes(img.tobytes(), img.shape[1], img.shape[0], 1, img.shape[1])
+    api.Recognize()
+    return [(w, int(c)) for w, c in api.MapWordConfidences() if w.strip()]

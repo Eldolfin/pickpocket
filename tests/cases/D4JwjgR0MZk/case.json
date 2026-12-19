@@ -1,0 +1,26 @@
+{
+  "url": "https://www.youtube.com/watch?v=D4JwjgR0MZk",
+  "title": "SOMEONE YOU LOVED - Lewis capaldi - Fingerstyle Guitar (TAB)",
+  "uploader": "yunus guitarist",
+  "time_tolerance": 1.0,
+  "pages": [
+    [0.0, 10.75, "Intro"],
+    [11.0, 20.75, "Intro"],
+    [21.0, 31.0, "Verse"],
+    [31.25, 41.0, "Bridge"],
+    [41.25, 51.25, "Bridge"],
+    [51.5, 61.25, "Reff"],
+    [61.5, 71.5, ""],
+    [71.75, 78.75, "Verse 2"],
+    [79.0, 86.5, "Verse 2"],
+    [86.75, 94.0, "Verse 2"],
+    [94.25, 101.5, ""],
+    [101.75, 109.25, "Bridge"],
+    [109.5, 116.75, "Bridge"],
+    [117.0, 124.25, ""],
+    [124.5, 132.0, ""],
+    [132.25, 139.5, "Breakdown"],
+    [139.75, 147.0, "Breakdown"],
+    [147.25, 155.0, "Breakdown"]
+  ]
+}

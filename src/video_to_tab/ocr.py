@@ -13,6 +13,7 @@ Geometry does most of the work, OCR only has to recognise isolated glyphs:
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -21,7 +22,7 @@ import cv2
 import numpy as np
 
 from . import tess
-from .frames import ink_mask
+from .frames import ink_mask, playhead_mask
 
 LINE_THRESHOLD = 200  # staff lines are thin antialiased grey
 INK_THRESHOLD = 190
@@ -73,13 +74,17 @@ class StripTab:
     bars: list[Bar]
     glyphs: list[Glyph]
     chord_boxes: list[tuple[tuple[int, int, int, int], str]]
+    image: np.ndarray | None = None  # the strip at the scale the coordinates refer to
 
 
 # ---------------------------------------------------------------- geometry
 
 
 def find_staff_lines(gray: np.ndarray) -> list[float]:
-    rows = (gray < LINE_THRESHOLD).mean(axis=1) > 0.5
+    # Lines are thin antialiased grey; how grey depends on the video, so compare to background.
+    background = float(np.median(gray))
+    threshold = max(LINE_THRESHOLD, background - 20)
+    rows = (gray < threshold).mean(axis=1) > 0.5
     groups: list[list[int]] = []
     for y in np.flatnonzero(rows):
         if groups and y - groups[-1][-1] <= 2:
@@ -108,8 +113,11 @@ def find_staff_lines(gray: np.ndarray) -> list[float]:
 def find_barlines(gray: np.ndarray, lines: list[float]) -> list[tuple[int, int]]:
     """Barlines as (x0, x1) column extents (thick/double barlines are one extent)."""
     top, bot = int(lines[0]), int(round(lines[-1]))
-    band = gray[top : bot + 1] < 170
-    cols = band.mean(axis=0) > 0.95
+    dark = max(170, float(np.median(gray)) - 35)  # barlines can be light grey
+    band = gray[top : bot + 1] < dark
+    s = float(np.median(np.diff(lines)))
+    below = gray[bot + 3 : bot + max(4, int(0.6 * s))] < dark  # a stem goes on below the staff
+    cols = (band.mean(axis=0) > 0.95) & ~(below.mean(axis=0) > 0.8)
     w = gray.shape[1]
     xs: list[list[int]] = []
     for x in np.flatnonzero(cols):
@@ -137,11 +145,39 @@ def repeat_marks(gray: np.ndarray, lines: list[float], extent: tuple[int, int]) 
     return dots(int(x0 - 0.9 * s), x0 - 2), dots(x1 + 3, int(x1 + 0.9 * s))
 
 
-def _erase_lines(ink: np.ndarray, spacing: float) -> np.ndarray:
-    """Remove long horizontal (staff) and vertical (barline) strokes from an ink mask."""
+def _erase_staff_rows(ink: np.ndarray, lines: list[float]) -> np.ndarray:
+    """Erase staff-line pixels even in short segments between close digits: on each line's
+    rows, drop pixels with nothing just above and below them (a digit stroke has both)."""
+    out = ink.copy()
+    h = ink.shape[0]
+    min_run = max(4, int(0.3 * float(np.median(np.diff(lines)))))  # longer than a stroke crossing
+    for ly in lines:
+        y0, y1 = int(np.floor(ly - 1)), int(np.ceil(ly + 1))
+        if y0 - 2 < 0 or y1 + 3 > h:
+            continue
+        thin = (ink[y0 - 2] == 0) & (ink[y1 + 2] == 0) & ink[y0 : y1 + 1].any(axis=0)
+        # erase only long runs of thin columns: a digit stroke crossing the line is short
+        padded = np.concatenate([[False], thin, [False]])
+        edges = np.flatnonzero(padded[1:] != padded[:-1])
+        for a, b in zip(edges[::2], edges[1::2]):
+            if b - a >= min_run:
+                out[y0 : y1 + 1, a:b] = 0
+    return out
+
+
+def _erase_lines(ink: np.ndarray, spacing: float, staff_bottom: float | None = None) -> np.ndarray:
+    """Remove long horizontal (staff) and vertical (barline) strokes from an ink mask, and
+    note stems: shorter vertical strokes that run on below the staff, down to the beams."""
     k = max(15, int(spacing * 2))
     horiz = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (k, 1)))
     vert = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, k)))
+    if staff_bottom is not None:
+        kv = max(10, int(spacing * 1.15))  # longer than any digit stroke
+        short = cv2.morphologyEx(ink, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, kv)))
+        n, labels, st, _ = cv2.connectedComponentsWithStats(short, connectivity=4)
+        stems = [i for i in range(1, n) if st[i][1] + st[i][3] > staff_bottom + 0.3 * spacing and st[i][1] < staff_bottom]
+        if stems:
+            vert = vert | np.isin(labels, stems).astype(np.uint8)
     out = ink & ~horiz & ~vert
     return cv2.morphologyEx(out, cv2.MORPH_CLOSE, np.ones((3, 1), np.uint8))
 
@@ -184,28 +220,77 @@ def _boxes_union(boxes) -> tuple[int, int, int, int]:
 # ---------------------------------------------------------------- per-strip analysis
 
 
+CHORD_RE = re.compile(r"[A-G][#b]?(m|maj|min|dim|aug|sus|add)?\d{0,2}(sus\d|add\d)?(/[A-G][#b]?)?")
+REF_SPACING = 21.5  # staff line spacing (px) all pixel constants were tuned for
+
+
 def analyse_strip(img_bgr: np.ndarray) -> StripTab:
-    """Geometry + candidate glyphs + bar numbers + chord names. Digits are classified later."""
+    """Geometry + candidate glyphs + bar numbers + chord names. Digits are classified later.
+    The strip is first rescaled so its staff spacing is ~REF_SPACING px."""
+    img_bgr = img_bgr.copy()  # paint out the playhead: it can look like a barline or ink
+    ph = playhead_mask(img_bgr)
+    img_bgr[ph] = np.median(img_bgr[~ph].reshape(-1, 3), axis=0) if (~ph).any() else 255
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     lines = find_staff_lines(gray)
     s = float(np.median(np.diff(lines)))
+    if abs(s / REF_SPACING - 1) > 0.08:
+        f = REF_SPACING / s
+        img_bgr = cv2.resize(img_bgr, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
+        gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+        lines = find_staff_lines(gray)
+        s = float(np.median(np.diff(lines)))
     extents = find_barlines(gray, lines)
     barlines = [(a + b) // 2 for a, b in extents]
     marks = [repeat_marks(gray, lines, e) for e in extents]
 
     ink = ink_mask(img_bgr, INK_THRESHOLD).astype(np.uint8)
-    clean = _erase_lines(ink, s)
+    clean = _erase_lines(_erase_staff_rows(ink, lines), s, staff_bottom=lines[-1])
 
     # --- candidate glyphs inside the staff
     top, bot = lines[0] - 0.5 * s, lines[-1] + 0.5 * s
     n, _, stats, _ = cv2.connectedComponentsWithStats(clean, connectivity=8)
     clef_end = barlines[0] + 2.2 * s if barlines else 0
+    raw = [tuple(int(v) for v in stats[i]) for i in range(1, n)]
+    # Digits on adjacent strings can touch (big fonts): cut tall blobs between the lines.
+    # Slides/ties drawn as thin lines can glue neighbouring digits: cut wide blobs where a
+    # column holds almost no ink.
+    unglued = []
+    for x, y, w, h, area in raw:
+        if w >= 1.2 * s and h < len(lines) * s:
+            cols = (clean[y : y + h, x : x + w] > 0).sum(axis=0)
+            solid = cols > 2
+            start = None
+            for cx in range(w + 1):
+                if cx < w and solid[cx]:
+                    start = cx if start is None else start
+                elif start is not None:
+                    sub = clean[y : y + h, x + start : x + cx]
+                    ys, xs = np.nonzero(sub)
+                    if len(ys) >= 15:
+                        unglued.append((x + start + xs.min(), y + ys.min(), xs.max() - xs.min() + 1, ys.max() - ys.min() + 1, len(ys)))
+                    start = None
+        else:
+            unglued.append((x, y, w, h, area))
+    pieces = []
+    for x, y, w, h, area in unglued:
+        if 1.3 * s <= h < len(lines) * s and w < 1.2 * s:
+            cuts = [y] + [int((a + b) / 2) for a, b in zip(lines, lines[1:]) if y < (a + b) / 2 < y + h] + [y + h]
+            for y0, y1 in zip(cuts, cuts[1:]):
+                sub = clean[y0:y1, x : x + w]
+                ys, xs = np.nonzero(sub)
+                if len(ys) >= 15:
+                    pieces.append((x + xs.min(), y0 + ys.min(), xs.max() - xs.min() + 1, ys.max() - ys.min() + 1, len(ys)))
+        else:
+            pieces.append((x, y, w, h, area))
     comps = []
-    for i in range(1, n):
-        x, y, w, h, area = (int(v) for v in stats[i])
+    for x, y, w, h, area in pieces:
         cx, cy = x + w / 2, y + h / 2
-        if top < cy < bot and cx > clef_end and area >= 15 and w < 1.2 * s and 0.45 * s < h < 1.3 * s:
-            comps.append((x, y, w, h, cx, cy))
+        if (
+            top < cy < bot and cx > clef_end and area >= 15
+            and 0.18 * s < w < 1.2 * s  # thinner = stem fragment
+            and 0.45 * s < h < 1.3 * s
+        ):
+            comps.append((int(x), int(y), int(w), int(h), cx, cy))
     digit_h = float(np.median([c[3] for c in comps])) if comps else s * 0.8
     glyphs: list[Glyph] = []
     for x, y, w, h, cx, cy in comps:
@@ -232,16 +317,28 @@ def analyse_strip(img_bgr: np.ndarray) -> StripTab:
     for bar in bars:
         # first bar of a page: number may be shifted right past the clef
         near = [g for g in num_glyphs if bar.x0 - s < g[0] < bar.x0 + (3.5 * s if bar is bars[0] else s)]
+        grown = True
+        while near and grown:  # pull in the following digits of a multi-digit number
+            right = max(g[0] + g[2] for g in near)
+            more = [g for g in num_glyphs if g not in near and 0 <= g[0] - right < 0.5 * s]
+            near += more
+            grown = bool(more)
         if near:
             bx, by, bw, bh = _boxes_union(near)
             t = _tess(_crop(gray, (bx, by + num_y0, bw, bh)), "0123456789", psm=7, scale=4)
             bar.number = int(t) if t.isdigit() else None
 
     # --- chord names (bold text row above the bar numbers)
-    chord_ink = clean[: int(lines[0] - 1.3 * s)]
+    # chord names sit just above the tab; anything higher is e.g. a notation staff
+    chord_y0 = max(0, int(lines[0] - 4 * s))
+    chord_ink = _erase_lines(ink, s)[chord_y0 : int(lines[0] - 1.3 * s)]
     n, _, cstats, _ = cv2.connectedComponentsWithStats(chord_ink, connectivity=8)
     cg = sorted(
-        (tuple(int(v) for v in cstats[i][:4]) for i in range(1, n) if cstats[i][4] > 20 and cstats[i][3] > 0.5 * s),
+        (
+            (int(cstats[i][0]), int(cstats[i][1]) + chord_y0, int(cstats[i][2]), int(cstats[i][3]))
+            for i in range(1, n)
+            if cstats[i][4] > 20 and cstats[i][3] > 0.5 * s
+        ),
         key=lambda g: g[0],
     )
     groups: list[list[tuple]] = []
@@ -254,14 +351,14 @@ def analyse_strip(img_bgr: np.ndarray) -> StripTab:
     for grp in groups:
         box = _boxes_union(grp)
         t = _tess(_crop(gray, box, pad=6), "ABCDEFGmajsudi0123456789#b/+", psm=7, scale=2)
-        if t:
+        if CHORD_RE.fullmatch(t):  # drops technique marks ("sl.", "P", "H") and noise
             chord_boxes.append((box, t))
     for bar in bars:
         for box, t in chord_boxes:
             if bar.x0 - s < box[0] < bar.x1 - s:
                 bar.chords.append((float(box[0]), t))
 
-    return StripTab(lines, s, barlines, bars, glyphs, chord_boxes)
+    return StripTab(lines, s, barlines, bars, glyphs, chord_boxes, img_bgr)
 
 
 # ---------------------------------------------------------------- glyph classification
@@ -409,7 +506,11 @@ def merge_bars(tabs: list[StripTab]) -> tuple[dict[int, Bar], list[tuple[int, in
     merged: dict[int, Bar] = {}
     shown: Counter[int] = Counter()
     conflicts = []
+    last = 0
     for i, tab in enumerate(tabs):
+        _check_numbering(tab, merged, last)
+        nums = [b.number for b in tab.bars if b.number is not None]
+        last = max(nums) if nums else last
         for bar in tab.bars:
             if bar.number is None:
                 continue
@@ -427,6 +528,37 @@ def merge_bars(tabs: list[StripTab]) -> tuple[dict[int, Bar], list[tuple[int, in
     return merged, conflicts
 
 
+def _check_numbering(tab: StripTab, merged: dict[int, Bar], last: int) -> None:
+    """Fix bar numbers, which are tiny and often misread (57 -> 37, 18 -> 0) or missing.
+    Pages come in playing order, so in order of preference a page:
+      1. continues the previous page (its read numbers say so),
+      2. jumps back to bars whose content matches (a replayed repeat),
+      3. overlaps recent bars with the same content (scrolling tab videos),
+      4. otherwise simply continues the previous page."""
+    if not tab.bars:
+        return
+    nums = [b.number for b in tab.bars]
+    texts = [bar_to_text(b) for b in tab.bars]
+
+    def matches(start: int) -> int:
+        return sum(start + i in merged and bar_to_text(merged[start + i]) == t for i, t in enumerate(texts))
+
+    def renumber(start: int) -> None:
+        for i, b in enumerate(tab.bars):
+            b.number = start + i
+
+    if nums[0] is not None and (nums[0] == last + 1 or (last == 0 and None not in nums)):
+        return
+    if nums[0] is not None and nums[0] <= last and matches(nums[0]) * 2 >= len(nums):
+        return
+    for start in range(last, max(0, last - 8), -1):  # overlap with the last few bars
+        overlap = min(len(texts), last - start + 1)
+        if overlap and matches(start) == overlap and any(t for t in texts[:overlap]):
+            renumber(start)
+            return
+    renumber(last + 1)
+
+
 def format_bars(bars: dict[int, Bar]) -> str:
     return "".join(f"bar {n:>3}: {bar_to_text(b)}\n" for n, b in sorted(bars.items()))
 
@@ -440,8 +572,8 @@ def format_tab(bars: dict[int, Bar], tabs: list[StripTab], labels: list[str]) ->
         if not nums:
             continue
         seen.update(nums)
-        if label != section:
-            out.append(f"\n== {label or 'Section'}\n")
+        if label and label != section:  # unlabelled pages continue the current section
+            out.append(f"\n== {label}\n")
             section = label
         else:
             out.append("\n")
@@ -461,9 +593,9 @@ def read_pages(pages, out_dir) -> str:
 
     overlays = []
     for p, im, tab in zip(pages, images, tabs):
-        ov = debug_overlay(im, tab)
+        ov = debug_overlay(tab.image, tab)
         cv2.imwrite(str(ocr_dir / f"page_{p.index:03d}.png"), ov)
-        overlays.append(cv2.resize(ov, None, fx=0.5, fy=0.5))
+        overlays.append(cv2.resize(ov, (960, int(ov.shape[0] * 960 / ov.shape[1]))))
     cv2.imwrite(str(out_dir / "ocr_sheet.jpg"), np.vstack(overlays), [cv2.IMWRITE_JPEG_QUALITY, 85])
 
     merged, conflicts = merge_bars(tabs)
