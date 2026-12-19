@@ -19,7 +19,7 @@ class DownloadedVideo:
     path: Path
 
 
-def download(url: str, out_dir: Path, max_height: int = 1080) -> DownloadedVideo:
+def download(url: str, out_dir: Path, max_height: int = 1080, on_progress=None) -> DownloadedVideo:
     """Download video (no audio needed) at up to `max_height`p into out_dir/<id>/video.<ext>.
 
     Higher resolution matters: tab digits are small, so OCR needs sharp frames.
@@ -38,6 +38,14 @@ def download(url: str, out_dir: Path, max_height: int = 1080) -> DownloadedVideo
         "no_warnings": True,
         "noprogress": True,
     }
+    if on_progress:
+
+        def hook(d: dict) -> None:
+            total = d.get("total_bytes") or d.get("total_bytes_estimate")
+            if d.get("status") == "downloading" and total:
+                on_progress(d.get("downloaded_bytes", 0) / total)
+
+        opts["progress_hooks"] = [hook]
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)
         path = Path(ydl.prepare_filename(info))

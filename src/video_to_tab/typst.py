@@ -5,6 +5,7 @@ one tab line per video page, `|:` / `:|xN` repeats, `@Chord` names."""
 from __future__ import annotations
 
 import re
+import unicodedata
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -114,7 +115,9 @@ GENERIC = re.compile(
 def song_meta(video_title: str, uploader: str) -> tuple[str, str, str]:
     """'The Winner Takes It All - ABBA - Fingerstyle Guitar Tutorial + TAB' ->
     (title, music, arranged), following the ukulele tabs' conventions."""
-    parts = [p.strip(" .") for p in re.split(r"\s+[-–—|]\s+", video_title) if p.strip(" .")]
+    clean = "".join(c for c in video_title if unicodedata.category(c) != "So")  # emoji
+    clean = re.sub(r"\(([^)]*)\)", lambda m: "" if GENERIC.sub("", m[1]).strip(" &+,") == "" else m[0], clean)
+    parts = [p.strip(" .,") for p in re.split(r"\s+[-–—|]\s+", clean) if p.strip(" .,")]
     # drop the "Fingerstyle Guitar Tutorial + TAB & Lyrics" kind of parts
     parts = [p for p in parts if re.sub(r"[^a-z]", "", GENERIC.sub("", p).lower())] or parts
     title = parts[0] if parts else video_title
@@ -133,6 +136,19 @@ def _uncaps(s: str) -> str:
 
 def slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-") or "tab"
+
+
+def compile_svgs(typ: Path, out_dir: Path) -> list[Path]:
+    """One SVG per page (for previews in the UI)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("page-*.svg"):
+        old.unlink()
+    r = subprocess.run(
+        ["typst", "compile", "--format", "svg", str(typ), str(out_dir / "page-{0p}.svg")], capture_output=True, text=True
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"typst compile failed:\n{r.stderr}")
+    return sorted(out_dir.glob("page-*.svg"))
 
 
 def compile_pdf(typ: Path) -> Path:

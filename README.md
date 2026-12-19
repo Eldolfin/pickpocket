@@ -3,9 +3,24 @@
 YouTube guitar tutorial with an on-screen tab → printable tab (Typst + PDF, using the
 [`fretwork`](https://typst.app/universe/package/fretwork) package).
 
+## Web UI
+
+    uv run video-to-tab serve          # opens http://localhost:8737
+
+Paste a link and watch it work (tab pages appear as they're found), then: the
+engraved sheet, an editor for the tab text with live preview, and the detected pages
+next to the YouTube player to compare. Songs are kept in `work/`.
+
+Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
+`src/video_to_tab/web/` (committed, so Node is only needed to change the UI:
+`cd ui && npm install && npm run dev` with the server running, `npm run build` to update).
+Back-end: FastAPI (`server.py`), progress over server-sent events.
+
+## Command line
+
     uv run video-to-tab https://www.youtube.com/watch?v=K643ZIiG-18
 
-Output in `work/<video id>/`: `<song>.pdf` and `<song>.typ`, plus `tab.txt` (the tab
+Output in `work/<video id>/`: `song.pdf` and `song.typ`, plus `tab.txt` (the tab
 as text), `contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read,
 drawn under each original strip) for checking.
 
@@ -33,4 +48,8 @@ yt-dlp for YouTube) on the PATH.
 
 ## Tests
 
-    uv run pytest      # ~30 s, offline, data in tests/cases (see its README)
+    uv run pytest      # ~40 s, offline, data in tests/cases (see its README)
+
+## Plans
+
+[`docs/rust-rewrite-plan.md`](docs/rust-rewrite-plan.md): rewrite in Rust with feature parity.

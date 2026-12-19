@@ -127,11 +127,14 @@ def extract_pages(
     sample_fps: float = 4.0,
     change_threshold: float = 0.65,
     min_duration: float = 1.0,
+    on_progress=None,  # (fraction 0-1) while scanning the video
+    on_page=None,  # (Page) as each page is saved
 ) -> list[Page]:
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS)
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     top = detect_strip(cap)
+    total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     min_ink = 0.01  # below this, there's no tab displayed (e.g. title card)
 
     # 1. Sample frames and group consecutive ones with the same ink into segments.
@@ -150,6 +153,8 @@ def extract_pages(
             strip = frame[top:height]
             mask = _ink(strip)
             t = idx / fps
+            if on_progress and idx % (step * 20) == 0:
+                on_progress(min(1.0, idx / max(1, total_frames)))
             has_tab = mask.mean() > min_ink and _strip_top(
                 cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), min_height=(height - top) // 2
             ) is not None
@@ -207,6 +212,8 @@ def extract_pages(
         votes = [read_label(f, top) for f in frames]
         label = Counter(v for v in votes if v).most_common(1)[0][0] if any(votes) else ""
         pages.append(Page(i, round(seg["start"], 2), round(seg["end"], 2), str(strip_path), str(frame_path), label))
+        if on_page:
+            on_page(pages[-1])
     cap.release()
 
     (out_dir / "pages.json").write_text(json.dumps([asdict(p) for p in pages], indent=2))

@@ -1,8 +1,8 @@
 #import "@preview/fretwork:0.2.0": *
 
 #show: song.with(
-  title: "💗 I See The Light",
-  music: "Tangled 💗Rapunzel",
+  title: "I See The Light",
+  music: "Tangled Rapunzel",
   arranged: "Easy FingerStyle • ChaNyle - 💗 I See The Light(Lyrics) - Tangled 💗Rapunzel - Fingerstyle Guitar Tutorial - Tabs &Chords,  Disney",
 )
 

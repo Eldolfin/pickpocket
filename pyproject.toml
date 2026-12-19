@@ -8,9 +8,11 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.168.3",
     "numpy>=2.5.5",
     "opencv-python-headless>=5.1.0.95",
     "tesserocr>=2.13.0",
+    "uvicorn>=0.30",
     "yt-dlp[default]>=2026.12.12",
 ]
 
@@ -23,6 +25,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=9.2.0",
     "pytest-xdist>=3.9.0",
 ]
@@ -30,3 +33,4 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-n auto --dist loadgroup"
+filterwarnings = ["ignore::DeprecationWarning:fastapi.testclient"]
