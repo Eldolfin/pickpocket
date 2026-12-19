@@ -6,12 +6,18 @@ edition.workspace = true
 
 [dependencies]
 image.workspace = true
+include_dir = { version = "0.7.4", optional = true }
 rayon.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+typst = { version = "0.15.1", optional = true }
+typst-kit = { version = "0.15.1", features = ["embedded-fonts", "scan-fonts"], optional = true }
+typst-layout = { version = "0.15.1", optional = true }
+typst-pdf = { version = "0.15.1", optional = true }
+typst-svg = { version = "0.15.1", optional = true }
 
 [dev-dependencies]
 libtest-mimic.workspace = true
@@ -19,3 +25,8 @@ libtest-mimic.workspace = true
 [[test]]
 name = "cases"
 harness = false
+
+[features]
+default = ["embedded-typst"]
+# compile Typst in-process (otherwise the `typst` CLI is used)
+embedded-typst = ["dep:typst", "dep:typst-pdf", "dep:typst-svg", "dep:typst-kit", "dep:typst-layout", "dep:include_dir"]

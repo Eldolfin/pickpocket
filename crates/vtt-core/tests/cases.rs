@@ -5,7 +5,7 @@
 use libtest_mimic::{Arguments, Failed, Trial};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use vtt_core::tabtext;
+use vtt_core::{tabtext, typst};
 
 #[derive(Debug, Deserialize)]
 #[allow(dead_code)]
@@ -58,6 +58,30 @@ fn tabtext_round_trip(case: &Case) -> Result<(), Failed> {
     check(printed == text, || diff(&text, &printed))
 }
 
+/// `song.typ` generated from `tab.txt` is identical; it compiles to a PDF.
+fn typst_source(case: &Case) -> Result<(), Failed> {
+    let data = case.data();
+    let (title, music, arranged) = typst::song_meta(&data.title, &data.uploader);
+    let typ = typst::to_typst(&case.read("tab.txt"), &title, &music, &arranged);
+    let expected = case.read("song.typ");
+    check(typ == expected, || diff(&expected, &typ))?;
+    let dir = tempdir(&format!("typst-{}", case.name()));
+    let path = dir.join("song.typ");
+    std::fs::write(&path, &typ)?;
+    let pdf = typst::compile_pdf(&path)?;
+    check(std::fs::read(&pdf)?.starts_with(b"%PDF"), || {
+        "not a PDF".into()
+    })
+}
+
+fn tempdir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("vtt-tests-{}", std::process::id()))
+        .join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 /// First differing line, for readable failures.
 fn diff(expected: &str, got: &str) -> String {
     for (i, (e, g)) in expected.lines().zip(got.lines()).enumerate() {
@@ -81,6 +105,14 @@ fn main() {
         trials.push(Trial::test(format!("tabtext::{name}"), move || {
             tabtext_round_trip(&c)
         }));
+        let c = case.clone();
+        trials.push(Trial::test(format!("typst::{name}"), move || {
+            typst_source(&c)
+        }));
     }
-    libtest_mimic::run(&args, trials).exit();
+    let conclusion = libtest_mimic::run(&args, trials);
+    let _ = std::fs::remove_dir_all(
+        std::env::temp_dir().join(format!("vtt-tests-{}", std::process::id())),
+    );
+    conclusion.exit();
 }

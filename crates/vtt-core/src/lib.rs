@@ -6,3 +6,4 @@
 
 pub mod model;
 pub mod tabtext;
+pub mod typst;
