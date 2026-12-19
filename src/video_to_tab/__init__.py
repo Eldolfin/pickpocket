@@ -2,6 +2,7 @@ import argparse
 from pathlib import Path
 
 from .download import download
+from .frames import extract_pages
 
 
 def main() -> None:
@@ -13,3 +14,10 @@ def main() -> None:
     video = download(args.url, args.out)
     print(f"Downloaded: {video.title!r} by {video.uploader}")
     print(f"  {video.width}x{video.height}, {video.duration:.0f}s -> {video.path}")
+
+    work = video.path.parent
+    pages = extract_pages(video.path, work)
+    print(f"Extracted {len(pages)} tab pages -> {work / 'frames'}")
+    for p in pages:
+        print(f"  #{p.index:<3} {p.start:7.1f}s - {p.end:7.1f}s")
+    print(f"Contact sheet: {work / 'contact_sheet.jpg'}")
