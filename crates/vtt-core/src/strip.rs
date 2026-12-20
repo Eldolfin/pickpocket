@@ -107,7 +107,9 @@ pub fn analyse_strip(img: &Bgr, ocr: &dyn Ocr) -> Result<StripTab, NoStaff> {
     // a staff opening with a barline is the start of a system: clef (and maybe a time
     // signature) right after it. Otherwise the page starts mid-system: nothing to skip.
     let read_from = match barlines.first() {
-        Some(&b) if (b as f64) < sx0 + s => b as f64 + 2.2 * s,
+        Some(&b) if !geometry::staff_continues_left(&gray, &lines, b as usize) => {
+            b as f64 + 2.2 * s
+        }
         _ => sx0,
     };
     let glyphs = glyphs::find_glyphs(&clean, &gray, &lines, s, (read_from, sx1));
