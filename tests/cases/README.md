@@ -48,7 +48,7 @@ changes the bars of `tab.txt`, renumber this file too.
 | `UVSQrHJj06Q` Still Loving You | `H`, `P`, `sl.` slides, repeated pages | snapshot, `techniques.json` |
 | `AA1j5TaqRYs` The Unforgiven | `H` and `sl.` on most bars, strum arrows | snapshot (arrows / `H` read as 4), `techniques.json` |
 | `2SnwOmYZ84E` Just The Two Of Us (Kenneth Acoustic) | scrolling tab, grace-note slides, unlabelled arcs | snapshot (bars of repeated windows merged), `techniques.json` |
-| `z6hea9QIsI4` Flower In A Hurricane (Kenneth Acoustic) | chord diagram box beside the staff, pages starting mid-system (no clef), big digits touching across strings, dead notes (`x`) | snapshot; known wrong: zeros under a digit read as 6, dead notes missing; `techniques.json` |
+| `z6hea9QIsI4` Flower In A Hurricane (Kenneth Acoustic) | chord diagram box beside the staff, pages starting mid-system (no clef), big digits touching across strings, dead notes (`x`) | snapshot, spot-checked against the strips; known wrong: dead notes missing, the tied last notes (`(2/3 11/2)`); `techniques.json` |
 
 No Easy FingerStyle (ChaNyle) case with techniques yet: its videos that use them
 (Canon in D, My Heart Will Go On, Desperado...) use the compact cream layout (two

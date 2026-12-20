@@ -11,6 +11,8 @@ ARG DEBIAN=trixie
 
 # ---------------------------------------------------------------- build
 FROM rust:1-${DEBIAN} AS build
+# `dist` (thin LTO) for published images; `release` links much faster for local deploys
+ARG PROFILE=dist
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libtesseract-dev libleptonica-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
@@ -20,8 +22,8 @@ COPY crates crates
 # The front-end is prebuilt and committed in crates/vtt-server/web (no Node needed).
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --locked --profile dist -p vtt-cli \
-    && cp target/dist/video-to-tab /usr/local/bin/video-to-tab
+    cargo build --locked --profile ${PROFILE} -p vtt-cli \
+    && cp target/${PROFILE}/video-to-tab /usr/local/bin/video-to-tab
 
 # ---------------------------------------------------------------- deno
 FROM denoland/deno:bin AS deno

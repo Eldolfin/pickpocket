@@ -113,6 +113,35 @@ pub fn staff_extent(gray: &Gray, lines: &[f64]) -> (usize, usize) {
         .unwrap_or((0, gray.w.saturating_sub(1)))
 }
 
+/// Whether the staff lines run on left of barline `x` (over the 3 spacings before it, at
+/// least half the columns show 4+ lines): the page starts mid-system. Otherwise the
+/// barline opens a system (clef and maybe time signature after it); a label beside the
+/// staff start doesn't count, it isn't drawn on 4 lines.
+pub fn staff_continues_left(gray: &Gray, lines: &[f64], x: usize) -> bool {
+    let background = cv::median_u8(gray.data.iter().copied());
+    let threshold = (200.0f64).max(background - 20.0);
+    let s = spacing(lines);
+    let x0 = x.saturating_sub((3.0 * s) as usize);
+    let x1 = x.saturating_sub(2);
+    if x1 <= x0 + (s as usize) {
+        return false; // the barline is at the image edge
+    }
+    let full = (x0..x1)
+        .filter(|&cx| {
+            lines
+                .iter()
+                .filter(|&&ly| {
+                    let y = ly.round() as i64;
+                    ((y - 1).max(0)..=(y + 1).min(gray.h as i64 - 1))
+                        .any(|y| (gray.get(cx, y as usize) as f64) < threshold)
+                })
+                .count()
+                >= 4
+        })
+        .count();
+    full * 2 >= x1 - x0
+}
+
 /// Python's `round()` (half to even).
 fn py_round(v: f64) -> i64 {
     v.round_ties_even() as i64

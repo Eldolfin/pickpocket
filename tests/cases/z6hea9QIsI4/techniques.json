@@ -115,7 +115,5 @@
   {"bar": 95, "string": 2, "from": 1, "to": 3, "kind": "slide"},
   {"bar": 95, "string": 3, "from": 2, "to": 4, "kind": "slide"},
   {"bar": 97, "string": 2, "from": 1, "to": 3, "kind": "slide"},
-  {"bar": 97, "string": 3, "from": 2, "to": 4, "kind": "slide"},
-  {"bar": 100, "string": 2, "from": 1, "to": 3, "kind": "slide"},
-  {"bar": 100, "string": 3, "from": 2, "to": 4, "kind": "slide"}
+  {"bar": 97, "string": 3, "from": 2, "to": 4, "kind": "slide"}
 ]

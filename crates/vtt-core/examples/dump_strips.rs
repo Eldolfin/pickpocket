@@ -30,7 +30,7 @@ fn main() {
                 "bars": t.bars.iter().map(|b| json!([b.number, b.x0, b.x1, b.repeat_start, b.repeat_end,
                     b.chords.iter().map(|c| c.1.clone()).collect::<Vec<_>>()])).collect::<Vec<_>>(),
                 "glyphs": t.glyphs.iter().map(|g| json!([[g.bbox.x, g.bbox.y, g.bbox.w, g.bbox.h], g.string,
-                    if g.kind == GlyphKind::Digit { "digit" } else { "paren" }, g.label])).collect::<Vec<_>>(),
+                    if g.kind == GlyphKind::Paren { "paren" } else { "digit" }, g.label])).collect::<Vec<_>>(),
             })
         })
         .collect();

@@ -5,6 +5,17 @@
 services:
   app:
     image: ${VTT_IMAGE:?set VTT_IMAGE}
+    # On stop, keep serving for a few seconds: Swarm drops the old container from DNS
+    # first, but the proxy may still send it requests until its DNS cache (2 s) expires.
+    entrypoint:
+      - tini
+      - --
+      - sh
+      - -c
+      - |
+        docker-entrypoint.sh serve --no-browser -o /work & pid=$$!
+        trap 'sleep 5; kill -TERM $$pid' TERM INT
+        wait $$pid; wait $$pid
     environment:
       RUST_LOG: info
       VTT_YTDLP_UPDATE: "1"
@@ -12,7 +23,7 @@ services:
       - ${VTT_DATA:?set VTT_DATA}/work:/work
       - cache:/cache
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8737/api/health"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8737/api/songs"] # cheap; /api/health runs every dependency
       interval: 5s
       timeout: 3s
       retries: 3

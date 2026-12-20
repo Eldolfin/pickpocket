@@ -29,7 +29,7 @@ mkdir -p "$DATA/failed"
 log "building $image ($(git -C "$SRC" log -1 --format=%s "$sha"))"
 git -C "$SRC" checkout -q --detach "$sha"
 # BuildKit (docker-buildx) is required: the Dockerfile uses cache mounts
-if ! DOCKER_BUILDKIT=1 docker build --progress=plain -t "$image" "$SRC" >"$DATA/build.log" 2>&1; then
+if ! DOCKER_BUILDKIT=1 docker build --progress=plain --build-arg PROFILE=release -t "$image" "$SRC" >"$DATA/build.log" 2>&1; then
   log "FAILED: build of $image (see $DATA/build.log), keeping ${current:-nothing}"
   touch "$DATA/failed/$sha"
   exit 1
@@ -43,12 +43,22 @@ VTT_IMAGE=$image VTT_DATA=$DATA docker stack deploy --detach=false --resolve-ima
 
 now=$(docker service inspect "${STACK}_app" --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}')
 state=$(docker service inspect "${STACK}_app" --format '{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}')
-if [ "${now%%@*}" = "$image" ] && [ "$state" != "rollback_completed" ] && [ "$state" != "paused" ]; then
+healthy() { curl -fsS -m 5 -o /dev/null "http://127.0.0.1:${VTT_PORT:-8737}/api/songs"; }
+if [ "${now%%@*}" = "$image" ] && [ "$state" != "rollback_completed" ] && [ "$state" != "paused" ] && healthy; then
   log "deployed $image"
+  echo "$image" > "$DATA/good"
   # keep the previous images (for `deploy.sh <sha>`), drop older ones
   docker image ls video-to-tab --format '{{.Tag}}' | tail -n +4 | xargs -I{} docker image rm -f video-to-tab:{} >/dev/null 2>&1 || true
 else
   log "FAILED: $image unhealthy, rolled back to ${now} ($state)"
   touch "$DATA/failed/$sha"
+  # Swarm's rollback goes to the previous spec, which isn't always the last good one:
+  # make sure the last image known to be healthy is what runs
+  good=$(cat "$DATA/good" 2>/dev/null || true)
+  if [ -n "$good" ] && { [ "${now%%@*}" != "$good" ] || ! healthy; }; then
+    log "restoring $good"
+    VTT_NGINX_HASH=$(shasum "$SRC/deploy/local/nginx.conf" | cut -c1-12) \
+    VTT_IMAGE=$good VTT_DATA=$DATA docker stack deploy --detach=false --resolve-image never -c "$SRC/deploy/local/stack.yml" "$STACK" >/dev/null || true
+  fi
   exit 1
 fi

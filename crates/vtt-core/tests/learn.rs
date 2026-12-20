@@ -1,6 +1,11 @@
-//! Learning from a manual correction on real strips: in the Kenneth Acoustic case,
-//! zeros written under another digit on string 4 are read as 6 (`(6/4 0/3)`).
-//! Correcting one of them by hand must fix the others on the next run.
+//! Learning from a manual correction on real strips (the Kenneth Acoustic case): the
+//! glyphs of a corrected note must be read like the correction on the next run, and so
+//! must the glyphs that look the same elsewhere, and nothing else.
+//!
+//! The case used to read zeros under another digit on string 4 as 6 (`(6/4 0/3)`), and
+//! correcting one fixed the others. Glyphs are now isolated from their neighbours and
+//! read right, so the test goes the other way: a "correction" of one of these zeros to
+//! 6 must turn the zeros that look like it into 6s.
 
 use std::path::Path;
 use vtt_core::learn::{self, Sample};
@@ -19,7 +24,7 @@ fn read(images: &[image::Bgr], learned: &[Sample]) -> (String, learn::NoteDigits
 }
 
 #[test]
-fn a_correction_fixes_the_same_misread_elsewhere() {
+fn a_correction_applies_to_look_alikes_elsewhere() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/cases")
         .join(CASE)
@@ -33,9 +38,11 @@ fn a_correction_fixes_the_same_misread_elsewhere() {
     // (all of them: the seeds, hence the misreads, depend on the whole video)
     let images: Vec<image::Bgr> = strips.iter().map(|p| image::load_bgr(p).unwrap()).collect();
     let (text, digits) = read(&images, &[]);
-    let misread = "(6/4 0/3)";
-    let before = text.matches(misread).count();
-    assert!(before >= 3, "expected the known misread:\n{text}");
+    let (read_as, fixed) = ("(0/4 0/3)", "(6/4 0/3)");
+    assert!(
+        text.matches(read_as).count() >= 3 && !text.contains("6/"),
+        "expected zeros under another digit, and no 6:\n{text}"
+    );
     // the glyphs behind the notes line up with the tab text
     let n_notes: usize = vtt_core::tabtext::parse(&text)
         .unwrap()
@@ -47,8 +54,8 @@ fn a_correction_fixes_the_same_misread_elsewhere() {
         .sum();
     assert_eq!(digits.notes.len(), n_notes);
 
-    // fix the first one by hand, learn it (through the files a run and an edit use)
-    let edited = text.replacen(misread, "(0/4 0/3)", 1);
+    // "fix" the first one by hand, learn it (through the files a run and an edit use)
+    let edited = text.replacen(read_as, fixed, 1);
     let work = std::env::temp_dir().join(format!("vtt-learn-case-{}", std::process::id()));
     let song = work.join(CASE);
     std::fs::create_dir_all(&song).unwrap();
@@ -59,22 +66,19 @@ fn a_correction_fixes_the_same_misread_elsewhere() {
     let learned = learned.unwrap();
     assert_eq!((learned.added, learned.removed), (1, 0));
     assert_eq!(samples.len(), 1);
-    assert_eq!(samples[0].label, "0");
+    assert_eq!(samples[0].label, "6");
 
     let (again, _) = read(&images, &samples);
-    // the corrected note now reads right, and so do others that look the same
-    let i = text.lines().position(|l| l.contains(misread)).unwrap();
-    let in_line = |t: &str| t.lines().nth(i).unwrap().matches(misread).count();
+    // the corrected note now reads like the correction, and so do others that look the
+    // same
+    let i = text.lines().position(|l| l.contains(read_as)).unwrap();
+    let line = again.lines().nth(i).unwrap();
+    assert!(line.contains(fixed), "{line}");
+    let after = again.matches(fixed).count();
     assert!(
-        in_line(&again) < in_line(&text),
-        "{}",
-        again.lines().nth(i).unwrap()
+        after > 1,
+        "{after} notes read as corrected after learning:\n{again}"
     );
-    let after = again.matches(misread).count();
-    assert!(
-        after < before,
-        "{before} -> {after} misreads after learning:\n{again}"
-    );
-    // nothing else changes: only these 6s became 0s
-    assert_eq!(again.replace("6/4", "0/4"), text.replace("6/4", "0/4"));
+    // nothing else changes: only zeros on string 4 became 6s
+    assert_eq!(again.replace("6/4", "0/4"), text);
 }
