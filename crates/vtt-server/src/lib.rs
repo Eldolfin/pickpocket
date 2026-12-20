@@ -4,7 +4,8 @@
 //!
 //! API (used by `ui/src/lib/api.ts`):
 //! - `GET /api/songs`, `GET|DELETE /api/songs/{id}`, `PUT /api/songs/{id}/tab` (`{text}`),
-//!   `PUT /api/songs/{id}/meta` (`{title, music, arranged}`), `GET /api/songs/{id}/download`
+//!   `PUT /api/songs/{id}/meta` (`{title, music, arranged}`), `GET /api/songs/{id}/download`,
+//!   `PUT /api/songs/{id}/library` (`{favorite, tags}`, no rebuild)
 //! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
 //! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
 //!   `GET /api/jobs/{job}/events` (SSE, replayed from the start)
@@ -105,6 +106,7 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .route("/api/songs/{id}", get(song).delete(delete_song))
         .route("/api/songs/{id}/tab", put(save_tab))
         .route("/api/songs/{id}/meta", put(save_meta))
+        .route("/api/songs/{id}/library", put(save_library))
         .route("/api/songs/{id}/download", get(download_pdf))
         .route("/files/{id}/{*path}", get(files))
         .route("/api/jobs", get(active).post(start))
@@ -174,7 +176,11 @@ impl AppState {
 
     fn summary(&self, d: &Path) -> Value {
         let id = name(d);
-        let mut v = serde_json::to_value(pipeline::load_meta(d)).unwrap_or_else(|_| json!({}));
+        let mut meta = pipeline::load_meta(d);
+        if meta.added == 0 {
+            meta.added = added_fallback(d);
+        }
+        let mut v = serde_json::to_value(meta).unwrap_or_else(|_| json!({}));
         let extra = json!({
             "id": id,
             "pages": read_pages(d).len(),
@@ -185,6 +191,17 @@ impl AppState {
         merge(&mut v, extra);
         v
     }
+}
+
+/// "Date added" of songs made before it was recorded in `meta.json`: when the video's
+/// metadata was first written (`info.json` is never rewritten), else `meta.json`.
+fn added_fallback(d: &Path) -> u64 {
+    ["info.json", "meta.json"]
+        .iter()
+        .find_map(|f| d.join(f).metadata().ok()?.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|t| t.as_secs())
+        .unwrap_or_default()
 }
 
 fn name(d: &Path) -> String {
@@ -231,18 +248,16 @@ fn preview(d: &Path) -> Vec<String> {
 }
 
 async fn songs(State(s): State<Shared>) -> ApiResult<Json<Vec<Value>>> {
-    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&s.work)
+    let mut songs: Vec<Value> = std::fs::read_dir(&s.work)
         .map_err(ApiError::internal)?
         .flatten()
         .map(|e| e.path())
-        .filter(|d| d.is_dir())
-        .filter_map(|d| {
-            let mtime = d.join("meta.json").metadata().ok()?.modified().ok()?;
-            Some((mtime, d))
-        })
+        .filter(|d| d.is_dir() && d.join("meta.json").is_file())
+        .map(|d| s.summary(&d))
         .collect();
-    dirs.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
-    Ok(Json(dirs.iter().map(|(_, d)| s.summary(d)).collect()))
+    // most recently added first (the UI can re-sort)
+    songs.sort_by_key(|v| std::cmp::Reverse(v["added"].as_u64().unwrap_or(0)));
+    Ok(Json(songs))
 }
 
 async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
@@ -314,10 +329,53 @@ async fn save_meta(
     meta.title = body.title;
     meta.music = body.music;
     meta.arranged = body.arranged;
+    if meta.added == 0 {
+        meta.added = added_fallback(&d);
+    }
     pipeline::write_meta(&d, &meta).map_err(ApiError::internal)?;
     let text = read_text(&d.join("tab.txt"));
     let error = build(d, text).await?;
     Ok(Json(json!({ "error": error })))
+}
+
+#[derive(Deserialize)]
+struct LibraryIn {
+    #[serde(default)]
+    favorite: bool,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+/// Tags as stored: trimmed, inner whitespace collapsed, no empty ones, no duplicates
+/// (case-insensitive, first spelling kept), in the given order.
+fn clean_tags(tags: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tags {
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !t.is_empty() && !out.iter().any(|o| o.to_lowercase() == t.to_lowercase()) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Favorite and tags: library-only, the sheet isn't rebuilt.
+async fn save_library(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<LibraryIn>,
+) -> ApiResult<Json<Value>> {
+    let d = s.song_dir(&id)?;
+    let mut meta = pipeline::load_meta(&d);
+    meta.favorite = body.favorite;
+    meta.tags = clean_tags(body.tags);
+    if meta.added == 0 {
+        meta.added = added_fallback(&d);
+    }
+    pipeline::write_meta(&d, &meta).map_err(ApiError::internal)?;
+    Ok(Json(
+        json!({ "favorite": meta.favorite, "tags": meta.tags }),
+    ))
 }
 
 async fn delete_song(
@@ -503,5 +561,26 @@ async fn static_file(uri: Uri) -> Response {
             ([(header::CONTENT_TYPE, mime.to_string())], f.contents()).into_response()
         }
         None => ApiError::not_found("Not Found").into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_tags;
+
+    #[test]
+    fn tags_are_cleaned() {
+        let tags = [
+            "  learning ",
+            "",
+            "Mastered",
+            "mastered",
+            "to   learn",
+            "Learning",
+        ];
+        assert_eq!(
+            clean_tags(tags.iter().map(|t| t.to_string()).collect()),
+            ["learning", "Mastered", "to learn"]
+        );
     }
 }

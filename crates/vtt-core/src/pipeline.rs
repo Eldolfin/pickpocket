@@ -55,6 +55,17 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
         .map(Path::to_path_buf)
         .unwrap_or_else(|| out.to_path_buf());
     let (title, music, arranged) = typst::song_meta(&video.title, &video.uploader);
+    // re-runs keep what the user set in the library
+    let previous = if work.join("meta.json").exists() {
+        load_meta(&work)
+    } else {
+        SongMeta::default()
+    };
+    let added = if previous.added > 0 {
+        previous.added
+    } else {
+        unix_now()
+    };
     let mut meta = SongMeta {
         id: video.id.clone(),
         url: format!("https://www.youtube.com/watch?v={}", video.id),
@@ -65,6 +76,9 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
         music,
         arranged,
         status: "processing".into(),
+        added,
+        favorite: previous.favorite,
+        tags: previous.tags,
         ..Default::default()
     };
     write_meta(&work, &meta)?;
@@ -310,6 +324,13 @@ pub fn load_meta(work: &Path) -> SongMeta {
                 ..Default::default()
             }
         })
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
 }
 
 pub fn write_meta(work: &Path, meta: &SongMeta) -> Result<(), PipelineError> {

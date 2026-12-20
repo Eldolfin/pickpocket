@@ -19,6 +19,9 @@ compiled in-process with a vendored `fretwork` (no typst install, works offline)
 Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
 next to the YouTube player to compare. Songs are kept in `work/`.
+The library can be searched (title, artist, uploader, tags) and sorted by date added,
+title or artist; favorites and tags (e.g. `learning`, `mastered`) are saved in each
+song's `meta.json` and kept when a song is re-run.
 
 Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
 `crates/vtt-server/web/` (committed and embedded in the binary, so Node is only

@@ -16,6 +16,9 @@ export type Song = {
   thumbnail: string
   has_pdf: boolean
   running: boolean
+  added: number // Unix seconds
+  favorite: boolean
+  tags: string[]
 }
 
 export type Page = {
@@ -57,6 +60,8 @@ export const api = {
     put(`/api/songs/${id}/tab`, { text }).then(json<{ error: string | null; preview: string[] }>),
   saveMeta: (id: string, meta: { title: string; music: string; arranged: string }) =>
     put(`/api/songs/${id}/meta`, meta).then(json<{ error: string | null }>),
+  saveLibrary: (id: string, lib: { favorite: boolean; tags: string[] }) =>
+    put(`/api/songs/${id}/library`, lib).then(json<{ favorite: boolean; tags: string[] }>),
   active: () => fetch('/api/jobs').then(json<{ job: string; song: string; url: string }[]>),
   remove: (id: string) => fetch(`/api/songs/${id}`, { method: 'DELETE' }).then(json<{}>),
   start: (url: string, force = false) =>

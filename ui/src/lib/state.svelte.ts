@@ -19,6 +19,21 @@ export async function refreshLibrary() {
   library.loaded = true
 }
 
+/** Set a song's favorite flag and tags (saved in its meta.json); returns what was stored. */
+export async function setLibrary(id: string, lib: { favorite: boolean; tags: string[] }) {
+  const saved = await api.saveLibrary(id, lib)
+  const s = library.songs.find((s) => s.id === id)
+  if (s) Object.assign(s, saved)
+  return saved
+}
+
+/** Every tag used in the library, most used first. */
+export function allTags(songs: Song[]) {
+  const count = new Map<string, number>()
+  for (const s of songs) for (const t of s.tags ?? []) count.set(t, (count.get(t) ?? 0) + 1)
+  return [...count.keys()].sort((a, b) => count.get(b)! - count.get(a)! || a.localeCompare(b))
+}
+
 // ---------------------------------------------------------------- the running job (one at a time)
 
 export const STAGES: { key: Stage; label: string; hint: string }[] = [
