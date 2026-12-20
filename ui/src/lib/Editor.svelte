@@ -154,33 +154,33 @@
 
   const theme = EditorView.theme(
     {
-      '&': { height: '100%', color: 'var(--color-stone-200)', backgroundColor: 'transparent', fontSize: 'inherit' },
+      '&': { height: '100%', color: 'var(--color-fg)', backgroundColor: 'transparent', fontSize: 'inherit' },
       '&.cm-focused': { outline: 'none' },
       '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5rem' },
-      '.cm-content': { padding: '0.75rem 0', caretColor: 'var(--color-amber-300)' },
-      '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--color-amber-300)' },
+      '.cm-content': { padding: '0.75rem 0', caretColor: 'var(--color-accent)' },
+      '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--color-accent)' },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
-        { backgroundColor: 'rgb(251 191 36 / 0.3)' },
-      '.cm-activeLine': { backgroundColor: 'color-mix(in oklab, var(--color-white) 3%, transparent)' },
-      '.cm-line.cm-playing-bar': { backgroundColor: 'rgb(251 191 36 / 0.18)', boxShadow: 'inset 3px 0 0 #fbbf24' },
-      '.cm-selectionMatch': { backgroundColor: 'color-mix(in oklab, var(--color-white) 8%, transparent)' },
+        { backgroundColor: 'color-mix(in oklab, var(--color-accent) 30%, transparent)' },
+      '.cm-activeLine': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 3%, transparent)' },
+      '.cm-line.cm-playing-bar': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 12%, transparent)', boxShadow: 'inset 2px 0 0 var(--color-accent)' },
+      '.cm-selectionMatch': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 8%, transparent)' },
       '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgb(125 211 252 / 0.2)', color: 'inherit' },
-      '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--color-stone-600)', border: 'none' },
-      '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--color-stone-400)' },
+      '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--syntax-dim)', border: 'none' },
+      '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--color-fg-2)' },
       '.cm-foldGutter .cm-gutterElement': { cursor: 'pointer', padding: '0 4px' },
-      '.cm-foldPlaceholder': { backgroundColor: 'color-mix(in oklab, var(--color-white) 8%, transparent)', border: 'none', color: 'var(--color-stone-400)', padding: '0 6px' },
-      '.cm-tooltip': { backgroundColor: 'var(--color-stone-900)', border: '1px solid color-mix(in oklab, var(--color-white) 10%, transparent)', borderRadius: '0.5rem', color: 'var(--color-stone-200)' },
-      '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'rgb(251 191 36 / 0.25)', color: 'var(--color-stone-100)' },
-      '.cm-completionDetail': { color: 'var(--color-stone-500)', marginLeft: '0.5em' },
+      '.cm-foldPlaceholder': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 8%, transparent)', border: 'none', color: 'var(--color-fg-2)', padding: '0 6px' },
+      '.cm-tooltip': { backgroundColor: 'var(--color-raised)', border: '1px solid color-mix(in oklab, var(--color-fg) 8%, transparent)', borderRadius: '0.5rem', color: 'var(--color-fg)' },
+      '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 8%, transparent)', color: 'var(--color-fg)' },
+      '.cm-completionDetail': { color: 'var(--color-fg-3)', marginLeft: '0.5em' },
       '.cm-diagnostic': { padding: '4px 8px' },
-      '.cm-diagnostic-error': { borderLeftColor: '#fb7185' },
-      '.cm-diagnostic-warning': { borderLeftColor: '#fbbf24' },
-      '.cm-panels': { backgroundColor: 'var(--color-stone-900)', color: 'var(--color-stone-200)' },
-      '.cm-panels.cm-panels-bottom': { borderTop: '1px solid color-mix(in oklab, var(--color-white) 10%, transparent)' },
-      '.cm-textfield': { backgroundColor: 'rgb(0 0 0 / 0.3)', border: '1px solid color-mix(in oklab, var(--color-white) 10%, transparent)', borderRadius: '0.25rem' },
-      '.cm-button': { backgroundImage: 'none', backgroundColor: 'color-mix(in oklab, var(--color-white) 5%, transparent)', border: '1px solid color-mix(in oklab, var(--color-white) 10%, transparent)', borderRadius: '0.25rem', color: 'inherit' },
-      '.cm-searchMatch': { backgroundColor: 'rgb(251 191 36 / 0.2)' },
-      '.cm-searchMatch-selected': { backgroundColor: 'rgb(251 191 36 / 0.4)' },
+      '.cm-diagnostic-error': { borderLeftColor: 'var(--color-negative)' },
+      '.cm-diagnostic-warning': { borderLeftColor: 'var(--color-accent)' },
+      '.cm-panels': { backgroundColor: 'var(--color-surface)', color: 'var(--color-fg)' },
+      '.cm-panels.cm-panels-bottom': { borderTop: '1px solid color-mix(in oklab, var(--color-fg) 8%, transparent)' },
+      '.cm-textfield': { backgroundColor: 'var(--color-ink)', border: '1px solid color-mix(in oklab, var(--color-fg) 8%, transparent)', borderRadius: '0.375rem' },
+      '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--color-raised)', border: '1px solid color-mix(in oklab, var(--color-fg) 8%, transparent)', borderRadius: '0.375rem', color: 'inherit' },
+      '.cm-searchMatch': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 20%, transparent)' },
+      '.cm-searchMatch-selected': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 40%, transparent)' },
     },
     { dark: true },
   )
@@ -189,39 +189,39 @@
 <svelte:window onkeydown={keydown} />
 
 <div class="grid gap-4 lg:grid-cols-2">
-  <div class="glass flex h-[65dvh] flex-col overflow-hidden lg:h-[80vh]">
-    <div class="flex items-center gap-3 border-b border-white/10 px-4 py-2 text-xs text-stone-400">
-      <span class="font-medium text-stone-300">tab.txt</span>
-      {#if status === 'rendering'}<span class="inline-flex items-center gap-1 text-amber-300"><Loader2 size={12} class="animate-spin" /> rendering</span>
-      {:else if dirty}<span class="inline-flex items-center gap-1"><span class="size-1.5 rounded-full bg-amber-400"></span> edited</span>
-      {:else if status === 'ok'}<span class="inline-flex items-center gap-1 text-emerald-300"><Check size={12} /> rendered</span>
-      {:else if status === 'error'}<span class="inline-flex items-center gap-1 text-rose-300"><TriangleAlert size={12} /> error</span>{/if}
-      <span class="ml-auto hidden sm:inline">⌘S to render now</span>
-      <button class="-m-1.5 p-1.5 hover:text-stone-200 pointer-coarse:-m-2.5 pointer-coarse:p-2.5 max-sm:ml-auto" onclick={() => (help = !help)} aria-label="Syntax help"><CircleHelp size={15} /></button>
+  <div class="panel flex h-[65dvh] flex-col overflow-hidden lg:h-[80vh]">
+    <div class="flex h-10 items-center gap-3 border-b border-fg/8 px-4 text-xs text-fg-3">
+      <span class="font-mono text-fg-2">tab.txt</span>
+      {#if status === 'rendering'}<span class="inline-flex items-center gap-1.5 text-fg-2"><Loader2 size={12} class="animate-spin" /> Rendering</span>
+      {:else if dirty}<span class="inline-flex items-center gap-1.5"><span class="size-1.5 rounded-full bg-accent"></span> Edited</span>
+      {:else if status === 'ok'}<span class="inline-flex items-center gap-1.5"><Check size={12} class="text-positive" /> Rendered</span>
+      {:else if status === 'error'}<span class="inline-flex items-center gap-1.5 text-negative"><TriangleAlert size={12} /> Error</span>{/if}
+      <span class="ml-auto hidden items-center gap-1.5 sm:inline-flex"><kbd class="kbd">⌘S</kbd> render now</span>
+      <button class="grid size-7 place-items-center rounded-md pointer-coarse:size-10 max-sm:ml-auto transition-colors duration-150 ease-out hover:bg-raised hover:text-fg {help ? 'text-fg' : ''}" onclick={() => (help = !help)} aria-label="Syntax help" aria-expanded={help}><CircleHelp size={16} /></button>
     </div>
     {#if help}
-      <div class="border-b border-white/10 bg-black/20 px-4 py-3 text-xs leading-relaxed text-stone-400">
-        <code class="text-amber-300">== Verse</code> section ·
+      <div class="border-b border-fg/8 bg-ink px-4 py-3 text-xs leading-5 text-fg-2">
+        <code class="text-accent">== Verse</code> section ·
         <code>bar 12:</code> one bar per line, blank line = new tab line ·
         <code>3/2</code> fret 3 on string 2 (1 = high e) ·
         <code>(0/5 2/4)</code> played together ·
-        <code class="text-stone-500">(7)/3</code> tied ·
-        <code class="text-fuchsia-300">@Am</code> chord name ·
-        <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat ·
+        <code class="text-fg-3">(7)/3</code> tied ·
+        <code class="text-(--syntax-chord)">@Am</code> chord name ·
+        <code class="text-(--syntax-repeat)">|:</code> … <code class="text-(--syntax-repeat)">:|x2</code> repeat ·
         click a <code>bar 12:</code> label to play the video from there ·
-        type <code class="text-fuchsia-300">@</code> to complete chord names · fold sections in the gutter (⌘⌥[ / ⌘⌥])
+        type <code class="text-(--syntax-chord)">@</code> to complete chord names · fold sections in the gutter (<kbd class="kbd">⌘⌥[</kbd> / <kbd class="kbd">⌘⌥]</kbd>)
       </div>
     {/if}
     <!-- 16px on phones: smaller inputs make iOS zoom in on focus -->
-    <div bind:this={host} class="min-h-0 flex-1 overflow-hidden text-base sm:text-[13px]"></div>
+    <div bind:this={host} class="min-h-0 flex-1 overflow-hidden bg-ink text-base sm:text-[13px]"></div>
     {#if error}
-      <pre class="max-h-40 overflow-auto border-t border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs whitespace-pre-wrap text-rose-200">{error}</pre>
+      <pre class="max-h-40 overflow-auto border-t border-negative/30 bg-negative/10 px-4 py-2 text-xs whitespace-pre-wrap text-fg">{error}</pre>
     {/if}
   </div>
 
   <div class="flex flex-col gap-4 lg:h-[80vh]">
     <div class="shrink-0"><VideoPlayer id={song.id} {player} /></div>
-    <div class="min-h-0 flex-1 overflow-y-auto rounded-2xl pr-1 transition {status === 'rendering' ? 'opacity-60' : ''}">
+    <div class="min-h-0 flex-1 overflow-y-auto rounded-2xl pr-1 transition-opacity duration-300 ease-out {status === 'rendering' ? 'opacity-60' : ''}">
       <SheetPreview song={song.id} pages={preview} {version} compact />
     </div>
   </div>

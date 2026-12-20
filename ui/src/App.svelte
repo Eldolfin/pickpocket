@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Guitar, Library, Monitor, Moon, Sun } from 'lucide-svelte'
+  import { Library, Monitor, Moon, Sun } from 'lucide-svelte'
   import Home from './lib/Home.svelte'
   import SongView from './lib/SongView.svelte'
   import { go, job, route } from './lib/state.svelte'
@@ -8,24 +8,26 @@
   const themeLabel = $derived({ system: 'Theme: system', light: 'Theme: light', dark: 'Theme: dark' }[theme.pref])
 </script>
 
-<div class="mx-auto flex min-h-screen max-w-7xl flex-col px-3 pb-16 sm:px-5">
-  <header class="flex items-center justify-between gap-2 py-3 sm:py-5">
-    <button class="group flex items-center gap-2.5" onclick={() => go('#/')}>
-      <span class="grid size-9 place-items-center rounded-xl bg-gradient-to-br from-amber-400 to-rose-500 text-stone-950 shadow-lg shadow-rose-500/20 transition group-hover:rotate-[-6deg]">
-        <Guitar size={20} strokeWidth={2.2} />
-      </span>
-      <span class="text-lg font-semibold tracking-tight whitespace-nowrap">video <span class="text-stone-500">→</span> <span class="gradient-text">tab</span></span>
+<div class="mx-auto flex min-h-screen max-w-7xl flex-col px-4 pb-16 sm:px-6">
+  <header class="flex h-16 items-center justify-between gap-2">
+    <button class="flex items-center gap-2.5 rounded-lg" onclick={() => go('#/')}>
+      <!-- mark: a strip of tab staff, the thing the app reads -->
+      <svg viewBox="0 0 24 24" class="size-6" aria-hidden="true">
+        <rect width="24" height="24" rx="6" class="fill-accent" />
+        <path d="M5 7.5h14M5 10.5h14M5 13.5h14M5 16.5h14" stroke="#12110f" stroke-width="1.25" stroke-linecap="round" />
+      </svg>
+      <span class="text-base font-medium whitespace-nowrap">video <span class="text-fg-3">→</span> tab</span>
     </button>
     <nav class="flex items-center gap-2">
       {#if job.stage && job.stage !== 'done' && job.stage !== 'error' && route.current.name !== 'home'}
         <button class="btn-ghost" onclick={() => go('#/')}>
-          <span class="relative flex size-2"><span class="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75"></span><span class="relative inline-flex size-2 rounded-full bg-amber-400"></span></span>
-          <span class="hidden sm:inline">Processing…</span>
+          <span class="size-1.5 rounded-full bg-accent"></span>
+          <span class="hidden sm:inline">Processing</span>
         </button>
       {/if}
-      <button class="btn-ghost" onclick={() => go('#/')} aria-label="Library"><Library size={16} /> <span class="hidden sm:inline">Library</span></button>
+      <button class="btn-ghost max-sm:px-2.5" onclick={() => go('#/')} aria-label="Library"><Library size={16} class="text-fg-2" /> <span class="hidden sm:inline">Library</span></button>
       <button class="btn-ghost px-2.5" onclick={cycleTheme} title={themeLabel} aria-label={themeLabel}>
-        {#if theme.pref === 'light'}<Sun size={16} />{:else if theme.pref === 'dark'}<Moon size={16} />{:else}<Monitor size={16} />{/if}
+        {#if theme.pref === 'light'}<Sun size={16} class="text-fg-2" />{:else if theme.pref === 'dark'}<Moon size={16} class="text-fg-2" />{:else}<Monitor size={16} class="text-fg-2" />{/if}
       </button>
     </nav>
   </header>

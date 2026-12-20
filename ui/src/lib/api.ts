@@ -32,6 +32,9 @@ export type BarTiming = { bar: number; start: number; end: number; page: number 
 
 export type SongDetail = Song & { page_list: Page[]; tab: string; typst: string; preview: string[]; timings: BarTiming[] }
 
+export type VersionKind = 'ocr' | 'edit' | 'restore' | 'backup'
+export type Version = { id: string; time: number; kind: VersionKind; bars: number; current: boolean }
+
 export type Stage = 'download' | 'pages' | 'ocr' | 'pdf'
 
 export type JobEvent =
@@ -60,6 +63,13 @@ export const api = {
     put(`/api/songs/${id}/tab`, { text }).then(json<{ error: string | null; preview: string[] }>),
   saveMeta: (id: string, meta: { title: string; music: string; arranged: string }) =>
     put(`/api/songs/${id}/meta`, meta).then(json<{ error: string | null }>),
+  history: (id: string) => fetch(`/api/songs/${id}/history`).then(json<Version[]>),
+  version: (id: string, version: string) =>
+    fetch(`/api/songs/${id}/history/${version}`).then(json<{ id: string; time: number; kind: VersionKind; text: string }>),
+  restore: (id: string, version: string) =>
+    fetch(`/api/songs/${id}/history/${version}/restore`, { method: 'POST' }).then(
+      json<{ error: string | null; preview: string[]; tab: string }>,
+    ),
   active: () => fetch('/api/jobs').then(json<{ job: string; song: string; url: string }[]>),
   remove: (id: string) => fetch(`/api/songs/${id}`, { method: 'DELETE' }).then(json<{}>),
   start: (url: string, force = false) =>

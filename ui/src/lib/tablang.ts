@@ -45,14 +45,15 @@ export const tabLanguage = StreamLanguage.define<TokState>({
 
 export const tabHighlight = syntaxHighlighting(
   HighlightStyle.define([
-    { tag: tags.heading, color: 'var(--color-amber-300)', fontWeight: '600' }, // amber-300
-    { tag: tags.meta, color: 'var(--color-stone-600)' }, // stone-600
-    { tag: tags.keyword, color: 'var(--color-sky-300)', fontWeight: '600' }, // sky-300
-    { tag: tags.atom, color: 'var(--color-fuchsia-300)' }, // fuchsia-300
-    { tag: tags.comment, color: 'var(--color-stone-500)' }, // stone-500
-    { tag: tags.number, color: 'var(--color-stone-200)' }, // stone-200
-    { tag: tags.bracket, color: 'var(--color-stone-400)' }, // stone-400
-    { tag: tags.invalid, color: 'var(--color-rose-300)' }, // rose-300
+    // colors from the app's palette (ui/src/app.css): one meaning per hue, no bold
+    { tag: tags.heading, color: 'var(--color-accent)', fontWeight: '500' }, // accent
+    { tag: tags.meta, color: 'var(--syntax-dim)' }, // dim, bar labels
+    { tag: tags.keyword, color: 'var(--syntax-repeat)' }, // sky-300, repeats
+    { tag: tags.atom, color: 'var(--syntax-chord)' }, // rose-300, chords
+    { tag: tags.comment, color: 'var(--color-fg-3)' }, // fg-3
+    { tag: tags.number, color: 'var(--color-fg)' }, // fg
+    { tag: tags.bracket, color: 'var(--color-fg-2)' }, // fg-2
+    { tag: tags.invalid, color: 'var(--color-negative)' }, // negative
   ]),
 )
 

@@ -35,19 +35,19 @@
 </script>
 
 {#if timings.length === 0}
-  <p class="text-sm text-stone-500">No bar timings for this song (process the video again to get them).</p>
+  <p class="text-sm text-fg-3">No bar timings for this song. Process the video again to get them</p>
 {:else}
   <div class="space-y-2">
     {#each rows as row}
       {#if row.heading}
-        <h3 class="pt-1 text-xs font-semibold tracking-wide text-amber-300 uppercase">{row.heading}</h3>
+        <h3 class="pt-2 text-sm font-medium text-fg">{row.heading}</h3>
       {/if}
       <div class="flex flex-wrap gap-1">
         {#each row.bars as bar}
           <button
-            class="min-w-9 rounded-md px-1.5 py-1 font-mono text-xs tabular-nums transition disabled:cursor-default disabled:opacity-30 {current === bar
-              ? 'bg-amber-400 text-stone-950 shadow-md shadow-amber-400/30'
-              : 'bg-white/5 text-stone-300 ring-1 ring-white/10 hover:bg-white/10'}"
+            class="h-7 min-w-9 rounded-md border px-1.5 font-mono text-xs tabular-nums transition-colors duration-150 ease-out disabled:cursor-default disabled:opacity-30 {current === bar
+              ? 'border-accent bg-accent text-on-accent'
+              : 'border-fg/8 bg-surface text-fg-2 hover:bg-raised hover:text-fg'}"
             disabled={!timed.has(bar)}
             title={timed.has(bar) ? `Play bar ${bar}` : `No timing for bar ${bar}`}
             onclick={() => play(bar)}>{bar}</button
