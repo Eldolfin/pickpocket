@@ -89,8 +89,15 @@ fn tight_blob(mask: &Mask, x0: i64, y0: i64, x1: i64, y1: i64) -> Option<Blob> {
 }
 
 /// Glyph candidates in a cleaned (line-free) ink mask. `gray` is the strip at the same
-/// scale (for features and OCR crops), `clef_end` the x left of which nothing is read.
-pub fn find_glyphs(clean: &Mask, gray: &Gray, lines: &[f64], s: f64, clef_end: f64) -> Vec<Glyph> {
+/// scale (for features and OCR crops), `x_range` the columns read (glyph centres
+/// strictly inside: after the clef, within the staff).
+pub fn find_glyphs(
+    clean: &Mask,
+    gray: &Gray,
+    lines: &[f64],
+    s: f64,
+    x_range: (f64, f64),
+) -> Vec<Glyph> {
     let n_lines = lines.len() as f64;
     let (comps, _) = cv::components(clean, true);
     // wide blobs: cut where a column holds (almost) no ink
@@ -149,7 +156,8 @@ pub fn find_glyphs(clean: &Mask, gray: &Gray, lines: &[f64], s: f64, clef_end: f
             let (w, h) = (b.w as f64, b.h as f64);
             let ok = top < cy
                 && cy < bot
-                && cx > clef_end
+                && cx > x_range.0
+                && cx < x_range.1
                 && b.area >= 15
                 && 0.18 * s < w
                 && w < 1.2 * s // thinner = stem fragment

@@ -18,6 +18,9 @@ struct CaseData {
     time_tolerance: f64,
     pages: Vec<(f64, f64, String)>,
     known_chord_errors: Option<String>,
+    /// Section label of each strip, when the strips (from the full video) and the clip's
+    /// pages don't line up one to one.
+    strip_labels: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -170,7 +173,10 @@ fn ocr_text(case: &Case) -> Result<String, Failed> {
             .map_err(|e| e.to_string())?;
         let mut tabs = bars::read_strips(&images, engine().as_ref()).map_err(|e| e.to_string())?;
         let (merged, _) = bars::merge_bars(&mut tabs);
-        let labels: Vec<String> = case.data().pages.into_iter().map(|p| p.2).collect();
+        let data = case.data();
+        let labels: Vec<String> = data
+            .strip_labels
+            .unwrap_or_else(|| data.pages.into_iter().map(|p| p.2).collect());
         Ok(bars::format_tab(&merged, &tabs, &labels).to_string())
     })
     .clone()

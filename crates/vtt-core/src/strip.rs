@@ -5,7 +5,8 @@
 //!  1. paint out the playhead (it can look like a barline or ink),
 //!  2. rescale so the staff spacing is ~[`REF_SPACING`] px (all pixel constants were
 //!     tuned at that scale),
-//!  3. find the 6 staff lines, barlines and repeat signs ([`crate::geometry`]),
+//!  3. find the 6 staff lines, the staff's horizontal extent (anything beside it, like
+//!     a chord diagram box, is ignored), barlines and repeat signs ([`crate::geometry`]),
 //!  4. erase lines, take connected components inside the staff -> candidate glyphs
 //!     ([`crate::glyphs`]),
 //!  5. bar numbers: small grey digits above the top line, around each barline,
@@ -37,6 +38,8 @@ pub struct StripTab {
     /// y of each staff line, top (string 1) to bottom.
     pub lines: Vec<f64>,
     pub spacing: f64,
+    /// Horizontal extent of the staff (x0, x1).
+    pub staff_x: (usize, usize),
     pub barlines: Vec<i32>,
     pub bars: Vec<Bar>,
     pub glyphs: Vec<Glyph>,
@@ -81,7 +84,12 @@ pub fn analyse_strip(img: &Bgr, ocr: &dyn Ocr) -> Result<StripTab, NoStaff> {
         lines = geometry::find_staff_lines(&gray)?;
         s = geometry::spacing(&lines);
     }
-    let extents = geometry::find_barlines(&gray, &lines);
+    let staff_x = geometry::staff_extent(&gray, &lines);
+    let (sx0, sx1) = (staff_x.0 as f64, staff_x.1 as f64);
+    let extents: Vec<(usize, usize)> = geometry::find_barlines(&gray, &lines)
+        .into_iter()
+        .filter(|&(a, b)| b + 3 >= staff_x.0 && a <= staff_x.1 + 3)
+        .collect();
     let barlines: Vec<i32> = extents.iter().map(|&(a, b)| ((a + b) / 2) as i32).collect();
     let marks: Vec<(bool, bool)> = extents
         .iter()
@@ -96,8 +104,13 @@ pub fn analyse_strip(img: &Bgr, ocr: &dyn Ocr) -> Result<StripTab, NoStaff> {
         Some((lines[0], lines[n - 1])),
     );
 
-    let clef_end = barlines.first().map_or(0.0, |&b| b as f64 + 2.2 * s);
-    let glyphs = glyphs::find_glyphs(&clean, &gray, &lines, s, clef_end);
+    // a staff opening with a barline is the start of a system: clef (and maybe a time
+    // signature) right after it. Otherwise the page starts mid-system: nothing to skip.
+    let read_from = match barlines.first() {
+        Some(&b) if (b as f64) < sx0 + s => b as f64 + 2.2 * s,
+        _ => sx0,
+    };
+    let glyphs = glyphs::find_glyphs(&clean, &gray, &lines, s, (read_from, sx1));
 
     let mut bars: Vec<Bar> = (0..barlines.len().saturating_sub(1))
         .map(|i| {
@@ -108,7 +121,10 @@ pub fn analyse_strip(img: &Bgr, ocr: &dyn Ocr) -> Result<StripTab, NoStaff> {
         })
         .collect();
     read_bar_numbers(&mut bars, &clean, &gray, &lines, s, ocr);
-    let chord_boxes = read_chords(&ink, &gray, &lines, s, ocr);
+    let chord_boxes: Vec<(Rect, String)> = read_chords(&ink, &gray, &lines, s, ocr)
+        .into_iter()
+        .filter(|(b, _)| sx0 - s <= b.x as f64 && (b.x as f64) < sx1)
+        .collect();
     for bar in &mut bars {
         for (b, name) in &chord_boxes {
             let x = b.x as f64;
@@ -120,6 +136,7 @@ pub fn analyse_strip(img: &Bgr, ocr: &dyn Ocr) -> Result<StripTab, NoStaff> {
     Ok(StripTab {
         lines,
         spacing: s,
+        staff_x,
         barlines,
         bars,
         glyphs,

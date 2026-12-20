@@ -67,14 +67,19 @@ fn main() {
     let _ = std::fs::remove_dir_all(&tmp);
     let work_pages: Vec<Value> =
         serde_json::from_str(&std::fs::read_to_string(work.join("pages.json")).unwrap()).unwrap();
-    if work_pages.len() != found.len() {
+    // the full video and the clip can segment pages differently (the strips come from
+    // the full video): then case.json also lists each strip's label
+    let strip_labels: Option<Vec<String>> = (work_pages.len() != found.len()).then(|| {
         eprintln!(
-            "clip gives {} pages but the full video {}",
+            "note: the clip gives {} pages, the full video {}: writing strip_labels",
             found.len(),
             work_pages.len()
         );
-        std::process::exit(1);
-    }
+        work_pages
+            .iter()
+            .map(|p| p["label"].as_str().unwrap_or_default().to_string())
+            .collect()
+    });
 
     // lossless strips of the full video's pages
     let strips_dir = case.join("strips");
@@ -110,17 +115,21 @@ fn main() {
         .iter()
         .map(|p| format!("    [{:?}, {:?}, {}]", p.start, p.end, js(&p.label)))
         .collect();
-    text += &format!(
-        "  \"time_tolerance\": 1.0,\n  \"pages\": [\n{}\n  ]\n}}\n",
-        rows.join(",\n")
-    );
+    text += "  \"time_tolerance\": 1.0,\n";
+    if let Some(labels) = &strip_labels {
+        let l: Vec<String> = labels.iter().map(|l| js(l)).collect();
+        text += &format!("  \"strip_labels\": [{}],\n", l.join(", "));
+    }
+    text += &format!("  \"pages\": [\n{}\n  ]\n}}\n", rows.join(",\n"));
     std::fs::write(case.join("case.json"), text).unwrap();
 
     // expected tab text and Typst source, read from the saved strips (the test's input)
     let images: Vec<_> = strips.iter().map(|p| image::load_bgr(p).unwrap()).collect();
     let mut tabs = bars::read_strips(&images, engine.as_ref()).unwrap();
     let (merged, _) = bars::merge_bars(&mut tabs);
-    let labels: Vec<String> = found.iter().map(|p| p.label.clone()).collect();
+    let labels: Vec<String> = strip_labels
+        .clone()
+        .unwrap_or_else(|| found.iter().map(|p| p.label.clone()).collect());
     let tab = bars::format_tab(&merged, &tabs, &labels).to_string();
     std::fs::write(case.join("tab.txt"), &tab).unwrap();
     let (t, music, arranged) = typst::song_meta(title, uploader);

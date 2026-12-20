@@ -83,6 +83,36 @@ pub fn find_staff_lines(gray: &Gray) -> Result<Vec<f64>, NoStaff> {
     Ok(best)
 }
 
+/// Horizontal extent `(x0, x1)` of the staff: the longest run of columns where at least
+/// two staff lines are drawn (digits interrupt lines, so short gaps are bridged).
+/// Anything beside the staff (a chord diagram box, a logo) is outside it.
+pub fn staff_extent(gray: &Gray, lines: &[f64]) -> (usize, usize) {
+    let background = cv::median_u8(gray.data.iter().copied());
+    let threshold = (200.0f64).max(background - 20.0); // as in find_staff_lines
+    let s = spacing(lines);
+    let rows: Vec<(usize, usize)> = lines
+        .iter()
+        .map(|&ly| {
+            let y = ly.round() as i64;
+            (
+                (y - 1).max(0) as usize,
+                ((y + 1) as usize).min(gray.h.saturating_sub(1)),
+            )
+        })
+        .collect();
+    let on = (0..gray.w).filter(|&x| {
+        rows.iter()
+            .filter(|&&(y0, y1)| (y0..=y1).any(|y| (gray.get(x, y) as f64) < threshold))
+            .count()
+            >= 2
+    });
+    group_runs(on, 1.max((1.5 * s) as usize))
+        .iter()
+        .map(|g| (g[0], g[g.len() - 1]))
+        .max_by_key(|&(a, b)| b - a)
+        .unwrap_or((0, gray.w.saturating_sub(1)))
+}
+
 /// Python's `round()` (half to even).
 fn py_round(v: f64) -> i64 {
     v.round_ties_even() as i64

@@ -195,8 +195,9 @@ pub fn debug_overlay(img: &Bgr, tab: &StripTab) -> Bgr {
     let (w, h) = (img.w as i64, img.h as i64);
     let (top, bottom) = (tab.lines[0], tab.lines[tab.lines.len() - 1]);
     let mut out = img.clone();
+    let (sx0, sx1) = (tab.staff_x.0 as i64, tab.staff_x.1 as i64 + 1);
     for &y in &tab.lines {
-        draw::hline(&mut out, y as i64, 0, w, 1, [255, 200, 0]);
+        draw::hline(&mut out, y as i64, sx0, sx1, 1, [255, 200, 0]);
     }
     for &x in &tab.barlines {
         draw::vline(&mut out, x as i64, 0, h, 2, [0, 160, 255]);
