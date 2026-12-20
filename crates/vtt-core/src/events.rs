@@ -24,6 +24,13 @@ pub struct SongMeta {
     pub video_title: String,
     #[serde(default)]
     pub uploader: String,
+    /// YouTube channel name, URL and avatar image URL.
+    #[serde(default)]
+    pub channel: String,
+    #[serde(default)]
+    pub channel_url: String,
+    #[serde(default)]
+    pub avatar: String,
     #[serde(default)]
     pub duration: f64,
     #[serde(default)]

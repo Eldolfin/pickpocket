@@ -99,6 +99,12 @@ impl Client {
 #[tokio::test]
 async fn library_and_song() {
     let c = client("library");
+    // channel info missing from meta.json is read from yt-dlp's cached info.json
+    std::fs::write(
+        c._tmp.0.join(CASE).join("info.json"),
+        json!({"channel": "Some Channel", "avatar": "https://example.com/a.jpg"}).to_string(),
+    )
+    .unwrap();
     let songs = c.json("GET", "/api/songs", None).await;
     let [song] = songs.as_array().unwrap().as_slice() else {
         panic!("one song expected: {songs}")
@@ -106,6 +112,8 @@ async fn library_and_song() {
     assert_eq!(song["title"], "The Winner Takes It All");
     assert_eq!(song["has_pdf"], true);
     assert_eq!(song["running"], false);
+    assert_eq!(song["channel"], "Some Channel");
+    assert_eq!(song["avatar"], "https://example.com/a.jpg");
     let id = song["id"].as_str().unwrap();
     let detail = c.json("GET", &format!("/api/songs/{id}"), None).await;
     assert!(detail["tab"].as_str().unwrap().starts_with("== Intro"));

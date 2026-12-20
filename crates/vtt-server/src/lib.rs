@@ -205,6 +205,7 @@ impl AppState {
     fn summary(&self, d: &Path) -> Value {
         let id = name(d);
         let mut meta = pipeline::load_meta(d);
+        fill_channel(d, &mut meta);
         if meta.added == 0 {
             meta.added = added_fallback(d);
         }
@@ -218,6 +219,30 @@ impl AppState {
         });
         merge(&mut v, extra);
         v
+    }
+}
+
+/// Channel fields missing from `meta.json` (songs made before they were recorded), from
+/// `info.json` when it has them, the uploader's name otherwise.
+fn fill_channel(d: &Path, meta: &mut vtt_core::events::SongMeta) {
+    if meta.channel.is_empty() || meta.avatar.is_empty() {
+        let info: Value = std::fs::read_to_string(d.join("info.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let field = |k: &str| info[k].as_str().unwrap_or_default().to_string();
+        for (have, k) in [
+            (&mut meta.channel, "channel"),
+            (&mut meta.channel_url, "channel_url"),
+            (&mut meta.avatar, "avatar"),
+        ] {
+            if have.is_empty() {
+                *have = field(k);
+            }
+        }
+    }
+    if meta.channel.is_empty() {
+        meta.channel = meta.uploader.clone();
     }
 }
 

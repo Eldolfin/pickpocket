@@ -11,6 +11,9 @@ export type Song = {
   tuning?: string
   capo?: number
   uploader: string
+  channel: string
+  channel_url: string
+  avatar: string // channel avatar image URL, '' if unknown
   video_title: string
   duration: number
   status: 'processing' | 'done' | 'error'
