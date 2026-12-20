@@ -1,7 +1,9 @@
 //! Strip geometry (staff lines, barlines, repeats, glyph candidates) against frozen
 //! fixtures, on every page of the cases that have one: `tests/data/strips/<id>.json`,
 //! dumped from the former Python implementation (the OpenCV reference; same format as
-//! `examples/dump_strips.rs`). OCR-independent (a dummy engine is used).
+//! `examples/dump_strips.rs`), minus the glyph candidates dropped since on purpose (stems
+//! joining chord digits, pieces of time signatures). OCR-independent (a dummy engine is
+//! used).
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -72,10 +74,11 @@ fn geometry_matches_fixtures() {
                 .glyphs
                 .iter()
                 .map(|g| {
-                    let kind = if g.kind == GlyphKind::Digit {
-                        "digit"
-                    } else {
+                    // (the reference has no marks: they were digit candidates)
+                    let kind = if g.kind == GlyphKind::Paren {
                         "paren"
+                    } else {
+                        "digit"
                     };
                     serde_json::json!([[g.bbox.x, g.bbox.y, g.bbox.w, g.bbox.h], g.string, kind])
                 })

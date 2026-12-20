@@ -4,7 +4,9 @@
 //! digits on adjacent strings can touch (big fonts), so tall blobs are cut between the
 //! lines; slides/ties drawn as thin lines can glue neighbouring digits, so wide blobs
 //! are cut where a column holds almost no ink. Size filters drop stem fragments, time
-//! signatures and clef letters; taller thin blobs are parentheses of tied notes.
+//! signatures and clef letters; taller thin blobs are parentheses of tied notes, smaller
+//! ones marks (slide lines, tie ends: [`GlyphKind::Mark`]). A glyph's appearance
+//! ignores the glyphs on other strings next to it (big fonts reach into the window).
 //!
 //! Classification works over the *whole video at once*: glyphs on which two tesseract
 //! modes (single character, single word) agree become self-labelled templates (the tab
@@ -37,6 +39,10 @@ pub const UNCERTAIN_BELOW: f32 = 0.7;
 pub enum GlyphKind {
     Digit,
     Paren,
+    /// Smaller than digits (below 0.65x their height): a slide line, the end of a tie
+    /// or arc, a speck. Never labelled (left out of the digit vote and the notes), kept
+    /// for technique detection.
+    Mark,
 }
 
 #[derive(Debug, Clone)]
@@ -101,6 +107,28 @@ fn tight_blob(mask: &Mask, x0: i64, y0: i64, x1: i64, y1: i64) -> Option<Blob> {
     })
 }
 
+/// Whether a blob is a vertical stroke: at least 85% of its rows hold ink over at most
+/// max(3, 0.2 x spacing) px, all within one such column band (a 7's diagonal isn't).
+/// The 2 rows at each end don't count: that's where a stem meets the digits it joins.
+fn is_stroke(mask: &Mask, b: &Blob, s: f64) -> bool {
+    let max_w = (0.2 * s).max(3.0) as i64;
+    let (mut lo, mut hi, mut thin) = (i64::MAX, i64::MIN, 0);
+    let rows = b.y + 2..b.y + b.h - 2;
+    let n = rows.end - rows.start;
+    for y in rows {
+        let xs: Vec<i64> = (b.x..b.x + b.w)
+            .filter(|&x| mask.get(x as usize, y as usize))
+            .collect();
+        if let (Some(&first), Some(&last)) = (xs.first(), xs.last())
+            && last - first < max_w
+        {
+            (lo, hi) = (lo.min(first), hi.max(last));
+            thin += 1;
+        }
+    }
+    n > 0 && 20 * thin >= 17 * n && hi - lo < max_w
+}
+
 /// Glyph candidates in a cleaned (line-free) ink mask. `gray` is the strip at the same
 /// scale (for features and OCR crops), `x_range` the columns read (glyph centres
 /// strictly inside: after the clef, within the staff).
@@ -139,23 +167,40 @@ pub fn find_glyphs(
             unglued.push(b);
         }
     }
-    // tall blobs: cut between the staff lines, if they're no wider than digits (stacked
-    // digits touching); a wider one is a time signature or clef: left whole, then dropped
-    let digit_like = |b: &Blob| 0.45 * s < b.h as f64 && (b.h as f64) < 1.3 * s;
+    // tall blobs: cut between the staff lines (stacked digits touching, a digit glued to
+    // a tie or a stem), unless they span 2.5+ spacings and are wider than digits: a time
+    // signature, left whole, then dropped
+    let (top, bot) = (lines[0] - 0.5 * s, lines[lines.len() - 1] + 0.5 * s);
+    let digit_like = |b: &Blob| {
+        let (w, h) = (b.w as f64, b.h as f64);
+        let (cx, cy) = (b.x as f64 + w / 2.0, b.y as f64 + h / 2.0);
+        top < cy
+            && cy < bot
+            && cx > x_range.0
+            && cx < x_range.1
+            && 0.18 * s < w
+            && w < 1.2 * s
+            && 0.45 * s < h
+            && h < 1.3 * s
+    };
     let med_w = {
         let ws: Vec<f64> = unglued
             .iter()
             .filter(|b| digit_like(b))
             .map(|b| b.w as f64)
             .collect();
-        if ws.is_empty() { 0.6 * s } else { cv::median(&ws) }
+        if ws.is_empty() {
+            0.6 * s
+        } else {
+            cv::median(&ws)
+        }
     };
     let mut pieces = vec![];
     for b in unglued {
         if 1.3 * s <= b.h as f64
             && (b.h as f64) < n_lines * s
             && (b.w as f64) < 1.2 * s
-            && (b.w as f64) <= 1.6 * med_w
+            && !(b.h as f64 >= 2.5 * s && b.w as f64 > 1.6 * med_w)
         {
             let mut cuts = vec![b.y];
             for pair in lines.windows(2) {
@@ -166,7 +211,11 @@ pub fn find_glyphs(
             }
             cuts.push(b.y + b.h);
             for c in cuts.windows(2) {
-                if let Some(piece) = tight_blob(clean, b.x, c[0], b.x + b.w, c[1]) {
+                // a vertical stroke is the stem joining two digits of a chord or a
+                // piece of a barline, not a "1" (its flag isn't thin)
+                if let Some(piece) = tight_blob(clean, b.x, c[0], b.x + b.w, c[1])
+                    && !is_stroke(clean, &piece, s)
+                {
                     pieces.push(piece);
                 }
             }
@@ -175,7 +224,6 @@ pub fn find_glyphs(
         }
     }
     // size and position filters
-    let (top, bot) = (lines[0] - 0.5 * s, lines[lines.len() - 1] + 0.5 * s);
     let comps: Vec<(Blob, f64, f64)> = pieces
         .into_iter()
         .filter_map(|b| {
@@ -205,7 +253,7 @@ pub fn find_glyphs(
             let kind = if h > 1.15 * digit_h && w < 0.4 * s {
                 GlyphKind::Paren // taller than digits and thin
             } else if h < 0.65 * digit_h {
-                return None; // slide arrow, tie end, line speck (grace digits are ~0.7)
+                GlyphKind::Mark // grace-note digits are ~0.7
             } else if h < 1.15 * digit_h {
                 GlyphKind::Digit
             } else {
@@ -224,7 +272,8 @@ pub fn find_glyphs(
             let others: Vec<Rect> = found
                 .iter()
                 .filter(|o| {
-                    o.1 != string
+                    o.2 != GlyphKind::Mark
+                        && o.1 != string
                         && o.0.x < bbox.right() + reach
                         && bbox.x < o.0.right() + reach
                         && o.0.y < bbox.bottom() + reach
@@ -265,7 +314,10 @@ pub fn crop(gray: &Gray, b: Rect, pad: i32) -> Gray {
 
 /// Whether `(x, y)` is within `b` grown by `m`.
 fn in_box(b: Rect, m: i64, x: i64, y: i64) -> bool {
-    b.x as i64 - m <= x && x < b.right() as i64 + m && b.y as i64 - m <= y && y < b.bottom() as i64 + m
+    b.x as i64 - m <= x
+        && x < b.right() as i64 + m
+        && b.y as i64 - m <= y
+        && y < b.bottom() as i64 + m
 }
 
 /// Whether a pixel belongs to a neighbouring glyph (on another string) rather than to
