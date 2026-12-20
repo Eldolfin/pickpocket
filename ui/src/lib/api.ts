@@ -25,6 +25,7 @@ export type Page = {
   label: string
   image: string // relative to the song's files
   ocr: string
+  bars?: number[] // bar numbers shown on this page (missing for songs processed before)
 }
 
 /** One playing of a bar in the video (seconds). */

@@ -217,6 +217,21 @@ fn read_pages(d: &Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Bar numbers shown on each page (`ocr/bars.json`), by page index. Empty for songs
+/// processed before it existed.
+fn read_page_bars(d: &Path) -> HashMap<u64, Value> {
+    let list: Vec<Value> = std::fs::read_to_string(d.join("ocr").join("bars.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    list.into_iter()
+        .filter_map(|mut e| {
+            let index = e.get("index")?.as_u64()?;
+            Some((index, e.get_mut("bars")?.take()))
+        })
+        .collect()
+}
+
 /// When each bar is played (`timings.json`, empty when missing).
 fn read_timings(d: &Path) -> timing::Timings {
     std::fs::read_to_string(d.join("timings.json"))
@@ -267,6 +282,7 @@ async fn songs(State(s): State<Shared>) -> ApiResult<Json<Vec<Value>>> {
 async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     let d = s.song_dir(&id)?;
     let mut pages = read_pages(&d);
+    let bars = read_page_bars(&d);
     for p in &mut pages {
         if let Value::Object(o) = p {
             o.remove("playhead"); // raw track, only used for the timings
@@ -280,6 +296,9 @@ async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResul
                 "ocr": format!("ocr/page_{index:03}.png"),
             }),
         );
+        if let Some(b) = bars.get(&index) {
+            merge(p, json!({ "bars": b }));
+        }
     }
     let mut v = s.summary(&d);
     merge(

@@ -12,7 +12,7 @@
   import VideoPlayer from './VideoPlayer.svelte'
   import { go, refreshLibrary, startJob } from './state.svelte'
 
-  let { id, tab }: { id: string; tab: string } = $props()
+  let { id, tab, page = null }: { id: string; tab: string; page?: number | null } = $props()
   let song = $state<SongDetail | null>(null)
   let error = $state<string | null>(null)
   let version = $state(Date.now()) // busts the PDF cache after a rebuild
@@ -117,7 +117,7 @@
 
     <div class="mt-6">
       {#if tab === 'edit'}
-        <Editor {song} {player} onSaved={() => { version = Date.now(); load() }} />
+        <Editor {song} {page} {player} onSaved={() => { version = Date.now(); load() }} />
       {:else if tab === 'pages'}
         <PagesView {song} {player} />
       {:else if tab === 'history'}
