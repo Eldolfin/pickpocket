@@ -104,6 +104,55 @@ pub fn video_id(url: &str) -> Option<String> {
     BARE.is_match(url).then(|| url.to_string())
 }
 
+/// The playlist id (`list=` parameter) of a URL, if any.
+pub fn playlist_id(url: &str) -> Option<String> {
+    static LIST: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"[?&]list=([\w-]+)").expect("regex"));
+    LIST.captures(url).map(|c| c[1].to_string())
+}
+
+/// A video of a playlist.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaylistEntry {
+    pub id: String,
+    pub title: String,
+}
+
+/// The videos of a playlist URL, in order (one quick yt-dlp request, nothing
+/// downloaded). Private and deleted videos are left out.
+pub fn playlist(url: &str) -> Result<Vec<PlaylistEntry>, DownloadError> {
+    static BARE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^[\w-]{11}$").expect("regex"));
+    let out = yt_dlp()?
+        .args(["--flat-playlist", "--yes-playlist", "--ignore-errors"])
+        .args(["--print", "%(id)s\t%(title)s"])
+        .arg(url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| DownloadError::NoYtDlp(e.to_string()))?;
+    let entries: Vec<PlaylistEntry> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| {
+            let (id, title) = line.split_once('\t').unwrap_or((line, ""));
+            let id = id.trim();
+            let title = if title == "NA" { "" } else { title.trim() };
+            (BARE.is_match(id) && !matches!(title, "[Private video]" | "[Deleted video]")).then(
+                || PlaylistEntry {
+                    id: id.to_string(),
+                    title: title.to_string(),
+                },
+            )
+        })
+        .collect();
+    if entries.is_empty() && !out.status.success() {
+        return Err(DownloadError::Failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        ));
+    }
+    Ok(entries)
+}
+
 fn cached(work: &Path) -> Option<DownloadedVideo> {
     let info: CachedInfo =
         serde_json::from_str(&std::fs::read_to_string(work.join("info.json")).ok()?).ok()?;
@@ -377,7 +426,7 @@ fn yt_dlp() -> Result<Command, DownloadError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{avatar_of, channel_of, video_id};
+    use super::{avatar_of, channel_of, playlist_id, video_id};
     use serde_json::json;
 
     #[test]
@@ -410,5 +459,23 @@ mod tests {
         );
         assert_eq!(video_id("K643ZIiG-18").as_deref(), Some("K643ZIiG-18"));
         assert_eq!(video_id("https://example.com"), None);
+    }
+
+    #[test]
+    fn playlist_ids() {
+        assert_eq!(
+            playlist_id("https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG")
+                .as_deref(),
+            Some("PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG")
+        );
+        assert_eq!(
+            playlist_id("https://www.youtube.com/watch?v=K643ZIiG-18&list=PLabc_-1").as_deref(),
+            Some("PLabc_-1")
+        );
+        assert_eq!(playlist_id("https://youtu.be/K643ZIiG-18"), None);
+        assert_eq!(
+            video_id("https://www.youtube.com/playlist?list=PLabc"),
+            None
+        );
     }
 }

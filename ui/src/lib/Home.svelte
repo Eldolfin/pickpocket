@@ -1,29 +1,42 @@
 <script lang="ts">
-  import { Archive, ArrowRight, Clock, FileMusic, Layers, Loader2, Search, Star, TriangleAlert, Upload, X } from 'lucide-svelte'
+  import { Archive, ArrowRight, Clock, FileMusic, Layers, ListPlus, Loader2, Search, Star, TriangleAlert, Upload, X } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { api, exportUrl, fmtTime, type Song } from './api'
   import ChannelAvatar from './ChannelAvatar.svelte'
   import JobProgress from './JobProgress.svelte'
+  import Queue from './Queue.svelte'
   import TabSample from './TabSample.svelte'
-  import { allTags, go, job, library, refreshLibrary, resumeJob, setLibrary, startJob } from './state.svelte'
+  import { allTags, go, job, library, queue, refreshLibrary, setLibrary, submit } from './state.svelte'
 
   let url = $state('')
-  const valid = $derived(/(youtube\.com\/(watch\?v=|shorts\/)|youtu\.be\/)[\w-]{11}/.test(url) || /^[\w-]{11}$/.test(url.trim()))
+  let wholePlaylist = $state(true)
+  // several links, one per line (or separated by spaces)
+  const urls = $derived(url.split(/\s+/).filter(Boolean))
+  const isVideo = (u: string) => /(youtube\.com\/(watch\?(.*&)?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{11}/.test(u) || /^[\w-]{11}$/.test(u)
+  const isPlaylist = (u: string) => /youtube\.com\/.*[?&]list=[\w-]+/.test(u)
+  const valid = $derived(urls.length > 0 && urls.every((u) => isVideo(u) || isPlaylist(u)))
+  // a video link that is also in a playlist: ask which one is meant
+  const mixed = $derived(urls.some((u) => isVideo(u) && isPlaylist(u)))
+  const queues = $derived(urls.length > 1 || urls.some((u) => isPlaylist(u) && (!isVideo(u) || wholePlaylist)))
   const busy = $derived(!!job.stage && job.stage !== 'done' && job.stage !== 'error')
+  const others = $derived(queue.jobs.some((j) => j.job !== job.id))
 
   onMount(() => {
     refreshLibrary()
-    resumeJob()
     const t = setInterval(() => {
       if (!busy) refreshLibrary()
-      if (!busy || job.stage === 'done') resumeJob()
     }, 5000)
     return () => clearInterval(t)
   })
 
-  function submit(e: Event) {
+  async function onsubmit(e: Event) {
     e.preventDefault()
-    if (valid && !busy) startJob(url.trim())
+    if (valid && !queue.adding && (await submit(urls, { playlist: mixed && wholePlaylist }))) url = ''
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    // Enter submits, Shift+Enter adds a line for another link
+    if (e.key === 'Enter' && !e.shiftKey) onsubmit(e)
   }
 
   // ------------------------------------------------ library: search, sort, filters
@@ -124,19 +137,34 @@
       Paste a fingerstyle tutorial that shows tab on screen. It watches the video, reads every fret, bar, chord and repeat, and engraves a PDF you can edit.
     </p>
 
-    <form onsubmit={submit} class="mt-8 flex max-w-2xl items-center gap-2 rounded-xl border border-fg/8 bg-surface p-1.5 transition-colors duration-150 ease-out focus-within:border-accent/40">
-      <input
+    <form {onsubmit} class="mt-8 flex max-w-2xl items-end gap-2 rounded-xl border border-fg/8 bg-surface p-1.5 transition-colors duration-150 ease-out focus-within:border-accent/40">
+      <textarea
         bind:value={url}
+        {onkeydown}
+        rows={Math.min(6, url.split('\n').length)}
         placeholder="https://www.youtube.com/watch?v=…"
-        aria-label="YouTube link"
-        class="h-10 min-w-0 flex-1 bg-transparent px-3 text-base outline-none placeholder:text-fg-3 focus-visible:outline-none"
+        aria-label="YouTube links: a video, a playlist, or several links (one per line)"
+        class="min-h-10 min-w-0 flex-1 resize-none bg-transparent px-3 py-2 text-base leading-6 outline-none placeholder:text-fg-3 focus-visible:outline-none"
         autocomplete="off"
         spellcheck="false"
-      />
-      <button class="btn-primary h-10" disabled={!valid || busy}>
-        {#if busy}<Loader2 size={16} class="animate-spin" /> Working{:else}Make tab <ArrowRight size={16} />{/if}
+      ></textarea>
+      <button class="btn-primary h-10" disabled={!valid || queue.adding}>
+        {#if queue.adding}<Loader2 size={16} class="animate-spin" /> Adding
+        {:else if queues || busy}Queue <ListPlus size={16} />
+        {:else}Make tab <ArrowRight size={16} />{/if}
       </button>
     </form>
+    <p class="mt-2 text-sm text-fg-3">A video, a playlist, or several links, one per line (<span class="kbd">Shift</span> <span class="kbd">Enter</span>)</p>
+    {#if mixed}
+      <label class="mt-3 inline-flex items-center gap-2 text-sm text-fg-2">
+        <input type="checkbox" bind:checked={wholePlaylist} class="accent-accent" /> Queue the whole playlist, not just this video
+      </label>
+    {/if}
+    {#if queue.error}
+      <div class="mt-3 flex max-w-2xl items-start gap-2 rounded-xl border border-negative/30 bg-negative/10 p-3 text-sm text-fg">
+        <TriangleAlert size={16} class="mt-0.5 shrink-0 text-negative" />{queue.error}
+      </div>
+    {/if}
     <div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-3">
       Try
       {#each examples as ex}
@@ -159,6 +187,9 @@
 
 {#if job.stage}
   <JobProgress />
+{/if}
+{#if others}
+  <Queue />
 {/if}
 
 <section class="mt-16">
@@ -244,6 +275,8 @@
             <img src={s.thumbnail} alt="" class="size-full object-cover opacity-90 transition-opacity duration-150 ease-out group-hover:opacity-100" loading="lazy" />
             {#if s.running}
               <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><Loader2 size={12} class="animate-spin text-accent" /> Processing</span>
+            {:else if s.queued}
+              <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><Clock size={12} class="text-fg-2" /> Queued</span>
             {:else if s.status === 'error' || (s.warnings?.length ?? 0) > 0}
               <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><TriangleAlert size={12} class="text-negative" /> Check</span>
             {/if}

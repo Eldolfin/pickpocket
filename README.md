@@ -27,6 +27,9 @@ title or artist; favorites and tags (e.g. `learning`, `mastered`) are saved in e
 song's `meta.json` and kept when a song is re-run. The *System* page
 (`GET /api/health`) shows which dependencies are found, their versions, and how to
 install what's missing.
+Several links (one per line) or a playlist link can be queued at once: videos are
+processed one after another, the running one is followed and the queue shows each
+job's status (queued jobs can be cancelled).
 
 Each stage shows an estimate of its remaining time (guessed from the video's duration,
 then measured), and common failures (no tab in the video, YouTube blocking or an

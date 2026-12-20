@@ -379,7 +379,7 @@ async fn existing_song_is_not_redone_and_ui_is_served() {
             Some(json!({"url": format!("https://youtu.be/{CASE}")})),
         )
         .await;
-    assert_eq!(res, json!({"job": null, "song": CASE}));
+    assert_eq!(res, json!({"jobs": [{"job": null, "song": CASE}]}));
     assert_eq!(c.json("GET", "/api/jobs", None).await, json!([]));
     assert_eq!(
         c.send("GET", "/api/jobs/nope/events", None).await.0,

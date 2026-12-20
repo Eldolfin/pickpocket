@@ -4,11 +4,17 @@
   import About from './lib/About.svelte'
   import Home from './lib/Home.svelte'
   import SongView from './lib/SongView.svelte'
-  import { go, job, refreshHealth, route, system } from './lib/state.svelte'
+  import { go, job, queue, refreshHealth, refreshQueue, route, system } from './lib/state.svelte'
 
-  // once at start, for the warning dot (the System page re-checks)
+  const waiting = $derived(queue.jobs.filter((j) => j.status === 'queued').length)
+
   onMount(() => {
+    // once at start, for the warning dot (the System page re-checks)
     if (route.current.name !== 'about') refreshHealth()
+    // keep the queue fresh and follow whichever job is running, on every page
+    refreshQueue()
+    const t = setInterval(() => refreshQueue().catch(() => {}), 3000)
+    return () => clearInterval(t)
   })
 </script>
 
@@ -26,7 +32,7 @@
       {#if job.stage && job.stage !== 'done' && job.stage !== 'error' && route.current.name !== 'home'}
         <button class="btn-ghost" onclick={() => go('#/')}>
           <span class="size-1.5 rounded-full bg-accent"></span>
-          Processing
+          Processing{#if waiting}<span class="font-mono text-fg-3 tabular-nums">+{waiting} queued</span>{/if}
         </button>
       {/if}
       <button class="btn-ghost" onclick={() => go('#/')}><Library size={16} class="text-fg-2" /> Library</button>
