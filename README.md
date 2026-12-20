@@ -18,7 +18,8 @@ compiled in-process with a vendored `fretwork` (no typst install, works offline)
 
 Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
-next to the YouTube player to compare. Songs are kept in `work/`.
+next to the YouTube player to compare. The title form also edits the sheet header: tempo,
+time signature, tuning and capo (`meta.json`). Songs are kept in `work/`.
 
 Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
 `crates/vtt-server/web/` (committed and embedded in the binary, so Node is only
@@ -54,7 +55,8 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
    barlines, repeat signs, glyph candidates, bar numbers, chord names; digits of the
    whole video classified together (tesseract seeds + nearest-neighbour vote); bars
    merged across pages by number, with playing-order checks. Writes `tab.txt`.
-4. `typst.rs`: `tab.txt` → Typst (sections, repeats, ties, chords; eighth notes) → PDF
+4. `typst.rs`: `tab.txt` → Typst (sections as boxed rehearsal marks, repeats, ties,
+   chords; eighth notes; tempo, time signature, tuning and capo in the header) → PDF
    and SVG previews.
 
 `cv.rs` holds ports of the few OpenCV primitives used, following OpenCV's arithmetic

@@ -1,13 +1,27 @@
 #import "@preview/fretwork:0.2.0": *
 
+// section labels as boxed rehearsal marks
+#let rehearsal(name) = block(above: 6mm, below: 3mm, sticky: true, box(stroke: 0.8pt, inset: (x: 4pt, y: 3pt), text(size: 10pt, weight: 700, name)))
+// time signature, tuning and capo under the title
+#let sheet-info(info, capo: none) = block(below: 4mm, {
+  text(size: 9pt, fill: luma(90), info)
+  if capo != none {
+    linebreak()
+    text(size: 10pt, weight: 700, capo)
+  }
+})
+
 #show: song.with(
   title: "I See The Light",
   music: "Tangled Rapunzel",
   arranged: "Easy FingerStyle • ChaNyle - 💗 I See The Light(Lyrics) - Tangled 💗Rapunzel - Fingerstyle Guitar Tutorial - Tabs &Chords,  Disney",
 )
 
+#sheet-info("Time: 4/4  ·  Tuning: Standard (E A D G B E)")
+
 #tab(
   tuning: tunings.standard,
+  time: (4, 4),
   theme: theme(staff-space: 2.5mm),
   warn: false,  // rhythm is approximated (all eighths)
   ```

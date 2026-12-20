@@ -32,6 +32,18 @@ pub struct SongMeta {
     pub music: String,
     #[serde(default)]
     pub arranged: String,
+    /// Sheet header: tempo (quarter notes per minute).
+    #[serde(default)]
+    pub tempo: Option<u32>,
+    /// Sheet header: time signature (`"3/4"`, empty: 4/4).
+    #[serde(default)]
+    pub time: String,
+    /// Sheet header: tuning (a `typst::TUNINGS` key, empty: standard).
+    #[serde(default)]
+    pub tuning: String,
+    /// Sheet header: capo fret (0: none).
+    #[serde(default)]
+    pub capo: u32,
     #[serde(default)]
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

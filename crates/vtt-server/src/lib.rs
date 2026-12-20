@@ -4,7 +4,7 @@
 //!
 //! API (used by `ui/src/lib/api.ts`):
 //! - `GET /api/songs`, `GET|DELETE /api/songs/{id}`, `PUT /api/songs/{id}/tab` (`{text}`),
-//!   `PUT /api/songs/{id}/meta` (`{title, music, arranged}`), `GET /api/songs/{id}/download`
+//!   `PUT /api/songs/{id}/meta` (`{title, music, arranged, tempo, time, tuning, capo}`), `GET /api/songs/{id}/download`
 //! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
 //! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
 //!   `GET /api/jobs/{job}/events` (SSE, replayed from the start)
@@ -302,6 +302,14 @@ struct MetaIn {
     music: String,
     #[serde(default)]
     arranged: String,
+    #[serde(default)]
+    tempo: Option<u32>,
+    #[serde(default)]
+    time: String,
+    #[serde(default)]
+    tuning: String,
+    #[serde(default)]
+    capo: u32,
 }
 
 async fn save_meta(
@@ -314,6 +322,10 @@ async fn save_meta(
     meta.title = body.title;
     meta.music = body.music;
     meta.arranged = body.arranged;
+    meta.tempo = body.tempo.filter(|&t| t > 0);
+    meta.time = body.time.trim().to_string();
+    meta.tuning = body.tuning.trim().to_string();
+    meta.capo = body.capo;
     pipeline::write_meta(&d, &meta).map_err(ApiError::internal)?;
     let text = read_text(&d.join("tab.txt"));
     let error = build(d, text).await?;

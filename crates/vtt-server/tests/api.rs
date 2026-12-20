@@ -151,7 +151,14 @@ async fn edit_tab_and_meta() {
         .json(
             "PUT",
             &format!("/api/songs/{CASE}/meta"),
-            Some(json!({"title": "Renamed", "music": "ABBA"})),
+            Some(json!({
+                "title": "Renamed",
+                "music": "ABBA",
+                "tempo": 100,
+                "time": "3/4",
+                "tuning": "drop-d",
+                "capo": 2
+            })),
         )
         .await;
     assert_eq!(ok["error"], Value::Null);
@@ -159,7 +166,15 @@ async fn edit_tab_and_meta() {
     assert_eq!(detail["title"], "Renamed");
     assert_eq!(detail["music"], "ABBA");
     assert_eq!(detail["arranged"], "");
-    assert!(detail["typst"].as_str().unwrap().contains("Renamed"));
+    assert_eq!(detail["tempo"], 100);
+    assert_eq!(detail["time"], "3/4");
+    assert_eq!(detail["tuning"], "drop-d");
+    assert_eq!(detail["capo"], 2);
+    let typ = detail["typst"].as_str().unwrap();
+    assert!(typ.contains("Renamed"));
+    assert!(typ.contains("tempo: 100,"), "{typ}");
+    assert!(typ.contains("Tuning: Drop D"), "{typ}");
+    assert!(typ.contains("Capo 2"), "{typ}");
 
     let bad = c
         .json(

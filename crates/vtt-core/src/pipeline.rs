@@ -283,15 +283,25 @@ pub fn build(work: &Path, text: &str) -> Result<Option<String>, PipelineError> {
     let meta = load_meta(work);
     std::fs::write(work.join("tab.txt"), text)?;
     let typ = work.join("song.typ");
-    std::fs::write(
-        &typ,
-        typst::to_typst(text, &meta.title, &meta.music, &meta.arranged),
-    )?;
+    std::fs::write(&typ, typst::to_typst_sheet(text, &sheet(&meta)))?;
     let t0 = std::time::Instant::now();
     let result =
         typst::compile_pdf(&typ).and_then(|_| typst::compile_svgs(&typ, &work.join("preview")));
     tracing::info!("typst in {:.2}s", t0.elapsed().as_secs_f64());
     Ok(result.err().map(|e| e.to_string()))
+}
+
+/// The sheet header of a song.
+pub fn sheet(meta: &SongMeta) -> typst::Sheet {
+    typst::Sheet {
+        title: meta.title.clone(),
+        music: meta.music.clone(),
+        arranged: meta.arranged.clone(),
+        tempo: meta.tempo,
+        time: meta.time.clone(),
+        tuning: meta.tuning.clone(),
+        capo: meta.capo,
+    }
 }
 
 /// `meta.json` of a song directory (defaults when missing).
