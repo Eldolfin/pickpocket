@@ -19,5 +19,6 @@ pub mod pages;
 pub mod pipeline;
 pub mod strip;
 pub mod tabtext;
+pub mod timing;
 pub mod typst;
 pub mod video;

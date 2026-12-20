@@ -61,6 +61,10 @@ pub struct Page {
     pub frame: PathBuf,
     /// Section label shown above the tab ("Intro", "Verse 1", ...), may be empty.
     pub label: String,
+    /// Playhead track while the page is shown: `[time (s), x]` samples, x as a fraction
+    /// of the strip width (see [`crate::timing`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub playhead: Vec<[f64; 2]>,
 }
 
 /// A fret number read from a strip.
