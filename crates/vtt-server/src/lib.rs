@@ -6,7 +6,8 @@
 //! - `GET /api/songs`, `GET|DELETE /api/songs/{id}` (the song with its pages, tab text,
 //!   previews and `timings`: when each bar is played, see `vtt_core::timing`),
 //!   `PUT /api/songs/{id}/tab` (`{text}`), `PUT /api/songs/{id}/meta`
-//!   (`{title, music, arranged}`), `GET /api/songs/{id}/download`
+//!   (`{title, music, arranged, tempo, time, tuning, capo}`), `GET /api/songs/{id}/download`,
+//!   `PUT /api/songs/{id}/library` (`{favorite, tags}`, no rebuild)
 //! - backup (zip of `<id>/...` song folders, without the video): `GET /api/songs/{id}/export`,
 //!   `GET /api/export` (whole library), `POST /api/import?replace=<bool>` (the zip as the
 //!   body; `{imported, skipped}`: songs already there are skipped unless `replace`)
@@ -15,7 +16,9 @@
 //!   `POST /api/songs/{id}/history/{version}/restore`
 //! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
 //! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
-//!   `GET /api/jobs/{job}/events` (SSE, replayed from the start)
+//!   `GET /api/jobs/{job}/events` (SSE, replayed from the start): pipeline events
+//!   (`{stage, progress, eta?, ...}`), then `{"stage": "done"}` or
+//!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`)
 //! - `GET /api/health`: status and versions of the external dependencies (ffmpeg,
 //!   ffprobe, yt-dlp, deno, tesseract + its English data), with install hints
 //!
@@ -38,7 +41,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
-use vtt_core::{download, health, history, ocr, pipeline, timing};
+use vtt_core::{download, errors, health, history, ocr, pipeline, timing};
 
 mod backup;
 
@@ -118,6 +121,7 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .route("/api/songs/{id}", get(song).delete(delete_song))
         .route("/api/songs/{id}/tab", put(save_tab))
         .route("/api/songs/{id}/meta", put(save_meta))
+        .route("/api/songs/{id}/library", put(save_library))
         .route("/api/songs/{id}/download", get(download_pdf))
         .route("/api/songs/{id}/export", get(export_song))
         .route("/api/export", get(export_library))
@@ -200,7 +204,11 @@ impl AppState {
 
     fn summary(&self, d: &Path) -> Value {
         let id = name(d);
-        let mut v = serde_json::to_value(pipeline::load_meta(d)).unwrap_or_else(|_| json!({}));
+        let mut meta = pipeline::load_meta(d);
+        if meta.added == 0 {
+            meta.added = added_fallback(d);
+        }
+        let mut v = serde_json::to_value(meta).unwrap_or_else(|_| json!({}));
         let extra = json!({
             "id": id,
             "pages": read_pages(d).len(),
@@ -211,6 +219,17 @@ impl AppState {
         merge(&mut v, extra);
         v
     }
+}
+
+/// "Date added" of songs made before it was recorded in `meta.json`: when the video's
+/// metadata was first written (`info.json` is never rewritten), else `meta.json`.
+fn added_fallback(d: &Path) -> u64 {
+    ["info.json", "meta.json"]
+        .iter()
+        .find_map(|f| d.join(f).metadata().ok()?.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|t| t.as_secs())
+        .unwrap_or_default()
 }
 
 fn name(d: &Path) -> String {
@@ -280,18 +299,16 @@ fn preview(d: &Path) -> Vec<String> {
 }
 
 async fn songs(State(s): State<Shared>) -> ApiResult<Json<Vec<Value>>> {
-    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&s.work)
+    let mut songs: Vec<Value> = std::fs::read_dir(&s.work)
         .map_err(ApiError::internal)?
         .flatten()
         .map(|e| e.path())
-        .filter(|d| d.is_dir())
-        .filter_map(|d| {
-            let mtime = d.join("meta.json").metadata().ok()?.modified().ok()?;
-            Some((mtime, d))
-        })
+        .filter(|d| d.is_dir() && d.join("meta.json").is_file())
+        .map(|d| s.summary(&d))
         .collect();
-    dirs.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
-    Ok(Json(dirs.iter().map(|(_, d)| s.summary(d)).collect()))
+    // most recently added first (the UI can re-sort)
+    songs.sort_by_key(|v| std::cmp::Reverse(v["added"].as_u64().unwrap_or(0)));
+    Ok(Json(songs))
 }
 
 async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
@@ -420,6 +437,14 @@ struct MetaIn {
     music: String,
     #[serde(default)]
     arranged: String,
+    #[serde(default)]
+    tempo: Option<u32>,
+    #[serde(default)]
+    time: String,
+    #[serde(default)]
+    tuning: String,
+    #[serde(default)]
+    capo: u32,
 }
 
 async fn save_meta(
@@ -432,10 +457,57 @@ async fn save_meta(
     meta.title = body.title;
     meta.music = body.music;
     meta.arranged = body.arranged;
+    meta.tempo = body.tempo.filter(|&t| t > 0);
+    meta.time = body.time.trim().to_string();
+    meta.tuning = body.tuning.trim().to_string();
+    meta.capo = body.capo;
+    if meta.added == 0 {
+        meta.added = added_fallback(&d);
+    }
     pipeline::write_meta(&d, &meta).map_err(ApiError::internal)?;
     let text = read_text(&d.join("tab.txt"));
     let error = build(d, text).await?;
     Ok(Json(json!({ "error": error })))
+}
+
+#[derive(Deserialize)]
+struct LibraryIn {
+    #[serde(default)]
+    favorite: bool,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+/// Tags as stored: trimmed, inner whitespace collapsed, no empty ones, no duplicates
+/// (case-insensitive, first spelling kept), in the given order.
+fn clean_tags(tags: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tags {
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !t.is_empty() && !out.iter().any(|o| o.to_lowercase() == t.to_lowercase()) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Favorite and tags: library-only, the sheet isn't rebuilt.
+async fn save_library(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<LibraryIn>,
+) -> ApiResult<Json<Value>> {
+    let d = s.song_dir(&id)?;
+    let mut meta = pipeline::load_meta(&d);
+    meta.favorite = body.favorite;
+    meta.tags = clean_tags(body.tags);
+    if meta.added == 0 {
+        meta.added = added_fallback(&d);
+    }
+    pipeline::write_meta(&d, &meta).map_err(ApiError::internal)?;
+    Ok(Json(
+        json!({ "favorite": meta.favorite, "tags": meta.tags }),
+    ))
 }
 
 async fn delete_song(
@@ -609,7 +681,13 @@ async fn start(State(s): State<Shared>, Json(body): Json<JobIn>) -> ApiResult<Js
             Ok(_) => job.emit(json!({ "stage": "done" })),
             Err(e) => {
                 tracing::error!("job for {}: {e}", job.url);
-                job.emit(json!({ "stage": "error", "error": e }));
+                let explained = errors::explain(&e);
+                job.emit(json!({
+                    "stage": "error",
+                    "error": explained.message,
+                    "hint": explained.hint,
+                    "details": explained.details,
+                }));
             }
         }
         job.finish();
@@ -686,5 +764,26 @@ async fn static_file(uri: Uri) -> Response {
             ([(header::CONTENT_TYPE, mime.to_string())], f.contents()).into_response()
         }
         None => ApiError::not_found("Not Found").into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean_tags;
+
+    #[test]
+    fn tags_are_cleaned() {
+        let tags = [
+            "  learning ",
+            "",
+            "Mastered",
+            "mastered",
+            "to   learn",
+            "Learning",
+        ];
+        assert_eq!(
+            clean_tags(tags.iter().map(|t| t.to_string()).collect()),
+            ["learning", "Mastered", "to learn"]
+        );
     }
 }

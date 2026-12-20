@@ -14,10 +14,10 @@
   let error = $state<string | null>(null)
 
   const KIND: Record<VersionKind, { label: string; hint: string; cls: string }> = {
-    ocr: { label: 'Read from video', hint: 'Output of the tab reading', cls: 'text-sky-300 bg-sky-400/10' },
-    edit: { label: 'Edit', hint: 'Saved from the editor', cls: 'text-amber-300 bg-amber-400/10' },
-    restore: { label: 'Restored', hint: 'An older version brought back', cls: 'text-fuchsia-300 bg-fuchsia-400/10' },
-    backup: { label: 'Kept', hint: 'The tab as it was before being overwritten', cls: 'text-stone-300 bg-white/10' },
+    ocr: { label: 'Read from video', hint: 'Output of the tab reading', cls: 'text-accent bg-accent/10' },
+    edit: { label: 'Edit', hint: 'Saved from the editor', cls: 'text-fg-2 bg-raised' },
+    restore: { label: 'Restored', hint: 'An older version brought back', cls: 'text-fg-2 bg-raised' },
+    backup: { label: 'Kept', hint: 'The tab as it was before being overwritten', cls: 'text-fg-3 bg-raised' },
   }
 
   async function refresh() {
@@ -73,70 +73,71 @@
 </script>
 
 {#if versions === null}
-  <div class="grid place-items-center py-24 text-stone-500">
-    {#if error}<span class="text-rose-300">{error}</span>{:else}<Loader2 class="animate-spin" />{/if}
+  <div class="grid place-items-center py-24 text-fg-3">
+    {#if error}<span class="text-sm text-negative">{error}</span>{:else}<Loader2 size={20} class="animate-spin" />{/if}
   </div>
 {:else if versions.length === 0}
-  <div class="glass flex flex-col items-center gap-2 p-10 text-center text-stone-400">
-    <HistoryIcon size={28} class="text-stone-500" />
-    No saved versions yet. Edits and re-runs will be kept here from now on.
+  <div class="panel flex flex-col items-center gap-3 p-10 text-center text-sm text-fg-2">
+    <HistoryIcon size={24} class="text-fg-3" />
+    No saved versions yet. Edits and re-runs will be kept here from now on
   </div>
 {:else}
   <div class="grid gap-4 lg:grid-cols-[20rem_minmax(0,1fr)]">
-    <ul class="glass h-fit max-h-[80vh] overflow-y-auto p-1.5">
+    <ul class="panel h-fit max-h-[80vh] overflow-y-auto p-1.5">
       {#each versions as v (v.id)}
         <li>
           <button
-            class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition {selected === v.id ? 'bg-white/10' : 'hover:bg-white/5'}"
+            class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors duration-150 ease-out {selected === v.id ? 'bg-raised text-fg' : 'text-fg-2 hover:bg-raised/60'}"
             onclick={() => (selected = v.id)}
+            aria-pressed={selected === v.id}
             title={KIND[v.kind].hint}
           >
             <span class="min-w-0 flex-1">
-              <span class="block text-stone-200">{fmt(v.time)}</span>
-              <span class="text-xs text-stone-500">{v.bars} bars</span>
+              <span class="block tabular-nums">{fmt(v.time)}</span>
+              <span class="text-xs text-fg-3"><span class="font-mono tabular-nums">{v.bars}</span> bars</span>
             </span>
-            {#if v.current}<span class="inline-flex items-center gap-1 text-xs text-emerald-300"><Check size={12} /> current</span>{/if}
+            {#if v.current}<span class="inline-flex items-center gap-1 text-xs text-fg-2"><Check size={12} class="text-positive" /> Current</span>{/if}
             <span class="rounded-md px-1.5 py-0.5 text-[11px] {KIND[v.kind].cls}">{KIND[v.kind].label}</span>
           </button>
         </li>
       {/each}
     </ul>
 
-    <div class="glass flex max-h-[80vh] min-h-64 flex-col overflow-hidden">
-      <div class="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-2 text-xs text-stone-400">
-        <div class="inline-flex rounded-lg border border-white/10 bg-white/5 p-0.5">
-          <button class="rounded-md px-2.5 py-1 transition {against === 'current' ? 'bg-white/10 text-stone-100' : ''}" onclick={() => (against = 'current')}>vs current tab</button>
-          <button class="rounded-md px-2.5 py-1 transition {against === 'previous' ? 'bg-white/10 text-stone-100' : ''}" onclick={() => (against = 'previous')}>vs previous version</button>
+    <div class="panel flex max-h-[80vh] min-h-64 flex-col overflow-hidden">
+      <div class="flex min-h-12 flex-wrap items-center gap-3 border-b border-fg/8 px-4 py-2 text-xs text-fg-3">
+        <div class="inline-flex rounded-lg border border-fg/8 bg-page p-0.5">
+          <button class="h-7 rounded-md px-2.5 transition-colors duration-150 ease-out {against === 'current' ? 'bg-raised text-fg' : 'hover:text-fg-2'}" aria-pressed={against === 'current'} onclick={() => (against = 'current')}>vs current tab</button>
+          <button class="h-7 rounded-md px-2.5 transition-colors duration-150 ease-out {against === 'previous' ? 'bg-raised text-fg' : 'hover:text-fg-2'}" aria-pressed={against === 'previous'} onclick={() => (against = 'previous')}>vs previous version</button>
         </div>
         {#if stats}
-          <span><span class="text-emerald-300">+{stats.add}</span> <span class="text-rose-300">−{stats.del}</span></span>
+          <span class="font-mono tabular-nums"><span class="text-positive">+{stats.add}</span> <span class="text-negative">−{stats.del}</span></span>
         {/if}
-        <button class="btn-primary ml-auto px-3 py-1.5 text-xs" onclick={restore} disabled={!sel || sel.current || restoring}>
+        <button class="btn-primary ml-auto h-8 px-3 text-xs" onclick={restore} disabled={!sel || sel.current || restoring}>
           {#if restoring}<Loader2 size={14} class="animate-spin" />{:else}<RotateCcw size={14} />{/if} Restore this version
         </button>
       </div>
       {#if error}
-        <div class="flex items-start gap-2 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-200"><TriangleAlert size={14} class="mt-0.5 shrink-0" /><pre class="whitespace-pre-wrap">{error}</pre></div>
+        <div class="flex items-start gap-2 border-b border-negative/30 bg-negative/10 px-4 py-2 text-xs text-fg"><TriangleAlert size={14} class="mt-0.5 shrink-0 text-negative" /><pre class="whitespace-pre-wrap">{error}</pre></div>
       {/if}
-      <div class="flex-1 overflow-auto py-2 font-mono text-[13px] leading-6">
+      <div class="flex-1 overflow-auto bg-ink py-2 font-mono text-[13px] leading-6">
         {#if !diff}
-          <div class="grid place-items-center py-16 text-stone-500"><Loader2 class="animate-spin" /></div>
+          <div class="grid place-items-center py-16 text-fg-3"><Loader2 size={20} class="animate-spin" /></div>
         {:else if stats && stats.add + stats.del === 0}
-          <p class="px-4 py-6 text-center font-sans text-sm text-stone-500">
-            {against === 'current' ? 'Same as the current tab.' : 'Same as the previous version.'}
+          <p class="px-4 py-6 text-center font-sans text-sm text-fg-3">
+            {against === 'current' ? 'Same as the current tab' : 'Same as the previous version'}
           </p>
         {:else}
           {#if against === 'previous' && !previous}
-            <p class="px-4 pb-2 font-sans text-xs text-stone-500">Oldest version: shown in full.</p>
+            <p class="px-4 pb-2 font-sans text-xs text-fg-3">Oldest version, shown in full</p>
           {/if}
           {#each shown as l}
             {#if l === null}
-              <div class="my-1 bg-white/[0.03] px-4 text-center text-xs text-stone-600">⋯</div>
+              <div class="my-1 bg-surface px-4 text-center text-xs text-fg-3">⋯</div>
             {:else}
-              <div class="flex whitespace-pre {l.op === '+' ? 'bg-emerald-500/10 text-emerald-200' : l.op === '-' ? 'bg-rose-500/10 text-rose-200' : 'text-stone-400'}">
-                <span class="w-10 shrink-0 pr-2 text-right text-stone-600 select-none">{l.a ?? ''}</span>
-                <span class="w-10 shrink-0 pr-2 text-right text-stone-600 select-none">{l.b ?? ''}</span>
-                <span class="w-4 shrink-0 select-none">{l.op === ' ' ? '' : l.op}</span>
+              <div class="flex whitespace-pre {l.op === '+' ? 'bg-positive/10 text-fg' : l.op === '-' ? 'bg-negative/10 text-fg' : 'text-fg-2'}">
+                <span class="w-10 shrink-0 pr-2 text-right text-fg-3 tabular-nums select-none">{l.a ?? ''}</span>
+                <span class="w-10 shrink-0 pr-2 text-right text-fg-3 tabular-nums select-none">{l.b ?? ''}</span>
+                <span class="w-4 shrink-0 select-none {l.op === '+' ? 'text-positive' : 'text-negative'}">{l.op === ' ' ? '' : l.op}</span>
                 <span class="pr-4">{l.text}</span>
               </div>
             {/if}
@@ -144,8 +145,8 @@
         {/if}
       </div>
       {#if sel}
-        <div class="border-t border-white/10 px-4 py-2 text-xs text-stone-500">
-          {against === 'current' ? 'Changes restoring this version would make to the current tab.' : 'Changes made by this version.'}
+        <div class="border-t border-fg/8 px-4 py-2 text-xs text-fg-3">
+          {against === 'current' ? 'Changes restoring this version would make to the current tab' : 'Changes made by this version'}
         </div>
       {/if}
     </div>

@@ -152,7 +152,14 @@ async fn edit_tab_and_meta() {
         .json(
             "PUT",
             &format!("/api/songs/{CASE}/meta"),
-            Some(json!({"title": "Renamed", "music": "ABBA"})),
+            Some(json!({
+                "title": "Renamed",
+                "music": "ABBA",
+                "tempo": 100,
+                "time": "3/4",
+                "tuning": "drop-d",
+                "capo": 2
+            })),
         )
         .await;
     assert_eq!(ok["error"], Value::Null);
@@ -160,7 +167,15 @@ async fn edit_tab_and_meta() {
     assert_eq!(detail["title"], "Renamed");
     assert_eq!(detail["music"], "ABBA");
     assert_eq!(detail["arranged"], "");
-    assert!(detail["typst"].as_str().unwrap().contains("Renamed"));
+    assert_eq!(detail["tempo"], 100);
+    assert_eq!(detail["time"], "3/4");
+    assert_eq!(detail["tuning"], "drop-d");
+    assert_eq!(detail["capo"], 2);
+    let typ = detail["typst"].as_str().unwrap();
+    assert!(typ.contains("Renamed"));
+    assert!(typ.contains("tempo: 100,"), "{typ}");
+    assert!(typ.contains("Tuning: Drop D"), "{typ}");
+    assert!(typ.contains("Capo 2"), "{typ}");
 
     let bad = c
         .json(
@@ -176,6 +191,42 @@ async fn edit_tab_and_meta() {
             .contains("unexpected character"),
         "{bad}"
     );
+}
+
+#[tokio::test]
+async fn favorite_and_tags() {
+    let c = client("tags");
+    let songs = c.json("GET", "/api/songs", None).await;
+    let song = &songs[0];
+    assert_eq!(song["favorite"], false);
+    assert_eq!(song["tags"], json!([]));
+    assert!(song["added"].as_u64().unwrap() > 0, "{song}");
+    let ok = c
+        .json(
+            "PUT",
+            &format!("/api/songs/{CASE}/library"),
+            Some(json!({"favorite": true, "tags": [" learning ", "", "Learning", "fingerstyle"]})),
+        )
+        .await;
+    assert_eq!(
+        ok,
+        json!({"favorite": true, "tags": ["learning", "fingerstyle"]})
+    );
+    let detail = c.json("GET", &format!("/api/songs/{CASE}"), None).await;
+    assert_eq!(detail["favorite"], true);
+    assert_eq!(detail["tags"], json!(["learning", "fingerstyle"]));
+    // editing the credits keeps them
+    c.json(
+        "PUT",
+        &format!("/api/songs/{CASE}/meta"),
+        Some(json!({"title": "Renamed"})),
+    )
+    .await;
+    let songs = c.json("GET", "/api/songs", None).await;
+    let song = &songs[0];
+    assert_eq!(song["title"], "Renamed");
+    assert_eq!(song["tags"], json!(["learning", "fingerstyle"]));
+    assert_eq!(song["favorite"], true);
 }
 
 #[tokio::test]
