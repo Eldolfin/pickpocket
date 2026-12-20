@@ -2,6 +2,7 @@
   import { ArrowRight, Clock, FileMusic, Layers, Loader2, Sparkles, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fmtTime } from './api'
+  import ChannelAvatar from './ChannelAvatar.svelte'
   import JobProgress from './JobProgress.svelte'
   import { go, job, library, refreshLibrary, resumeJob, startJob } from './state.svelte'
 
@@ -99,7 +100,12 @@
         <div class="flex items-center gap-4 px-4 py-3 text-xs text-stone-500">
           <span class="inline-flex items-center gap-1"><Layers size={13} /> {s.pages} pages</span>
           <span class="inline-flex items-center gap-1"><Clock size={13} /> {fmtTime(s.duration || 0)}</span>
-          <span class="ml-auto truncate">{s.uploader}</span>
+          {#if s.channel || s.uploader}
+            <span class="ml-auto inline-flex min-w-0 items-center gap-1.5" title={s.channel || s.uploader}>
+              <ChannelAvatar src={s.avatar} name={s.channel || s.uploader} size={18} />
+              <span class="truncate">{s.channel || s.uploader}</span>
+            </span>
+          {/if}
         </div>
       </button>
     {/each}

@@ -3,6 +3,7 @@
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
   import { api, type SongDetail } from './api'
+  import ChannelAvatar from './ChannelAvatar.svelte'
   import Editor from './Editor.svelte'
   import PagesView from './PagesView.svelte'
   import SheetPreview from './SheetPreview.svelte'
@@ -46,6 +47,8 @@
     go('#/')
   }
 
+  const channel = $derived(song ? song.channel || song.uploader : '')
+
   const tabs = [
     { key: 'sheet', label: 'Sheet', icon: FileText },
     { key: 'edit', label: 'Edit', icon: Pencil },
@@ -78,6 +81,19 @@
               <div class="mt-1 text-stone-400">{song.music}</div>
               <div class="mt-1 truncate text-xs text-stone-500">Arranged by {song.arranged}</div>
             </button>
+          {/if}
+          {#if channel}
+            <svelte:element
+              this={song.channel_url ? 'a' : 'div'}
+              href={song.channel_url || undefined}
+              target={song.channel_url ? '_blank' : undefined}
+              rel={song.channel_url ? 'noreferrer' : undefined}
+              class="mt-3 inline-flex max-w-full items-center gap-2 text-sm text-stone-400 {song.channel_url ? 'hover:text-stone-200' : ''}"
+              title="YouTube channel"
+            >
+              <ChannelAvatar src={song.avatar} name={channel} size={24} />
+              <span class="truncate">{channel}</span>
+            </svelte:element>
           {/if}
         </div>
         <div class="flex flex-wrap gap-2 sm:flex-col sm:items-stretch">

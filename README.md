@@ -45,7 +45,8 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
 (web UI back-end), `crates/vtt-cli` (the `video-to-tab` binary).
 
 1. `download.rs`: yt-dlp, video only, ≤1080p; `info.json` cached so re-runs don't
-   touch the network.
+   touch the network. Also records the channel (name, URL, avatar from a metadata-only
+   yt-dlp call on the channel page), shown in the library.
 2. `pages.rs` (+ `video.rs`: ffmpeg): find the tab strip, split the video into
    distinct tab pages in one decoding pass (per-band ink comparison of consecutive
    frames, ignoring the moving playhead and highlight), one median strip image per
