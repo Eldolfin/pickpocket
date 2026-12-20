@@ -234,7 +234,9 @@ pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<Strin
     )?;
     let labels: Vec<String> = pages.iter().map(|p| p.label.clone()).collect();
     let tab = bars::format_tab(&merged, &tabs, &labels);
-    let confidence = bars::note_confidences(&merged, &tab);
+    let mut confidence = bars::note_confidences(&merged, &tab);
+    let page_index: Vec<usize> = pages.iter().map(|p| p.index).collect();
+    bars::locate_notes(&mut confidence, &tabs, &page_index);
     std::fs::write(
         out_dir.join("confidence.json"),
         serde_json::to_string(&confidence)?,

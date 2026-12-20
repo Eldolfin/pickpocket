@@ -342,6 +342,47 @@ async fn bar_timings() {
 }
 
 #[tokio::test]
+async fn check_uncertain_note() {
+    let c = client("checked");
+    let uri = format!("/api/songs/{CASE}/checked");
+    let note = json!({"bar": 1, "event": 0, "note": 0, "fret": 3, "string": 5});
+    // no confidence.json yet
+    assert_eq!(
+        c.send("PUT", &uri, Some(note.clone())).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let song = std::env::temp_dir()
+        .join(format!("vtt-server-checked-{}", std::process::id()))
+        .join(CASE);
+    let conf = json!({"threshold": 0.7, "notes": [
+        {"bar": 1, "event": 0, "note": 0, "fret": 3, "string": 5, "confidence": 0.4,
+         "page": 0, "bbox": [0.1, 0.5, 0.02, 0.1]},
+        {"bar": 1, "event": 1, "note": 0, "fret": 2, "string": 4, "confidence": 0.9},
+    ]});
+    std::fs::write(song.join("confidence.json"), conf.to_string()).unwrap();
+    assert_eq!(
+        c.json("PUT", &uri, Some(note.clone())).await,
+        json!({"checked": true})
+    );
+    let detail = c.json("GET", &format!("/api/songs/{CASE}"), None).await;
+    let notes = &detail["confidence"]["notes"];
+    assert_eq!(notes[0]["checked"], true);
+    assert_eq!(notes[0]["bbox"], json!([0.1, 0.5, 0.02, 0.1]));
+    assert!(notes[1].get("checked").is_none());
+    // edited since (other fret): not found
+    let edited = json!({"bar": 1, "event": 0, "note": 0, "fret": 4, "string": 5});
+    assert_eq!(
+        c.send("PUT", &uri, Some(edited)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let mut undo = note;
+    undo["checked"] = json!(false);
+    c.json("PUT", &uri, Some(undo)).await;
+    let detail = c.json("GET", &format!("/api/songs/{CASE}"), None).await;
+    assert!(detail["confidence"]["notes"][0].get("checked").is_none());
+}
+
+#[tokio::test]
 async fn rejects_bad_input() {
     let c = client("bad");
     let (status, bytes, _) = c

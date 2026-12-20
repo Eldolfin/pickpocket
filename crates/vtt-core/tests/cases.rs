@@ -185,7 +185,18 @@ fn ocr_text(case: &Case) -> Result<String, Failed> {
             .unwrap_or_else(|| data.pages.into_iter().map(|p| p.2).collect());
         let tab = bars::format_tab(&merged, &tabs, &labels);
         // the per-note confidences line up with the notes of the tab text
-        let confidence = bars::note_confidences(&merged, &tab);
+        let mut confidence = bars::note_confidences(&merged, &tab);
+        // and each is located on a strip (for the review mode)
+        let pages: Vec<usize> = (0..tabs.len()).collect();
+        bars::locate_notes(&mut confidence, &tabs, &pages);
+        if let Some(n) = confidence.notes.iter().find(|n| {
+            n.page.is_none_or(|p| p >= tabs.len())
+                || n.bbox.is_none_or(|[x, y, w, h]| {
+                    !(x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= 1.0 && y + h <= 1.0)
+                })
+        }) {
+            return Err(format!("note not located on its strip: {n:?}"));
+        }
         let mut want = vec![];
         for bar in tab.blocks.iter().flat_map(|b| &b.bars) {
             for (e, ev) in bar.events.iter().enumerate() {

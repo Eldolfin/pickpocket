@@ -39,8 +39,22 @@ export type Page = {
   bars?: number[] // bar numbers shown on this page (missing for songs processed before)
 }
 
-/** OCR confidence of one note of tab.txt: bar number, event and note indices (0-based). */
-export type NoteConfidence = { bar: number; event: number; note: number; fret: number; string: number; confidence: number }
+/**
+ * OCR confidence of one note of tab.txt: bar number, event and note indices (0-based). `page`
+ * and `bbox` (x, y, w, h as fractions of the strip) locate it on a strip (missing for songs
+ * processed before); `checked`: accepted in the review mode.
+ */
+export type NoteConfidence = {
+  bar: number
+  event: number
+  note: number
+  fret: number
+  string: number
+  confidence: number
+  page?: number
+  bbox?: [number, number, number, number]
+  checked?: boolean
+}
 export type Confidence = { threshold: number; notes: NoteConfidence[] }
 
 /** Sheet header fields, editable with the title/artist form. */
@@ -136,6 +150,11 @@ export const api = {
     put(`/api/songs/${id}/tab`, { text }).then(json<{ error: string | null; preview: string[] }>),
   saveMeta: (id: string, meta: SongMeta) =>
     put(`/api/songs/${id}/meta`, meta).then(json<{ error: string | null }>),
+  /** Mark a note of confidence.json as checked (review mode). */
+  checkNote: (id: string, n: NoteConfidence, checked = true) =>
+    put(`/api/songs/${id}/checked`, { bar: n.bar, event: n.event, note: n.note, fret: n.fret, string: n.string, checked }).then(
+      json<{ checked: boolean }>,
+    ),
   jobs: () => fetch('/api/jobs').then(json<QueuedJob[]>),
   removeJob: (job: string) => fetch(`/api/jobs/${job}`, { method: 'DELETE' }).then(json<{}>),
   clearJobs: () => fetch('/api/jobs', { method: 'DELETE' }).then(json<{}>),

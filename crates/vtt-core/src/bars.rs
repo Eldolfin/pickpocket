@@ -286,6 +286,9 @@ pub fn note_confidences(bars: &Merged, tab: &Tab) -> Confidence {
                     string: nt.string,
                     // two decimals are plenty
                     confidence: (nt.confidence * 100.0).round() / 100.0,
+                    page: None,
+                    bbox: None,
+                    checked: false,
                 });
             }
         }
@@ -293,5 +296,43 @@ pub fn note_confidences(bars: &Merged, tab: &Tab) -> Confidence {
     Confidence {
         threshold: glyphs::UNCERTAIN_BELOW,
         notes,
+    }
+}
+
+/// Where each note of `conf` was read, for the review mode: the page it was merged from
+/// (the first of `tabs`, after [`merge_bars`], showing its bar; `pages[i]` is the page
+/// index of `tabs[i]`) and its box on that strip, as fractions of the strip size.
+pub fn locate_notes(conf: &mut Confidence, tabs: &[StripTab], pages: &[usize]) {
+    let mut first: HashMap<i64, (usize, &Bar)> = HashMap::new();
+    for (i, tab) in tabs.iter().enumerate() {
+        for bar in &tab.bars {
+            if let Some(n) = bar.number {
+                first.entry(n).or_insert((i, bar));
+            }
+        }
+    }
+    for nc in &mut conf.notes {
+        let Some(&(i, bar)) = first.get(&nc.bar) else {
+            continue;
+        };
+        let note = bar
+            .events
+            .get(nc.event)
+            .and_then(|ev| ev.tab_order().get(nc.note).copied());
+        let (Some(note), Some(&page)) = (note, pages.get(i)) else {
+            continue;
+        };
+        if (note.fret, note.string) != (nc.fret, nc.string) {
+            continue;
+        }
+        let (w, h) = (tabs[i].image.w as f32, tabs[i].image.h as f32);
+        if w <= 0.0 || h <= 0.0 {
+            continue;
+        }
+        let b = note.bbox;
+        // four decimals: well under a pixel
+        let f = |v: i32, d: f32| (v as f32 / d * 1e4).round() / 1e4;
+        nc.page = Some(page);
+        nc.bbox = Some([f(b.x, w), f(b.y, h), f(b.w, w), f(b.h, h)]);
     }
 }

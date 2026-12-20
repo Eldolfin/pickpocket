@@ -26,7 +26,11 @@ engraved sheet, an editor for the tab text with live preview, and the detected p
 next to the YouTube player to compare. Video and bars are synced: click a bar (in the
 bar list beside the sheet, or a `bar N:` label in the editor) to play the video from
 there, and the bar being played is highlighted. The title form also edits the sheet
-header: tempo, time signature, tuning and capo (`meta.json`). Songs are kept in `work/`.
+header: tempo, time signature, tuning and capo (`meta.json`). Notes the OCR was unsure
+about are underlined in the editor; *N to check* (or <kbd>⌥N</kbd>) opens the review
+mode, which steps through them least sure first, showing each one boxed on its strip
+crop next to the value read: accept it (saved as `checked` in `confidence.json`) or type
+a fix. Songs are kept in `work/`.
 The library can be searched (title, artist, uploader, tags) and sorted by date added,
 title or artist; favorites and tags (e.g. `learning`, `mastered`) are saved in each
 song's `meta.json` and kept when a song is re-run. The *System* page
@@ -89,7 +93,8 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
    whole video classified together (tesseract seeds + nearest-neighbour vote); bars
    merged across pages by number, with playing-order checks. Writes `tab.txt`, and
    `confidence.json`: each note's confidence (share of the kNN vote, lowered when
-   tesseract's own reads disagree); the editor underlines notes below 0.7.
+   tesseract's own reads disagree), the page it was read on and its box on the strip;
+   the editor underlines notes below 0.7 and its review mode shows them one by one.
 4. `typst.rs`: `tab.txt` → Typst (sections as boxed rehearsal marks, repeats, ties,
    chords; eighth notes; tempo, time signature, tuning and capo in the header) → PDF
    and SVG previews.

@@ -216,6 +216,16 @@ pub struct NoteConfidence {
     pub fret: u32,
     pub string: u8,
     pub confidence: f32,
+    /// Index of the page the note was read on (see [`crate::bars::locate_notes`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<usize>,
+    /// Box of the note on that page's strip: x, y, width, height as fractions of the
+    /// strip's width and height (so any scale of the strip image can be cropped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox: Option<[f32; 4]>,
+    /// Checked by the user in the review mode: no longer uncertain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checked: bool,
 }
 
 /// `confidence.json`: every note read, and the level below which it is uncertain.

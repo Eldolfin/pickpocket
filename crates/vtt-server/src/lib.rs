@@ -7,7 +7,9 @@
 //!   previews and `timings`: when each bar is played, see `vtt_core::timing`),
 //!   `PUT /api/songs/{id}/tab` (`{text}`), `PUT /api/songs/{id}/meta`
 //!   (`{title, music, arranged, tempo, time, tuning, capo}`), `GET /api/songs/{id}/download`,
-//!   `PUT /api/songs/{id}/library` (`{favorite, tags}`, no rebuild)
+//!   `PUT /api/songs/{id}/library` (`{favorite, tags}`, no rebuild),
+//!   `PUT /api/songs/{id}/checked` (`{bar, event, note, fret, string, checked}`: a note
+//!   of `confidence.json` checked in the review mode, no rebuild)
 //! - backup (zip of `<id>/...` song folders, without the video): `GET /api/songs/{id}/export`,
 //!   `GET /api/export` (whole library), `POST /api/import?replace=<bool>` (the zip as the
 //!   body; `{imported, skipped}`: songs already there are skipped unless `replace`)
@@ -45,6 +47,7 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::watch;
+use vtt_core::model::Confidence;
 use vtt_core::{download, errors, health, history, ocr, pipeline, timing};
 
 mod backup;
@@ -211,6 +214,7 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .route("/api/songs/{id}/tab", put(save_tab))
         .route("/api/songs/{id}/meta", put(save_meta))
         .route("/api/songs/{id}/library", put(save_library))
+        .route("/api/songs/{id}/checked", put(save_checked))
         .route("/api/songs/{id}/download", get(download_pdf))
         .route("/api/songs/{id}/export", get(export_song))
         .route("/api/export", get(export_library))
@@ -662,6 +666,47 @@ async fn save_library(
     Ok(Json(
         json!({ "favorite": meta.favorite, "tags": meta.tags }),
     ))
+}
+
+#[derive(Deserialize)]
+struct CheckedIn {
+    bar: i64,
+    event: usize,
+    note: usize,
+    fret: u32,
+    string: u8,
+    #[serde(default = "yes")]
+    checked: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Mark a note of `confidence.json` as checked (or not) by the user. The note must
+/// still be the one read (`fret`/`string`), else 404.
+async fn save_checked(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<CheckedIn>,
+) -> ApiResult<Json<Value>> {
+    let path = s.song_dir(&id)?.join("confidence.json");
+    let mut conf: Confidence = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .ok_or_else(|| ApiError::not_found("no confidence data"))?;
+    let note = conf
+        .notes
+        .iter_mut()
+        .find(|n| {
+            (n.bar, n.event, n.note, n.fret, n.string)
+                == (body.bar, body.event, body.note, body.fret, body.string)
+        })
+        .ok_or_else(|| ApiError::not_found("no such note"))?;
+    note.checked = body.checked;
+    let text = serde_json::to_string(&conf).map_err(ApiError::internal)?;
+    std::fs::write(&path, text).map_err(ApiError::internal)?;
+    Ok(Json(json!({ "checked": body.checked })))
 }
 
 async fn delete_song(
