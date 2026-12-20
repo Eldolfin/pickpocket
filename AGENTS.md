@@ -30,14 +30,15 @@ up to date.
   `DONE <pr>` to `.worktrees/.status/<branch>` and stop. They don't merge and don't
   resolve conflicts with other PRs.
 - The coordinator merges: as many PRs as possible at once into a local `master`
-  checkout (`.worktrees/_master`), resolves conflicts itself, runs the checks once on the
+  checkout (`.worktrees/_master`, own target dir `target-master`), resolves conflicts itself, runs the checks once on the
   combined result, rebuilds the embedded UI, pushes. Fetch each branch right before
   merging it (agents sometimes push again after saying they're done).
 
 ## Checks (GitHub Actions has no credit: validate locally)
 
-- Rust: one shared target dir so builds serialize instead of overloading the machine:
-  `export CARGO_TARGET_DIR=/Users/oscar/Code/video-to-tab-rust/target CARGO_BUILD_JOBS=3`,
+- Rust: each worktree builds in its own `target/` (a target dir shared between worktrees
+  is unsafe: cargo can reuse artifacts built from another worktree's sources, so tests
+  silently run the wrong code). Limit parallelism instead: `export CARGO_BUILD_JOBS=3`,
   then `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`,
   `cargo test --release`.
 - UI: `cd ui && npm run check && npm run build`. No `npm install` in worktrees.
