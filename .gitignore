@@ -1,4 +1,4 @@
 work/
-.venv/
-__pycache__/
 target/
+ui/node_modules/
+.DS_Store

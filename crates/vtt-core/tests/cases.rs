@@ -1,6 +1,5 @@
-//! Parity gate: walks `tests/cases/*` (the language-neutral test data shared with the
-//! Python implementation, see `tests/cases/README.md`); every case/check pair is its own
-//! test, like the pytest parametrization.
+//! End-to-end checks on `tests/cases/*` (language-neutral test data, see
+//! `tests/cases/README.md`); every case/check pair is its own test.
 
 use libtest_mimic::{Arguments, Failed, Trial};
 use serde::Deserialize;
@@ -123,12 +122,12 @@ fn engine() -> Arc<dyn Ocr> {
         .clone()
 }
 
-/// Known differences between this port and the expected (Python) outputs: (check, case,
-/// reason). Such checks still run but don't fail; see docs/rust-status.md.
+/// Known differences with the expected outputs that come from the tesseract version:
+/// (check, case, reason). Such checks still run but don't fail; see docs/rust-status.md.
 fn known_difference(check: &str, case: &str) -> Option<String> {
     let tess = ocr::tesseract::version();
-    // The Python tool's tesserocr wheel bundles tesseract 5.5.4; other versions read a few
-    // glyphs/labels differently. With 5.5.4 the Rust port reproduces every case exactly.
+    // The expected outputs were made with tesseract 5.5.4 (the build bundled with the
+    // former Python tool); other versions read a few glyphs/labels differently.
     if tess == "5.5.4" {
         return None;
     }
@@ -141,7 +140,9 @@ fn known_difference(check: &str, case: &str) -> Option<String> {
         }
         _ => return None,
     };
-    Some(format!("tesseract {tess} (Python: 5.5.4): {reason}"))
+    Some(format!(
+        "tesseract {tess} (expected outputs: 5.5.4): {reason}"
+    ))
 }
 
 type Shared = Arc<OnceLock<Result<String, String>>>;

@@ -1,9 +1,8 @@
 //! `video-to-tab <url> [-o work]`: YouTube guitar tutorial -> Typst/PDF tab.
 //!
-//! Same usage and outputs as the Python tool. `video-to-tab serve` (the web UI) is not
-//! ported yet: it is delegated to the Python tool when available.
+//! `video-to-tab serve [-o work] [--port 8737] [--no-browser]`: the web UI.
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
 use vtt_core::events::{Detail, Event, Stage};
@@ -13,7 +12,7 @@ use vtt_core::{ocr, pipeline};
 #[command(
     name = "video-to-tab",
     version,
-    about = "YouTube guitar tutorial -> Typst/PDF tab. `video-to-tab serve` starts the web UI (Python version)."
+    about = "YouTube guitar tutorial -> Typst/PDF tab. `video-to-tab serve` starts the web UI."
 )]
 struct Args {
     /// YouTube video URL (or id)
@@ -21,6 +20,22 @@ struct Args {
     /// Work directory
     #[arg(short, long, default_value = "work")]
     out: PathBuf,
+    /// OCR engine: tesseract (default) or ocrs (if built with the `ocrs` feature)
+    #[arg(long, env = "VTT_OCR", default_value = "")]
+    ocr: String,
+}
+
+#[derive(Parser)]
+#[command(name = "video-to-tab serve", about = "Start the web UI")]
+struct ServeArgs {
+    /// Work directory
+    #[arg(short, long, default_value = "work")]
+    out: PathBuf,
+    #[arg(long, default_value_t = 8737)]
+    port: u16,
+    /// Don't open a browser
+    #[arg(long)]
+    no_browser: bool,
     /// OCR engine: tesseract (default) or ocrs (if built with the `ocrs` feature)
     #[arg(long, env = "VTT_OCR", default_value = "")]
     ocr: String,
@@ -35,7 +50,12 @@ fn main() -> Result<()> {
         .without_time()
         .init();
     if std::env::args().nth(1).as_deref() == Some("serve") {
-        return serve();
+        let args = ServeArgs::parse_from(
+            std::iter::once("video-to-tab serve".to_string()).chain(std::env::args().skip(2)),
+        );
+        ocr::engine(&args.ocr)?; // fail early on a bad engine name
+        vtt_server::serve(&args.out, args.port, &args.ocr, !args.no_browser)?;
+        return Ok(());
     }
     let args = Args::parse();
     let engine = ocr::engine(&args.ocr)?;
@@ -50,7 +70,8 @@ fn main() -> Result<()> {
                     meta.duration
                 )
             }
-            Detail::Page { page, .. } => {
+            Detail::Page { page } => {
+                let page = &page.page;
                 println!(
                     "  page {:<3} {:7.1}s - {:7.1}s  {}",
                     page.index, page.start, page.end, page.label
@@ -91,25 +112,11 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// A string quoted like Python's `repr` (as the Python tool prints titles).
+/// A string quoted like Python's `repr` (how titles have always been printed).
 fn py_repr(s: &str) -> String {
     if s.contains('\'') && !s.contains('"') {
         format!("\"{s}\"")
     } else {
         format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
     }
-}
-
-/// The web UI lives in the Python package for now: run it if `uv` is available.
-fn serve() -> Result<()> {
-    let rest: Vec<String> = std::env::args().skip(2).collect();
-    let status = std::process::Command::new("uv")
-        .args(["run", "video-to-tab", "serve"])
-        .args(&rest)
-        .status()
-        .context("the web UI is not ported to Rust yet; it needs the Python tool (`uv run video-to-tab serve`)")?;
-    if !status.success() {
-        bail!("`uv run video-to-tab serve` failed");
-    }
-    Ok(())
 }

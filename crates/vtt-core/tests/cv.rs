@@ -1,5 +1,6 @@
-//! The OpenCV ports in `vtt_core::cv` against values dumped from OpenCV
-//! (`scripts/dump_cv_vectors.py`).
+//! The OpenCV ports in `vtt_core::cv` against values dumped from OpenCV 5
+//! (`tests/data/cv.json`, frozen: made by the former Python tool's
+//! `scripts/dump_cv_vectors.py`, see the git history).
 
 use serde_json::Value;
 use std::sync::LazyLock;

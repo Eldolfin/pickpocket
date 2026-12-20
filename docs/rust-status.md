@@ -1,14 +1,15 @@
 # Rust rewrite: status
 
-Implementation of [`rust-rewrite-plan.md`](rust-rewrite-plan.md), milestones 1–6
-(milestone 7, "switch over", is out of scope: the Rust version lives next to the
-Python one, which is untouched and still passes `uv run pytest`).
+Implementation of [`rust-rewrite-plan.md`](rust-rewrite-plan.md), milestones 1–7.
+The Python package has been removed (milestone 7, "switch over"); the comparisons
+with it below were made before that, and its code is in the git history.
 
 ## Summary
 
 | | |
 |---|---|
-| Workspace | `Cargo.toml`, `crates/vtt-core` (library: the whole pipeline), `crates/vtt-cli` (binary `video-to-tab`) |
+| Workspace | `Cargo.toml`, `crates/vtt-core` (library: the whole pipeline), `crates/vtt-server` (web UI back-end, axum), `crates/vtt-cli` (binary `video-to-tab`) |
+| Web UI | `video-to-tab serve [-o work] [--port 8737] [--no-browser]`: same JSON API + server-sent events as the former FastAPI server, Svelte front-end embedded in the binary; API tests in `crates/vtt-server/tests/api.rs` |
 | CLI | `video-to-tab <url> [-o work]`, same outputs as the Python tool (`work/<id>/`: `song.pdf`, `song.typ`, `tab.txt`, `pages.json`, `contact_sheet.jpg`, `ocr_sheet.jpg`, `frames/`, `ocr/`, `preview/`, `meta.json`, `info.json`) |
 | Parity gate | `cargo test` → `crates/vtt-core/tests/cases.rs` (libtest-mimic, one test per case × check: `tabtext`, `typst`, `ocr_notes`, `ocr_chords`, `pages`) walking `tests/cases/*` |
 | Result | 30/30 checks pass; 3 of them are marked *known difference* (tesseract version, see below). With the tesseract build the Python tool uses (5.5.4), all 30 pass strictly |
@@ -201,20 +202,17 @@ ffmpeg is not auto-fetched yet.
   is all the single decoding pass keeps).
 - **Light-on-dark tabs** (`Region::invert`): the Lab lightness inversion is a float
   implementation, not bit-exact with OpenCV's 8-bit Lab; no test case uses it.
-- **`video-to-tab serve`** (web UI) is not ported: it runs the Python server through
-  `uv run video-to-tab serve` when available. The core is UI-ready (typed progress
-  events, `pipeline::build` for re-rendering edited tab text, in-process Typst for
-  previews).
+- **Web UI server: axum** (`crates/vtt-server`) rather than Tauri: a drop-in for the
+  FastAPI server (same routes and JSON, so the Svelte front-end is unchanged), with
+  the built front-end embedded via `include_dir!`. Jobs run on a thread, one at a
+  time; their events are kept and replayed to each SSE subscriber.
 
 ## Remaining work
 
 - Package releases (cargo-dist), fetch ffmpeg on first run, optionally vendor/static-link
   libtesseract (or reach accuracy parity with a pure-Rust OCR) to drop the system
   dependencies.
-- Port the web UI server (`vtt-app`: axum or Tauri around the existing Svelte front-end
-  and the same `pipeline` + events).
-- Run the CI workflow (written, not executed here; Linux needs `libtesseract-dev`).
 - Review the snapshot cases against the known differences above and fix the expected
   files where the Rust reading is the correct one (bar 62 of `TFFwfZXMnS0`, page 12 of
-  `D4JwjgR0MZk`) — deliberately not done here, `tests/cases/` is shared and unchanged.
+  `D4JwjgR0MZk`).
 - Possibly prefer H.264 downloads for speed (would change the input pixels).

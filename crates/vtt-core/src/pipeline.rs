@@ -1,7 +1,7 @@
 //! The whole pipeline as one function emitting progress [`Event`]s, shared by the CLI
-//! and (later) a UI. A song lives in `work/<video id>/`; `meta.json` describes it.
+//! and the web UI. A song lives in `work/<video id>/`; `meta.json` describes it.
 //!
-//! Outputs (same names and formats as the Python tool, so both can be diffed):
+//! Outputs:
 //! `video.mp4`, `info.json`, `meta.json`, `frames/` + `pages.json` + `contact_sheet.jpg`
 //! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
 //! each strip), `tab.txt`, `song.typ`, `song.pdf`, `preview/page-N.svg`.
@@ -9,7 +9,7 @@
 use crate::bars::{self, Merged};
 use crate::download::{self, DownloadedVideo};
 use crate::draw;
-use crate::events::{Detail, Event, SongMeta, Stage};
+use crate::events::{Detail, Event, PageFound, SongMeta, Stage};
 use crate::image::{self, Bgr};
 use crate::model::Page;
 use crate::ocr::Ocr;
@@ -112,8 +112,10 @@ fn process(
                     stage: Stage::Pages,
                     progress: 0.0,
                     detail: Detail::Page {
-                        page: p.clone(),
-                        image,
+                        page: PageFound {
+                            page: p.clone(),
+                            image,
+                        },
                     },
                 })
             },

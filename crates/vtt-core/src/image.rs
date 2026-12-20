@@ -153,7 +153,7 @@ pub fn load_bgr(path: &Path) -> Result<Bgr, ImageError> {
     let rgb = img.to_rgb8();
     let (w, h) = rgb.dimensions();
     let mut data = rgb.into_raw();
-    for px in data.chunks_exact_mut(3) {
+    for px in data.as_chunks_mut::<3>().0 {
         px.swap(0, 2);
     }
     Ok(Bgr::from_vec(w as usize, h as usize, 3, data))
@@ -173,7 +173,7 @@ pub fn save(img: &Img<u8>, path: &Path, quality: u8) -> Result<(), ImageError> {
             .into(),
         3 => {
             let mut rgb = img.data.clone();
-            for px in rgb.chunks_exact_mut(3) {
+            for px in rgb.as_chunks_mut::<3>().0 {
                 px.swap(0, 2);
             }
             image::RgbImage::from_raw(w, h, rgb).expect("size").into()

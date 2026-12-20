@@ -1,5 +1,4 @@
-//! Debug helper: every digit glyph's OCR reads and feature, in the format of
-//! `scripts/dump_glyphs.py`.
+//! Debug helper: every digit glyph's OCR reads and feature, as JSON.
 //!
 //!     cargo run --release -p vtt-core --example dump_glyphs -- tests/cases/<id> > rs_glyphs.json
 

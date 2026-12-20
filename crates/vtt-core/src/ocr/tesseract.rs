@@ -1,10 +1,9 @@
-//! Tesseract through its C API, in-process (no subprocess per glyph), like the Python
-//! version's `tesserocr`: a pool of engines per configuration (engines are neither
+//! Tesseract through its C API, in-process (no subprocess per glyph): a pool of engines per configuration (engines are neither
 //! thread-safe nor cheap to initialise), with adaptive learning off so results don't
 //! depend on the order in which images are read.
 //!
-//! Note: results depend slightly on the tesseract version (e.g. 5.5.4, bundled with the
-//! `tesserocr` wheel the Python tool uses, and 5.5.5 read a few glyphs differently).
+//! Note: results depend slightly on the tesseract version (e.g. 5.5.4, which made the
+//! test cases' expected outputs, and 5.5.5 read a few glyphs differently).
 
 use super::{Ocr, OcrError, Psm};
 use crate::image::Gray;

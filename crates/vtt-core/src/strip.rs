@@ -55,7 +55,9 @@ pub fn analyse_strip(img: &Bgr, ocr: &dyn Ocr) -> Result<StripTab, NoStaff> {
         for (c, f) in fill.iter_mut().enumerate() {
             let vals = img
                 .data
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .zip(&ph.data)
                 .filter(|(_, p)| !**p)
                 .map(|(px, _)| px[c]);
@@ -65,7 +67,7 @@ pub fn analyse_strip(img: &Bgr, ocr: &dyn Ocr) -> Result<StripTab, NoStaff> {
     } else {
         [255; 3]
     };
-    for (px, &p) in img.data.chunks_exact_mut(3).zip(&ph.data) {
+    for (px, &p) in img.data.as_chunks_mut::<3>().0.iter_mut().zip(&ph.data) {
         if p {
             px.copy_from_slice(&fill);
         }

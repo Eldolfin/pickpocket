@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/vtt-core", "crates/vtt-cli"]
+members = ["crates/vtt-core", "crates/vtt-cli", "crates/vtt-server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ repository = "https://github.com/Eldolfin/video-to-tab"
 
 [workspace.dependencies]
 vtt-core = { path = "crates/vtt-core" }
+vtt-server = { path = "crates/vtt-server" }
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
@@ -28,5 +29,9 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
-[profile.release]
+# Distributed binaries only (`cargo build --profile dist`): thin LTO re-optimises all of
+# typst & co. at link time, which costs minutes per test/example binary under
+# `cargo test --release`.
+[profile.dist]
+inherits = "release"
 lto = "thin"

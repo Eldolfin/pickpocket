@@ -1,5 +1,5 @@
-//! Debug helper: the Rust OCR intermediates of a case's strips as JSON, in the format of
-//! `scripts/dump_strips.py` (to diff the two implementations).
+//! Debug helper: the OCR intermediates of a case's strips as JSON (the format of the
+//! `tests/data/strips/` fixtures), to diff before/after a change.
 //!
 //!     cargo run --release -p vtt-core --example dump_strips -- tests/cases/<id> > rs.json
 

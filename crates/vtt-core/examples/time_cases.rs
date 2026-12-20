@@ -1,4 +1,4 @@
-//! Time the stages on every test case (compare with `scripts/time_cases.py`).
+//! Time the stages on every test case.
 //!
 //!     cargo run --release -p vtt-core --example time_cases
 

@@ -1,5 +1,5 @@
-//! Progress events emitted by the pipeline; the CLI (and a future UI) subscribe to the
-//! same stream. Serialised like the Python version's event dicts:
+//! Progress events emitted by the pipeline; the CLI and the web UI subscribe to the
+//! same stream. Serialised as JSON for the UI (server-sent events):
 //! `{"stage": "pages", "progress": 0.3, "page": {...}}`.
 
 use crate::model::Page;
@@ -48,14 +48,23 @@ pub enum Detail {
     None {},
     /// Download done.
     Meta { meta: Box<SongMeta> },
-    /// A tab page was found (`image`: strip path relative to the song directory).
-    Page { page: Page, image: String },
+    /// A tab page was found.
+    Page { page: PageFound },
     /// Page detection done.
     Pages { count: usize, warnings: Vec<String> },
     /// OCR done.
     Bars { bars: usize },
     /// PDF done (or failed).
     Pdf { error: Option<String> },
+}
+
+/// A page as sent to the UI: its fields plus `image`, the strip path relative to the
+/// song directory.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PageFound {
+    #[serde(flatten)]
+    pub page: Page,
+    pub image: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

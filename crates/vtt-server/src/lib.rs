@@ -1,0 +1,507 @@
+//! Web UI back-end: a small JSON API + server-sent events for job progress, serving the
+//! built front-end (`ui/` -> `crates/vtt-server/web/`, embedded in the binary). Songs are
+//! the folders of the work directory.
+//!
+//! API (used by `ui/src/lib/api.ts`):
+//! - `GET /api/songs`, `GET|DELETE /api/songs/{id}`, `PUT /api/songs/{id}/tab` (`{text}`),
+//!   `PUT /api/songs/{id}/meta` (`{title, music, arranged}`), `GET /api/songs/{id}/download`
+//! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
+//! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
+//!   `GET /api/jobs/{job}/events` (SSE, replayed from the start)
+//!
+//! Errors are `{"detail": "..."}` with an HTTP status.
+
+use axum::extract::{Path as UrlPath, State};
+use axum::http::{StatusCode, Uri, header};
+use axum::response::sse::{Event as SseEvent, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, put};
+use axum::{Json, Router};
+use futures_util::stream::{self, Stream};
+use include_dir::{Dir, include_dir};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::watch;
+use vtt_core::{download, ocr, pipeline};
+
+static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web");
+
+/// A pipeline run started from the UI. Its events are kept so that late subscribers
+/// (page reloads, other tabs) get the whole story.
+struct Job {
+    id: String,
+    url: String,
+    song_id: String,
+    events: Mutex<Vec<Value>>,
+    done: AtomicBool,
+    changed: watch::Sender<()>,
+}
+
+impl Job {
+    fn emit(&self, event: Value) {
+        self.events.lock().unwrap().push(event);
+        self.changed.send_replace(());
+    }
+
+    fn finish(&self) {
+        self.done.store(true, Ordering::SeqCst);
+        self.changed.send_replace(());
+    }
+
+    fn running(&self) -> bool {
+        !self.done.load(Ordering::SeqCst)
+    }
+}
+
+struct AppState {
+    work: PathBuf,
+    /// OCR engine name for jobs ("" = default).
+    ocr: String,
+    jobs: Mutex<HashMap<String, Arc<Job>>>,
+    /// One pipeline at a time: it's CPU heavy.
+    run_lock: Arc<Mutex<()>>,
+}
+
+type Shared = Arc<AppState>;
+
+/// An HTTP error, sent as `{"detail": ...}`.
+#[derive(Debug)]
+pub struct ApiError(StatusCode, String);
+
+impl ApiError {
+    fn not_found(detail: &str) -> Self {
+        Self(StatusCode::NOT_FOUND, detail.into())
+    }
+    fn internal(e: impl std::fmt::Display) -> Self {
+        Self(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "detail": self.1 }))).into_response()
+    }
+}
+
+type ApiResult<T> = Result<T, ApiError>;
+
+/// The router, for a work directory (created if missing). `ocr`: engine name for jobs
+/// ("" = default).
+pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
+    std::fs::create_dir_all(work)?;
+    let state = Arc::new(AppState {
+        work: work.canonicalize()?,
+        ocr: ocr.to_string(),
+        jobs: Mutex::default(),
+        run_lock: Arc::default(),
+    });
+    Ok(Router::new()
+        .route("/api/songs", get(songs))
+        .route("/api/songs/{id}", get(song).delete(delete_song))
+        .route("/api/songs/{id}/tab", put(save_tab))
+        .route("/api/songs/{id}/meta", put(save_meta))
+        .route("/api/songs/{id}/download", get(download_pdf))
+        .route("/files/{id}/{*path}", get(files))
+        .route("/api/jobs", get(active).post(start))
+        .route("/api/jobs/{id}/events", get(events))
+        .fallback(static_file)
+        .with_state(state))
+}
+
+/// Serve the UI on `127.0.0.1:port` until interrupted, opening a browser if asked.
+pub fn serve(work: &Path, port: u16, ocr: &str, open_browser: bool) -> std::io::Result<()> {
+    let router = app(work, ocr)?;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+        let url = format!("http://localhost:{port}");
+        println!(
+            "video-to-tab UI on {url}  (songs in {})",
+            work.canonicalize()?.display()
+        );
+        if open_browser {
+            open_url(&url);
+        }
+        axum::serve(listener, router).await
+    })
+}
+
+fn open_url(url: &str) {
+    let mut cmd = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    if let Err(e) = cmd.arg(url).spawn() {
+        tracing::warn!("could not open a browser: {e}");
+    }
+}
+
+// ---------------------------------------------------------------- songs
+
+impl AppState {
+    /// The directory of a song, refusing anything outside the work dir.
+    fn song_dir(&self, id: &str) -> ApiResult<PathBuf> {
+        let d = self
+            .work
+            .join(id)
+            .canonicalize()
+            .map_err(|_| ApiError::not_found("no such song"))?;
+        if d.parent() != Some(self.work.as_path()) || !d.is_dir() {
+            return Err(ApiError::not_found("no such song"));
+        }
+        Ok(d)
+    }
+
+    fn running(&self, song_id: &str) -> bool {
+        self.jobs
+            .lock()
+            .unwrap()
+            .values()
+            .any(|j| j.song_id == song_id && j.running())
+    }
+
+    fn summary(&self, d: &Path) -> Value {
+        let id = name(d);
+        let mut v = serde_json::to_value(pipeline::load_meta(d)).unwrap_or_else(|_| json!({}));
+        let extra = json!({
+            "id": id,
+            "pages": read_pages(d).len(),
+            "thumbnail": format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"),
+            "has_pdf": d.join("song.pdf").exists(),
+            "running": self.running(&id),
+        });
+        merge(&mut v, extra);
+        v
+    }
+}
+
+fn name(d: &Path) -> String {
+    d.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn merge(into: &mut Value, from: Value) {
+    if let (Value::Object(a), Value::Object(b)) = (into, from) {
+        a.extend(b);
+    }
+}
+
+fn read_pages(d: &Path) -> Vec<Value> {
+    std::fs::read_to_string(d.join("pages.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn read_text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+/// SVG previews (relative to the song dir), in page order.
+fn preview(d: &Path) -> Vec<String> {
+    let mut pages: Vec<(u32, String)> = std::fs::read_dir(d.join("preview"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let num = n
+                .strip_prefix("page-")?
+                .strip_suffix(".svg")?
+                .parse()
+                .ok()?;
+            Some((num, format!("preview/{n}")))
+        })
+        .collect();
+    pages.sort();
+    pages.into_iter().map(|(_, p)| p).collect()
+}
+
+async fn songs(State(s): State<Shared>) -> ApiResult<Json<Vec<Value>>> {
+    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&s.work)
+        .map_err(ApiError::internal)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|d| d.is_dir())
+        .filter_map(|d| {
+            let mtime = d.join("meta.json").metadata().ok()?.modified().ok()?;
+            Some((mtime, d))
+        })
+        .collect();
+    dirs.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+    Ok(Json(dirs.iter().map(|(_, d)| s.summary(d)).collect()))
+}
+
+async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
+    let d = s.song_dir(&id)?;
+    let mut pages = read_pages(&d);
+    for p in &mut pages {
+        let strip = p["strip"].as_str().map(PathBuf::from).unwrap_or_default();
+        let index = p["index"].as_u64().unwrap_or(0);
+        merge(
+            p,
+            json!({
+                "image": format!("frames/{}", name(&strip)),
+                "ocr": format!("ocr/page_{index:03}.png"),
+            }),
+        );
+    }
+    let mut v = s.summary(&d);
+    merge(
+        &mut v,
+        json!({
+            "page_list": pages,
+            "tab": read_text(&d.join("tab.txt")),
+            "typst": read_text(&d.join("song.typ")),
+            "preview": preview(&d),
+        }),
+    );
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct TabIn {
+    text: String,
+}
+
+/// Rebuild a song from tab text, off the async threads (Typst takes a moment).
+async fn build(d: PathBuf, text: String) -> ApiResult<Option<String>> {
+    tokio::task::spawn_blocking(move || pipeline::build(&d, &text))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::internal)
+}
+
+async fn save_tab(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<TabIn>,
+) -> ApiResult<Json<Value>> {
+    let d = s.song_dir(&id)?;
+    let error = build(d.clone(), body.text).await?;
+    Ok(Json(json!({ "error": error, "preview": preview(&d) })))
+}
+
+#[derive(Deserialize)]
+struct MetaIn {
+    title: String,
+    #[serde(default)]
+    music: String,
+    #[serde(default)]
+    arranged: String,
+}
+
+async fn save_meta(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<MetaIn>,
+) -> ApiResult<Json<Value>> {
+    let d = s.song_dir(&id)?;
+    let mut meta = pipeline::load_meta(&d);
+    meta.title = body.title;
+    meta.music = body.music;
+    meta.arranged = body.arranged;
+    pipeline::write_meta(&d, &meta).map_err(ApiError::internal)?;
+    let text = read_text(&d.join("tab.txt"));
+    let error = build(d, text).await?;
+    Ok(Json(json!({ "error": error })))
+}
+
+async fn delete_song(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+) -> ApiResult<Json<Value>> {
+    let d = s.song_dir(&id)?;
+    std::fs::remove_dir_all(d).map_err(ApiError::internal)?;
+    Ok(Json(json!({})))
+}
+
+fn file_response(path: &Path, extra: &[(header::HeaderName, String)]) -> ApiResult<Response> {
+    let bytes = std::fs::read(path).map_err(|_| ApiError::not_found("Not Found"))?;
+    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    let mut res = ([(header::CONTENT_TYPE, mime.to_string())], bytes).into_response();
+    for (k, v) in extra {
+        if let Ok(v) = v.parse() {
+            res.headers_mut().insert(k, v);
+        }
+    }
+    Ok(res)
+}
+
+async fn download_pdf(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+) -> ApiResult<Response> {
+    let d = s.song_dir(&id)?;
+    let pdf = d.join("song.pdf");
+    if !pdf.exists() {
+        return Err(ApiError::not_found("no PDF yet"));
+    }
+    let filename = pipeline::pdf_name(&pipeline::load_meta(&d));
+    file_response(
+        &pdf,
+        &[(
+            header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}\"", filename.replace('"', "")),
+        )],
+    )
+}
+
+async fn files(
+    State(s): State<Shared>,
+    UrlPath((id, path)): UrlPath<(String, String)>,
+) -> ApiResult<Response> {
+    let d = s.song_dir(&id)?;
+    let f = d
+        .join(&path)
+        .canonicalize()
+        .map_err(|_| ApiError::not_found("Not Found"))?;
+    if !f.starts_with(&d) || f == d || !f.is_file() {
+        return Err(ApiError::not_found("Not Found"));
+    }
+    file_response(&f, &[(header::CACHE_CONTROL, "no-cache".into())])
+}
+
+// ---------------------------------------------------------------- jobs
+
+#[derive(Deserialize)]
+struct JobIn {
+    url: String,
+    #[serde(default)]
+    force: bool,
+}
+
+fn new_job_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default(),
+    );
+    format!("{:08x}", h.finish() as u32)
+}
+
+async fn start(State(s): State<Shared>, Json(body): Json<JobIn>) -> ApiResult<Json<Value>> {
+    let Some(song_id) = download::video_id(&body.url) else {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "That doesn't look like a YouTube video URL".into(),
+        ));
+    };
+    let mut jobs = s.jobs.lock().unwrap();
+    if let Some(j) = jobs.values().find(|j| j.song_id == song_id && j.running()) {
+        return Ok(Json(json!({ "job": j.id, "song": song_id })));
+    }
+    if !body.force && s.work.join(&song_id).join("song.pdf").exists() {
+        return Ok(Json(json!({ "job": null, "song": song_id })));
+    }
+    let job = Arc::new(Job {
+        id: new_job_id(),
+        url: body.url,
+        song_id: song_id.clone(),
+        events: Mutex::default(),
+        done: AtomicBool::new(false),
+        changed: watch::Sender::new(()),
+    });
+    jobs.insert(job.id.clone(), job.clone());
+    drop(jobs);
+
+    let (work, engine, lock) = (s.work.clone(), s.ocr.clone(), s.run_lock.clone());
+    let id = job.id.clone();
+    std::thread::spawn(move || {
+        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        let result = ocr::engine(&engine)
+            .map_err(|e| e.to_string())
+            .and_then(|ocr| {
+                let mut emit = |e: vtt_core::events::Event| {
+                    job.emit(serde_json::to_value(e).unwrap_or(Value::Null))
+                };
+                pipeline::run(&job.url, &work, ocr.as_ref(), &mut emit).map_err(|e| e.to_string())
+            });
+        match result {
+            Ok(_) => job.emit(json!({ "stage": "done" })),
+            Err(e) => {
+                tracing::error!("job for {}: {e}", job.url);
+                job.emit(json!({ "stage": "error", "error": e }));
+            }
+        }
+        job.finish();
+    });
+    Ok(Json(json!({ "job": id, "song": song_id })))
+}
+
+async fn active(State(s): State<Shared>) -> Json<Vec<Value>> {
+    Json(
+        s.jobs
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|j| j.running())
+            .map(|j| json!({ "job": j.id, "song": j.song_id, "url": j.url }))
+            .collect(),
+    )
+}
+
+async fn events(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+    let job = s
+        .jobs
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| ApiError::not_found("Not Found"))?;
+    // subscribed before reading the events: no wake-up can be missed
+    let rx = job.changed.subscribe();
+    let stream = stream::unfold((job, rx, 0usize), |(job, mut rx, sent)| async move {
+        loop {
+            let next = job.events.lock().unwrap().get(sent).cloned();
+            if let Some(e) = next {
+                let event = SseEvent::default().data(e.to_string());
+                return Some((Ok(event), (job, rx, sent + 1)));
+            }
+            if !job.running() {
+                // events are pushed before `done` is set: re-check once
+                if job.events.lock().unwrap().len() <= sent {
+                    return None;
+                }
+                continue;
+            }
+            if rx.changed().await.is_err() {
+                return None;
+            }
+        }
+    });
+    Ok(Sse::new(stream))
+}
+
+// ---------------------------------------------------------------- front-end
+
+async fn static_file(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    match WEB.get_file(path) {
+        Some(f) => {
+            let mime = mime_guess::from_path(path).first_or_octet_stream();
+            ([(header::CONTENT_TYPE, mime.to_string())], f.contents()).into_response()
+        }
+        None => ApiError::not_found("Not Found").into_response(),
+    }
+}
