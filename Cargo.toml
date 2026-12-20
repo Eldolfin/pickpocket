@@ -10,7 +10,7 @@ repository = "https://github.com/Eldolfin/video-to-tab"
 [workspace.dependencies]
 vtt-core = { path = "crates/vtt-core" }
 anyhow = "1"
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 libtest-mimic = "0.8"
 rayon = "1"

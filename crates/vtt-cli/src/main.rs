@@ -21,6 +21,9 @@ struct Args {
     /// Work directory
     #[arg(short, long, default_value = "work")]
     out: PathBuf,
+    /// OCR engine: tesseract (default) or ocrs (if built with the `ocrs` feature)
+    #[arg(long, env = "VTT_OCR", default_value = "")]
+    ocr: String,
 }
 
 fn main() -> Result<()> {
@@ -35,7 +38,7 @@ fn main() -> Result<()> {
         return serve();
     }
     let args = Args::parse();
-    let engine = ocr::default_engine()?;
+    let engine = ocr::engine(&args.ocr)?;
     let mut last: Option<Stage> = None;
     let mut emit = |e: Event| {
         match &e.detail {

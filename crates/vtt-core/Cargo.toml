@@ -9,8 +9,11 @@ ab_glyph = "0.2.33"
 image.workspace = true
 include_dir = { version = "0.7.4", optional = true }
 lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
+ocrs = { version = "0.14", optional = true }
 rayon.workspace = true
 regex.workspace = true
+rten = { version = "0.28", optional = true }
+rten-imageproc = { version = "0.28", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -36,6 +39,8 @@ harness = false
 default = ["embedded-typst", "tesseract"]
 # OCR with libtesseract (C API, linked via pkg-config)
 tesseract = []
+# OCR with ocrs (pure Rust neural models, fetched on first use); select with VTT_OCR=ocrs
+ocrs = ["dep:ocrs", "dep:rten", "dep:rten-imageproc"]
 # compile Typst in-process (otherwise the `typst` CLI is used)
 embedded-typst = ["dep:typst", "dep:typst-pdf", "dep:typst-svg", "dep:typst-kit", "dep:typst-layout", "dep:include_dir"]
 

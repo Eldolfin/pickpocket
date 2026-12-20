@@ -8,6 +8,8 @@
 
 use crate::image::Gray;
 
+#[cfg(feature = "ocrs")]
+pub mod ocrs;
 #[cfg(feature = "tesseract")]
 pub mod tesseract;
 
@@ -73,20 +75,28 @@ impl Ocr for Cached<'_> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum OcrError {
-    #[error("no OCR engine available: build with the `tesseract` feature")]
-    NoEngine,
-    #[error("tesseract: {0}")]
+    #[error("no OCR engine {0:?} in this build (features: `tesseract`, `ocrs`)")]
+    NoEngine(String),
+    #[error("{0}")]
     Tesseract(String),
 }
 
-/// The default engine.
+/// The engine named by `$VTT_OCR` (`tesseract` or `ocrs`), else tesseract when built
+/// in, else ocrs.
 pub fn default_engine() -> Result<Box<dyn Ocr>, OcrError> {
-    #[cfg(feature = "tesseract")]
-    {
-        Ok(Box::new(tesseract::Tesseract::new()?))
-    }
-    #[cfg(not(feature = "tesseract"))]
-    {
-        Err(OcrError::NoEngine)
+    let name = std::env::var("VTT_OCR").unwrap_or_default();
+    engine(&name)
+}
+
+/// An engine by name ("" = the default).
+pub fn engine(name: &str) -> Result<Box<dyn Ocr>, OcrError> {
+    match name {
+        #[cfg(feature = "tesseract")]
+        "" | "tesseract" => Ok(Box::new(tesseract::Tesseract::new()?)),
+        #[cfg(feature = "ocrs")]
+        "ocrs" => Ok(Box::new(ocrs::Ocrs::new()?)),
+        #[cfg(all(feature = "ocrs", not(feature = "tesseract")))]
+        "" => Ok(Box::new(ocrs::Ocrs::new()?)),
+        other => Err(OcrError::NoEngine(other.to_string())),
     }
 }
