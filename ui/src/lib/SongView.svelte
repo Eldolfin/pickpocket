@@ -8,7 +8,7 @@
   import SheetPreview from './SheetPreview.svelte'
   import { go, refreshLibrary, startJob } from './state.svelte'
 
-  let { id, tab }: { id: string; tab: string } = $props()
+  let { id, tab, page = null }: { id: string; tab: string; page?: number | null } = $props()
   let song = $state<SongDetail | null>(null)
   let error = $state<string | null>(null)
   let version = $state(Date.now()) // busts the PDF cache after a rebuild
@@ -112,7 +112,7 @@
 
     <div class="mt-5">
       {#if tab === 'edit'}
-        <Editor {song} onSaved={() => { version = Date.now(); load() }} />
+        <Editor {song} {page} onSaved={() => { version = Date.now(); load() }} />
       {:else if tab === 'pages'}
         <PagesView {song} />
       {:else}

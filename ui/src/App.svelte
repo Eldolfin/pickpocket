@@ -27,7 +27,7 @@
   <main class="flex-1">
     {#if route.current.name === 'song'}
       {#key route.current.id}
-        <SongView id={route.current.id} tab={route.current.tab} />
+        <SongView id={route.current.id} tab={route.current.tab} page={route.current.page} />
       {/key}
     {:else}
       <Home />

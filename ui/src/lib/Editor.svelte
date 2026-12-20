@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { Check, CircleHelp, Loader2, TriangleAlert } from 'lucide-svelte'
+  import { Check, ChevronLeft, ChevronRight, CircleHelp, Eye, Image, Loader2, TriangleAlert, X } from 'lucide-svelte'
   import { untrack } from 'svelte'
-  import { api, type SongDetail } from './api'
+  import { api, file, type SongDetail } from './api'
   import SheetPreview from './SheetPreview.svelte'
+  import { go } from './state.svelte'
 
-  let { song, onSaved }: { song: SongDetail; onSaved: () => void } = $props()
+  let { song, page = null, onSaved }: { song: SongDetail; page?: number | null; onSaved: () => void } = $props()
 
   // the editor owns the text from here on (the parent reloads `song` after each render)
   let text = $state(untrack(() => song.tab))
@@ -17,6 +18,35 @@
   let area: HTMLTextAreaElement | undefined = $state()
   let backdrop: HTMLPreElement | undefined = $state()
   const dirty = $derived(text !== saved)
+
+  // a page strip pinned above the text (opened from the Pages view), its bars highlighted
+  const pos = $derived(page == null ? -1 : song.page_list.findIndex((p) => p.index === page))
+  const pinned = $derived(pos >= 0 ? song.page_list[pos] : null)
+  const pinnedBars = $derived(new Set(pinned?.bars ?? []))
+  let showRead = $state(true)
+  const openPage = (index: number | null) => go(`#/song/${song.id}/edit${index == null ? '' : `/${index}`}`)
+  const barNumber = (line: string) => {
+    const m = line.match(/^bar\s+(\d+):/)
+    return m ? Number(m[1]) : null
+  }
+
+  // scroll to the first bar of the pinned page (only when the page changes, not on edits)
+  $effect(() => {
+    page
+    if (area) untrack(scrollToPinned)
+  })
+  function scrollToPinned() {
+    if (!area || !pinned?.bars?.length) return
+    const lines = text.split('\n')
+    const i = lines.findIndex((l) => pinnedBars.has(barNumber(l) ?? NaN))
+    if (i < 0) return
+    const offset = lines.slice(0, i).reduce((n, l) => n + l.length + 1, 0)
+    area.focus({ preventScroll: true })
+    area.setSelectionRange(offset, offset)
+    const lh = parseFloat(getComputedStyle(area).lineHeight) || 24
+    area.scrollTop = Math.max(0, (i - 2) * lh)
+    syncScroll()
+  }
 
   // re-render shortly after typing stops
   let timer: ReturnType<typeof setTimeout>
@@ -50,7 +80,7 @@
 
   // light syntax highlighting, drawn behind a transparent textarea
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-  function highlight(src: string) {
+  function highlight(src: string, marked: Set<number>) {
     return (
       src
         .split('\n')
@@ -62,7 +92,8 @@
             .replace(/(\|:|:\|x\d+)/g, '<span class="text-sky-300 font-semibold">$1</span>')
             .replace(/(@\S+)/g, '<span class="text-fuchsia-300">$1</span>')
             .replace(/(\(\d+\)\/\d)/g, '<span class="text-stone-500">$1</span>')
-          return `<span class="text-stone-600">${m[1]}</span>${body}`
+          const html = `<span class="text-stone-600">${m[1]}</span>${body}`
+          return marked.has(barNumber(line) ?? NaN) ? `<span class="rounded-sm bg-amber-400/15">${html}</span>` : html
         })
         .join('\n') + '\n'
     )
@@ -94,8 +125,28 @@
         <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat
       </div>
     {/if}
+    {#if pinned}
+      <div class="border-b border-white/10 bg-black/20">
+        <div class="flex items-center gap-2 px-4 py-1.5 text-xs text-stone-400">
+          <span class="font-medium text-stone-300">Page {pinned.index + 1}</span>
+          {#if pinned.bars?.length}
+            <span>bars {pinned.bars[0]}–{pinned.bars[pinned.bars.length - 1]}</span>
+          {:else}
+            <span class="text-stone-500">bar numbers unknown (re-run the video to jump to them)</span>
+          {/if}
+          <div class="ml-auto flex items-center gap-1">
+            <button class="rounded px-1.5 py-0.5 {showRead ? 'bg-white/10 text-stone-200' : 'hover:text-stone-200'}" onclick={() => (showRead = true)} title="What was read"><Eye size={13} /></button>
+            <button class="rounded px-1.5 py-0.5 {!showRead ? 'bg-white/10 text-stone-200' : 'hover:text-stone-200'}" onclick={() => (showRead = false)} title="Video frame"><Image size={13} /></button>
+            <button class="rounded p-0.5 hover:text-stone-200 disabled:opacity-30" disabled={pos <= 0} onclick={() => openPage(song.page_list[pos - 1].index)} aria-label="Previous page"><ChevronLeft size={15} /></button>
+            <button class="rounded p-0.5 hover:text-stone-200 disabled:opacity-30" disabled={pos >= song.page_list.length - 1} onclick={() => openPage(song.page_list[pos + 1].index)} aria-label="Next page"><ChevronRight size={15} /></button>
+            <button class="rounded p-0.5 hover:text-stone-200" onclick={() => openPage(null)} aria-label="Unpin the page"><X size={15} /></button>
+          </div>
+        </div>
+        <img src={file(song.id, showRead ? pinned.ocr : pinned.image)} alt={`page ${pinned.index + 1}`} class="max-h-[30vh] w-full bg-white object-contain" />
+      </div>
+    {/if}
     <div class="relative flex-1 overflow-hidden font-mono text-[13px] leading-6">
-      <pre bind:this={backdrop} aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden px-4 py-3 whitespace-pre text-stone-200">{@html highlight(text)}</pre>
+      <pre bind:this={backdrop} aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden px-4 py-3 whitespace-pre text-stone-200">{@html highlight(text, pinnedBars)}</pre>
       <textarea
         bind:this={area}
         bind:value={text}

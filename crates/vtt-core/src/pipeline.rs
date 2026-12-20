@@ -4,7 +4,8 @@
 //! Outputs:
 //! `video.mp4`, `info.json`, `meta.json`, `frames/` + `pages.json` + `contact_sheet.jpg`
 //! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
-//! each strip), `tab.txt`, `song.typ`, `song.pdf`, `preview/page-N.svg`.
+//! each strip), `ocr/bars.json` (bar numbers shown on each page), `tab.txt`, `song.typ`,
+//! `song.pdf`, `preview/page-N.svg`.
 
 use crate::bars::{self, Merged};
 use crate::download::{self, DownloadedVideo};
@@ -183,6 +184,19 @@ pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<Strin
     for (num, page) in conflicts {
         tracing::warn!("bar {num} reads differently on page {}", pages[page].index);
     }
+    // which bars each page shows (after renumbering), to jump from a strip to its bars
+    let page_bars: Vec<serde_json::Value> = pages
+        .iter()
+        .zip(&tabs)
+        .map(|(p, t)| {
+            let nums: Vec<i64> = t.bars.iter().filter_map(|b| b.number).collect();
+            serde_json::json!({ "index": p.index, "bars": nums })
+        })
+        .collect();
+    std::fs::write(
+        ocr_dir.join("bars.json"),
+        serde_json::to_string_pretty(&page_bars)?,
+    )?;
     let labels: Vec<String> = pages.iter().map(|p| p.label.clone()).collect();
     let text = bars::format_tab(&merged, &tabs, &labels).to_string();
     std::fs::write(out_dir.join("tab.txt"), &text)?;
