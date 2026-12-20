@@ -5,7 +5,9 @@
 //! API (used by `ui/src/lib/api.ts`):
 //! - `GET /api/songs`, `GET|DELETE /api/songs/{id}` (the song with its pages, tab text,
 //!   previews and `timings`: when each bar is played, see `vtt_core::timing`),
-//!   `PUT /api/songs/{id}/tab` (`{text}`), `PUT /api/songs/{id}/meta`
+//!   `PUT /api/songs/{id}/tab` (`{text}` -> `{error, preview, learned: {added, removed}}`:
+//!   notes corrected by hand become digit samples, see `vtt_core::learn`),
+//!   `PUT /api/songs/{id}/meta`
 //!   (`{title, music, arranged, tempo, time, tuning, capo}`), `GET /api/songs/{id}/download`,
 //!   `PUT /api/songs/{id}/library` (`{favorite, tags}`, no rebuild)
 //! - backup (zip of `<id>/...` song folders, without the video): `GET /api/songs/{id}/export`,
@@ -45,7 +47,7 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::watch;
-use vtt_core::{download, errors, health, history, ocr, pipeline, timing};
+use vtt_core::{download, errors, health, history, learn, ocr, pipeline, timing};
 
 mod backup;
 
@@ -521,8 +523,24 @@ async fn save_tab(
     let d = s.song_dir(&id)?;
     history::backup(&d).map_err(ApiError::internal)?;
     history::record(&d, &body.text, history::Kind::Edit).map_err(ApiError::internal)?;
+    let learned = learn_from(&s.work, &d, &body.text).await;
     let error = build(d.clone(), body.text).await?;
-    Ok(Json(json!({ "error": error, "preview": preview(&d) })))
+    Ok(Json(
+        json!({ "error": error, "preview": preview(&d), "learned": learned }),
+    ))
+}
+
+/// Learn the corrections a tab text makes to the OCR output (a failure only skips it).
+async fn learn_from(work: &Path, d: &Path, text: &str) -> learn::Learned {
+    let (work, d, text) = (work.to_path_buf(), d.to_path_buf(), text.to_string());
+    let learned = tokio::task::spawn_blocking(move || learn::learn(&work, &d, &text))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.map_err(|e| e.to_string()));
+    learned.unwrap_or_else(|e| {
+        tracing::warn!("could not learn from the edit: {e}");
+        learn::Learned::default()
+    })
 }
 
 /// The versions of a song's tab, newest first; `current` marks those identical to
@@ -578,6 +596,7 @@ async fn restore_version(
     let text = history::read(&d, &version).ok_or_else(|| ApiError::not_found("no such version"))?;
     history::backup(&d).map_err(ApiError::internal)?;
     history::record(&d, &text, history::Kind::Restore).map_err(ApiError::internal)?;
+    learn_from(&s.work, &d, &text).await;
     let error = build(d.clone(), text.clone()).await?;
     Ok(Json(
         json!({ "error": error, "preview": preview(&d), "tab": text }),

@@ -46,6 +46,11 @@ edits, restores, and the current tab before a re-run overwrites it): the History
 lists them with a diff against the current tab or the previous version, and restores
 one.
 
+The OCR learns from manual corrections: when a note is fixed in the editor (or in
+`tab.txt` on disk before a re-run), its glyphs and the corrected digits are kept as
+labelled samples in `work/glyph-samples.json`, which join the digit vote on later
+runs (re-runs and other videos in the same font). See `crates/vtt-core/src/learn.rs`.
+
 Backup: *Export* on a song or *Export all* on the home page downloads a zip of the
 song folders (`<id>/...`, without the video, which can be downloaded again); *Import*
 adds the songs of such a zip to the library (asking before replacing existing ones),

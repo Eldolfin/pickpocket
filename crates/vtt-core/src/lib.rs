@@ -17,6 +17,7 @@ pub mod health;
 pub mod history;
 pub mod image;
 pub mod ink;
+pub mod learn;
 pub mod model;
 pub mod ocr;
 pub mod pages;

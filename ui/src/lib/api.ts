@@ -133,7 +133,9 @@ export const api = {
   songs: () => fetch('/api/songs').then(json<Song[]>),
   song: (id: string) => fetch(`/api/songs/${id}`).then(json<SongDetail>),
   saveTab: (id: string, text: string) =>
-    put(`/api/songs/${id}/tab`, { text }).then(json<{ error: string | null; preview: string[] }>),
+    put(`/api/songs/${id}/tab`, { text }).then(
+      json<{ error: string | null; preview: string[]; learned?: { added: number; removed: number } }>,
+    ),
   saveMeta: (id: string, meta: SongMeta) =>
     put(`/api/songs/${id}/meta`, meta).then(json<{ error: string | null }>),
   jobs: () => fetch('/api/jobs').then(json<QueuedJob[]>),

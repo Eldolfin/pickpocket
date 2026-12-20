@@ -8,9 +8,12 @@
 //!   consistency check, and pages without trustworthy numbers are placed by playing
 //!   order and content (see [`merge_bars`]).
 
-use crate::glyphs::{self, Glyph, NoSeeds};
+use crate::glyphs::{self, Glyph, GlyphKind, NoSeeds};
 use crate::image::Bgr;
-use crate::model::{Bar, Confidence, Event, Note, NoteConfidence, Rect, Tab, TabBar, TabBlock};
+use crate::learn::Sample;
+use crate::model::{
+    Bar, Confidence, Digit, Event, Note, NoteConfidence, Rect, Tab, TabBar, TabBlock,
+};
 use crate::ocr::Ocr;
 use crate::strip::{self, StripTab};
 use rayon::prelude::*;
@@ -53,6 +56,14 @@ pub fn build_bars(tab: &mut StripTab) {
                 tied: text.contains('(') || text.contains(')'),
                 bbox,
                 confidence: tok.iter().map(|g| g.confidence).fold(1.0, f32::min),
+                digits: tok
+                    .iter()
+                    .filter(|g| g.kind == GlyphKind::Digit)
+                    .map(|g| Digit {
+                        label: g.label.clone(),
+                        feat: g.feat.clone(),
+                    })
+                    .collect(),
             })
         })
         .collect();
@@ -125,6 +136,16 @@ pub enum ReadError {
 
 /// Analyse all strips, classify the digits of all of them together, build bars.
 pub fn read_strips(images: &[Bgr], ocr: &dyn Ocr) -> Result<Vec<StripTab>, ReadError> {
+    read_strips_learned(images, ocr, &[])
+}
+
+/// [`read_strips`], with digit samples learned from manual corrections taking part in
+/// the vote (see [`crate::learn`]).
+pub fn read_strips_learned(
+    images: &[Bgr],
+    ocr: &dyn Ocr,
+    learned: &[Sample],
+) -> Result<Vec<StripTab>, ReadError> {
     let mut tabs = images
         .par_iter()
         .enumerate()
@@ -134,7 +155,7 @@ pub fn read_strips(images: &[Bgr], ocr: &dyn Ocr) -> Result<Vec<StripTab>, ReadE
         .collect::<Result<Vec<_>, _>>()?;
     tracing::info!("strips analysed");
     let mut all: Vec<&mut Glyph> = tabs.iter_mut().flat_map(|t| t.glyphs.iter_mut()).collect();
-    glyphs::classify_glyphs(&mut all, ocr, 0.75)?;
+    glyphs::classify_glyphs(&mut all, ocr, 0.75, learned)?;
     for t in &mut tabs {
         build_bars(t);
     }

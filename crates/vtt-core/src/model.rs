@@ -80,6 +80,17 @@ pub struct Note {
     pub bbox: Rect,
     /// How sure the digit classification is, 0..=1 (lowest of its digits).
     pub confidence: f32,
+    /// The fret's digit glyphs, left to right (parentheses excluded), kept so that a
+    /// manual correction can be learned (see [`crate::learn`]).
+    pub digits: Vec<Digit>,
+}
+
+/// A digit glyph as classified: its label and appearance vector
+/// ([`crate::glyphs::feature`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Digit {
+    pub label: String,
+    pub feat: Vec<f32>,
 }
 
 /// Notes sharing an x position: played together.
