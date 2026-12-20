@@ -4,17 +4,21 @@
 //! Outputs:
 //! `video.mp4`, `info.json`, `meta.json`, `frames/` + `pages.json` + `contact_sheet.jpg`
 //! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
-//! each strip), `tab.txt`, `song.typ`, `song.pdf`, `preview/page-N.svg`.
+//! each strip), `tab.txt`, `timings.json` (when each bar is played), `song.typ`,
+//! `song.pdf`, `preview/page-N.svg`, and `history/` (versions of `tab.txt`, see
+//! [`crate::history`]).
 
 use crate::bars::{self, Merged};
 use crate::download::{self, DownloadedVideo};
 use crate::draw;
 use crate::events::{Detail, Event, PageFound, SongMeta, Stage};
+use crate::history;
 use crate::image::{self, Bgr};
 use crate::model::Page;
 use crate::ocr::Ocr;
 use crate::pages;
 use crate::strip::StripTab;
+use crate::timing;
 use crate::typst;
 use std::path::{Path, PathBuf};
 
@@ -146,11 +150,14 @@ fn process(
     ));
 
     emit(Event::progress(Stage::Ocr, 0.0));
+    // a re-run overwrites tab.txt: keep the current one (and its manual edits) first
+    history::backup(work)?;
     let text = if pages.is_empty() {
         String::new()
     } else {
         read_pages(&pages, work, ocr)?
     };
+    history::record(work, &text, history::Kind::Ocr)?;
     let n_bars = text.lines().filter(|l| l.starts_with("bar")).count();
     emit(Event::done(Stage::Ocr, Detail::Bars { bars: n_bars }));
 
@@ -189,6 +196,11 @@ pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<Strin
     let labels: Vec<String> = pages.iter().map(|p| p.label.clone()).collect();
     let text = bars::format_tab(&merged, &tabs, &labels).to_string();
     std::fs::write(out_dir.join("tab.txt"), &text)?;
+    let timings = timing::timings(pages, &tabs, &merged);
+    std::fs::write(
+        out_dir.join("timings.json"),
+        serde_json::to_string_pretty(&timings)?,
+    )?;
     Ok(text)
 }
 
