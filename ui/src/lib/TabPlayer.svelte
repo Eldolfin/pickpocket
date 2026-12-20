@@ -61,7 +61,7 @@
 <div class="panel overflow-hidden">
   <div class="flex min-h-13 flex-wrap items-center gap-3 px-4 py-2 text-sm">
     <button
-      class="grid size-9 place-items-center rounded-full bg-accent text-ink transition-[background-color,transform] duration-150 ease-out hover:bg-accent-hover active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40"
+      class="grid size-9 place-items-center rounded-full bg-accent text-on-accent transition-[background-color,transform] duration-150 ease-out hover:bg-accent-hover active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40"
       onclick={() => player.toggle()}
       disabled={score.order.length === 0}
       title={player.playing ? 'Pause (space)' : 'Play (space)'}

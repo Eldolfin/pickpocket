@@ -99,6 +99,12 @@ impl Client {
 #[tokio::test]
 async fn library_and_song() {
     let c = client("library");
+    // channel info missing from meta.json is read from yt-dlp's cached info.json
+    std::fs::write(
+        c._tmp.0.join(CASE).join("info.json"),
+        json!({"channel": "Some Channel", "avatar": "https://example.com/a.jpg"}).to_string(),
+    )
+    .unwrap();
     let songs = c.json("GET", "/api/songs", None).await;
     let [song] = songs.as_array().unwrap().as_slice() else {
         panic!("one song expected: {songs}")
@@ -106,9 +112,12 @@ async fn library_and_song() {
     assert_eq!(song["title"], "The Winner Takes It All");
     assert_eq!(song["has_pdf"], true);
     assert_eq!(song["running"], false);
+    assert_eq!(song["channel"], "Some Channel");
+    assert_eq!(song["avatar"], "https://example.com/a.jpg");
     let id = song["id"].as_str().unwrap();
     let detail = c.json("GET", &format!("/api/songs/{id}"), None).await;
     assert!(detail["tab"].as_str().unwrap().starts_with("== Intro"));
+    assert!(detail["confidence"].is_null()); // no confidence.json: not OCR'd here
     let preview = detail["preview"].as_array().unwrap();
     assert!(!preview.is_empty());
     let (status, _, headers) = c
@@ -402,6 +411,40 @@ async fn existing_song_is_not_redone_and_ui_is_served() {
     let (status, _, _) = c.send("DELETE", &format!("/api/songs/{CASE}"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(c.json("GET", "/api/songs", None).await, json!([]));
+}
+
+#[tokio::test]
+async fn health_lists_dependencies() {
+    let c = client("health");
+    let h = c.json("GET", "/api/health", None).await;
+    assert!(
+        ["ok", "degraded"].contains(&h["status"].as_str().unwrap()),
+        "{h}"
+    );
+    assert_eq!(h["ocr"], "tesseract");
+    let deps = h["dependencies"].as_array().unwrap();
+    let names: Vec<&str> = deps.iter().map(|d| d["name"].as_str().unwrap()).collect();
+    for name in [
+        "ffmpeg",
+        "ffprobe",
+        "yt-dlp",
+        "deno",
+        "tesseract",
+        "tesseract eng data",
+    ] {
+        assert!(names.contains(&name), "{name} missing: {h}");
+    }
+    for d in deps {
+        // a hint whenever something's wrong
+        assert!(d["ok"].as_bool().unwrap() || d["hint"].is_string(), "{d}");
+    }
+    // CI and dev machines have ffmpeg and tesseract (the tests above need them)
+    for name in ["ffmpeg", "ffprobe", "tesseract", "tesseract eng data"] {
+        let d = deps.iter().find(|d| d["name"] == name).unwrap();
+        assert_eq!(d["ok"], true, "{d}");
+        assert!(d["required"].as_bool().unwrap());
+    }
+    assert_eq!(h["status"], "ok", "{h}");
 }
 
 impl Client {

@@ -1,11 +1,18 @@
 <script lang="ts">
-  import { Library, Monitor, Moon, Sun } from 'lucide-svelte'
+  import { Activity, Library, Monitor, Moon, Sun } from 'lucide-svelte'
+  import { onMount } from 'svelte'
+  import About from './lib/About.svelte'
   import Home from './lib/Home.svelte'
   import SongView from './lib/SongView.svelte'
-  import { go, job, route } from './lib/state.svelte'
+  import { go, job, refreshHealth, route, system } from './lib/state.svelte'
   import { cycleTheme, theme } from './lib/theme.svelte'
 
   const themeLabel = $derived({ system: 'Theme: system', light: 'Theme: light', dark: 'Theme: dark' }[theme.pref])
+
+  // once at start, for the warning dot (the System page re-checks)
+  onMount(() => {
+    if (route.current.name !== 'about') refreshHealth()
+  })
 </script>
 
 <div class="mx-auto flex min-h-screen max-w-7xl flex-col px-4 pb-16 sm:px-6">
@@ -26,6 +33,12 @@
         </button>
       {/if}
       <button class="btn-ghost max-sm:px-2.5" onclick={() => go('#/')} aria-label="Library"><Library size={16} class="text-fg-2" /> <span class="hidden sm:inline">Library</span></button>
+      <button class="btn-ghost relative max-sm:px-2.5" onclick={() => go('#/about')} title="Dependencies and versions" aria-label="System">
+        <Activity size={16} class="text-fg-2" /> <span class="hidden sm:inline">System</span>
+        {#if system.health?.status === 'degraded'}
+          <span class="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-negative" title="Something required is missing"></span>
+        {/if}
+      </button>
       <button class="btn-ghost px-2.5" onclick={cycleTheme} title={themeLabel} aria-label={themeLabel}>
         {#if theme.pref === 'light'}<Sun size={16} class="text-fg-2" />{:else if theme.pref === 'dark'}<Moon size={16} class="text-fg-2" />{:else}<Monitor size={16} class="text-fg-2" />{/if}
       </button>
@@ -37,6 +50,8 @@
       {#key route.current.id}
         <SongView id={route.current.id} tab={route.current.tab} page={route.current.page} />
       {/key}
+    {:else if route.current.name === 'about'}
+      <About />
     {:else}
       <Home />
     {/if}

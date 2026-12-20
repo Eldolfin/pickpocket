@@ -24,7 +24,9 @@ there, and the bar being played is highlighted. The title form also edits the sh
 header: tempo, time signature, tuning and capo (`meta.json`). Songs are kept in `work/`.
 The library can be searched (title, artist, uploader, tags) and sorted by date added,
 title or artist; favorites and tags (e.g. `learning`, `mastered`) are saved in each
-song's `meta.json` and kept when a song is re-run.
+song's `meta.json` and kept when a song is re-run. The *System* page
+(`GET /api/health`) shows which dependencies are found, their versions, and how to
+install what's missing.
 
 Each stage shows an estimate of its remaining time (guessed from the video's duration,
 then measured), and common failures (no tab in the video, YouTube blocking or an
@@ -52,9 +54,10 @@ progress over server-sent events.
     video-to-tab https://www.youtube.com/watch?v=K643ZIiG-18     # -o work
 
 Output in `work/<video id>/`: `song.pdf` and `song.typ`, plus `tab.txt` (the tab
-as text), `timings.json` (when each bar is played: page start/end + the playhead
-position tracked during page detection), `contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read,
-drawn under each original strip) for checking.
+as text), `confidence.json` (per-note OCR confidence), `timings.json` (when each bar
+is played: page start/end + the playhead position tracked during page detection),
+`contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read, drawn under
+each original strip, uncertain notes underlined in orange) for checking.
 
 Options: `--ocr ocrs` (pure-Rust OCR, build with `--features vtt-core/ocrs`;
 experimental, much less accurate), `RUST_LOG=info` for stage timings. Cargo features
@@ -67,7 +70,8 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
 (web UI back-end), `crates/vtt-cli` (the `video-to-tab` binary).
 
 1. `download.rs`: yt-dlp, video only, ≤1080p; `info.json` cached so re-runs don't
-   touch the network.
+   touch the network. Also records the channel (name, URL, avatar from a metadata-only
+   yt-dlp call on the channel page), shown in the library.
 2. `pages.rs` (+ `video.rs`: ffmpeg): find the tab strip, split the video into
    distinct tab pages in one decoding pass (per-band ink comparison of consecutive
    frames, ignoring the moving playhead and highlight), one median strip image per
@@ -75,7 +79,9 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
 3. `strip.rs`, `geometry.rs`, `glyphs.rs`, `bars.rs`: per strip: staff lines,
    barlines, repeat signs, glyph candidates, bar numbers, chord names; digits of the
    whole video classified together (tesseract seeds + nearest-neighbour vote); bars
-   merged across pages by number, with playing-order checks. Writes `tab.txt`.
+   merged across pages by number, with playing-order checks. Writes `tab.txt`, and
+   `confidence.json`: each note's confidence (share of the kNN vote, lowered when
+   tesseract's own reads disagree); the editor underlines notes below 0.7.
 4. `typst.rs`: `tab.txt` → Typst (sections as boxed rehearsal marks, repeats, ties,
    chords; eighth notes; tempo, time signature, tuning and capo in the header) → PDF
    and SVG previews.

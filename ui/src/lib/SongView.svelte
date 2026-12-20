@@ -4,6 +4,7 @@
   import { fade } from 'svelte/transition'
   import { api, exportUrl, TUNINGS, type SongDetail, type SongMeta } from './api'
   import BarNav from './BarNav.svelte'
+  import ChannelAvatar from './ChannelAvatar.svelte'
   import Editor from './Editor.svelte'
   import History from './History.svelte'
   import PagesView from './PagesView.svelte'
@@ -79,6 +80,8 @@
     go('#/')
   }
 
+  const channel = $derived(song ? song.channel || song.uploader : '')
+
   const tabs = [
     { key: 'sheet', label: 'Sheet', icon: FileText },
     { key: 'edit', label: 'Edit', icon: Pencil },
@@ -124,6 +127,19 @@
                 {song.tempo ? `♩ = ${song.tempo} · ` : ''}{song.time || '4/4'} · {TUNINGS.find((t) => t.key === (song?.tuning || 'standard'))?.label ?? song.tuning}{song.capo ? ` · Capo ${song.capo}` : ''}
               </div>
             </button>
+          {/if}
+          {#if channel}
+            <svelte:element
+              this={song.channel_url ? 'a' : 'div'}
+              href={song.channel_url || undefined}
+              target={song.channel_url ? '_blank' : undefined}
+              rel={song.channel_url ? 'noreferrer' : undefined}
+              class="mt-3 inline-flex max-w-full items-center gap-2 rounded-md text-sm text-fg-2 transition-colors duration-150 ease-out {song.channel_url ? 'hover:text-fg' : ''}"
+              title="YouTube channel"
+            >
+              <ChannelAvatar src={song.avatar} name={channel} size={24} />
+              <span class="truncate">{channel}</span>
+            </svelte:element>
           {/if}
           <div class="mt-3 flex flex-wrap items-center gap-2">
             <button

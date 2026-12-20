@@ -1,8 +1,9 @@
-import { api, type JobEvent, type Page, type Song, type Stage } from './api'
+import { api, type Health, type JobEvent, type Page, type Song, type Stage } from './api'
 
-// ---------------------------------------------------------------- routing (#/, #/song/<id>[/<tab>[/<page>]])
+// ---------------------------------------------------------------- routing (#/, #/song/<id>[/<tab>[/<page>]], #/about)
 
 function parse(hash: string) {
+  if (hash.startsWith('#/about')) return { name: 'about' as const }
   const m = hash.match(/^#\/song\/([\w-]+)(?:\/(\w+)(?:\/(\d+))?)?/)
   return m
     ? { name: 'song' as const, id: m[1], tab: m[2] ?? 'sheet', page: m[3] != null ? Number(m[3]) : null }
@@ -34,6 +35,21 @@ export function allTags(songs: Song[]) {
   const count = new Map<string, number>()
   for (const s of songs) for (const t of s.tags ?? []) count.set(t, (count.get(t) ?? 0) + 1)
   return [...count.keys()].sort((a, b) => count.get(b)! - count.get(a)! || a.localeCompare(b))
+}
+
+// ---------------------------------------------------------------- dependencies (#/about)
+
+export const system = $state({ health: null as Health | null, loading: false, error: null as string | null })
+export async function refreshHealth() {
+  system.loading = true
+  try {
+    system.health = await api.health()
+    system.error = null
+  } catch (e) {
+    system.error = (e as Error).message
+  } finally {
+    system.loading = false
+  }
 }
 
 // ---------------------------------------------------------------- the running job (one at a time)

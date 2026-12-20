@@ -13,6 +13,7 @@ pub mod eta;
 pub mod events;
 pub mod geometry;
 pub mod glyphs;
+pub mod health;
 pub mod history;
 pub mod image;
 pub mod ink;

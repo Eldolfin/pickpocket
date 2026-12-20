@@ -30,6 +30,9 @@
       <button class="inline-flex h-8 flex-1 items-center justify-center gap-2 rounded-lg px-3 transition-colors duration-150 ease-out pointer-coarse:h-10 sm:flex-none {!showRead ? 'bg-raised text-fg' : 'text-fg-3 hover:text-fg-2'}" aria-pressed={!showRead} onclick={() => (showRead = false)}><Image size={16} /> Video frame</button>
       <button class="inline-flex h-8 flex-1 items-center justify-center gap-2 rounded-lg px-3 transition-colors duration-150 ease-out pointer-coarse:h-10 sm:flex-none {showRead ? 'bg-raised text-fg' : 'text-fg-3 hover:text-fg-2'}" aria-pressed={showRead} onclick={() => (showRead = true)}><Eye size={16} /> What was read</button>
     </div>
+    {#if showRead}
+      <p class="mt-2 text-xs leading-5 text-fg-3">Under each strip: <span class="text-blue-400">notes read</span>, <span class="text-orange-400 underline">uncertain ones</span> underlined (check them first).</p>
+    {/if}
   </div>
 
   <div class="space-y-3">
