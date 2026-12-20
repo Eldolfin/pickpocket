@@ -45,14 +45,15 @@ export const tabLanguage = StreamLanguage.define<TokState>({
 
 export const tabHighlight = syntaxHighlighting(
   HighlightStyle.define([
-    { tag: tags.heading, color: '#fcd34d', fontWeight: '600' }, // amber-300
-    { tag: tags.meta, color: '#57534e' }, // stone-600
-    { tag: tags.keyword, color: '#7dd3fc', fontWeight: '600' }, // sky-300
-    { tag: tags.atom, color: '#f0abfc' }, // fuchsia-300
-    { tag: tags.comment, color: '#78716c' }, // stone-500
-    { tag: tags.number, color: '#e7e5e4' }, // stone-200
-    { tag: tags.bracket, color: '#a8a29e' }, // stone-400
-    { tag: tags.invalid, color: '#fda4af' }, // rose-300
+    // colors from the app's palette (ui/src/app.css): one meaning per hue, no bold
+    { tag: tags.heading, color: '#f2b544', fontWeight: '500' }, // accent
+    { tag: tags.meta, color: '#6f6a62' }, // dim, bar labels
+    { tag: tags.keyword, color: '#7dd3fc' }, // sky-300, repeats
+    { tag: tags.atom, color: '#fda4af' }, // rose-300, chords
+    { tag: tags.comment, color: '#8a847a' }, // fg-3
+    { tag: tags.number, color: '#efe9de' }, // fg
+    { tag: tags.bracket, color: '#aaa398' }, // fg-2
+    { tag: tags.invalid, color: '#e5484d' }, // negative
   ]),
 )
 

@@ -58,10 +58,10 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class="glass overflow-hidden">
-  <div class="flex flex-wrap items-center gap-3 px-4 py-2.5 text-sm">
+<div class="panel overflow-hidden">
+  <div class="flex min-h-13 flex-wrap items-center gap-3 px-4 py-2 text-sm">
     <button
-      class="grid size-9 place-items-center rounded-full bg-gradient-to-br from-amber-400 to-rose-500 text-stone-950 shadow-lg shadow-rose-500/20 transition hover:brightness-110 disabled:opacity-40"
+      class="grid size-9 place-items-center rounded-full bg-accent text-ink transition-[background-color,transform] duration-150 ease-out hover:bg-accent-hover active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40"
       onclick={() => player.toggle()}
       disabled={score.order.length === 0}
       title={player.playing ? 'Pause (space)' : 'Play (space)'}
@@ -70,7 +70,7 @@
       {#if player.playing}<Pause size={16} fill="currentColor" />{:else}<Play size={16} fill="currentColor" class="ml-0.5" />{/if}
     </button>
     <button
-      class="grid size-8 place-items-center rounded-full border border-white/10 bg-white/5 text-stone-300 transition hover:bg-white/10 disabled:opacity-40"
+      class="grid size-8 place-items-center rounded-full border border-fg/8 bg-raised text-fg-2 transition-colors duration-150 ease-out hover:bg-raised-hover hover:text-fg disabled:pointer-events-none disabled:opacity-40"
       onclick={() => player.stop()}
       disabled={!player.playing && player.position === 0}
       title="Stop"
@@ -78,55 +78,56 @@
     >
       <Square size={12} fill="currentColor" />
     </button>
-    <label class="flex items-center gap-2 text-stone-400" title="Tempo (quarter notes per minute)">
-      <Gauge size={15} />
-      <input type="range" min="30" max="240" step="1" bind:value={player.bpm} class="w-28 accent-amber-400 sm:w-36" />
+    <label class="flex items-center gap-2 text-fg-3" title="Tempo (quarter notes per minute)">
+      <Gauge size={16} />
+      <input type="range" min="30" max="240" step="1" bind:value={player.bpm} class="w-28 accent-accent sm:w-36" />
       <input
         type="number"
         min="30"
         max="240"
         bind:value={player.bpm}
         onchange={() => (player.bpm = Math.max(30, Math.min(240, Math.round(player.bpm || 90))))}
-        class="w-14 rounded-md bg-black/30 px-1.5 py-0.5 text-right text-stone-200 tabular-nums outline-none ring-1 ring-white/10 focus:ring-amber-400/50"
+        aria-label="Tempo"
+        class="h-7 w-14 rounded-md border border-fg/8 bg-ink px-1.5 text-right font-mono text-xs text-fg tabular-nums outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none"
       />
-      <span class="text-xs">bpm</span>
+      <span class="text-xs">BPM</span>
     </label>
-    <span class="ml-auto text-xs text-stone-500 tabular-nums">
+    <span class="ml-auto text-xs text-fg-3 tabular-nums">
       {#if curBar}
-        {#if curBar.section}<span class="text-amber-300/80">{curBar.section}</span> ·{/if}
-        bar {curBar.number}
+        {#if curBar.section}<span class="text-fg-2">{curBar.section}</span> ·{/if}
+        Bar {curBar.number}
       {:else if score.bars.length}
-        {score.bars.length} bars · eighth notes
+        {score.bars.length} bars · all eighth notes
       {:else}
-        nothing to play
+        Nothing to play
       {/if}
     </span>
   </div>
 
   {#if showTab && score.bars.length}
-    <div bind:this={panel} class="relative max-h-[42vh] overflow-y-auto border-t border-white/10 px-4 pt-2 pb-4">
+    <div bind:this={panel} class="relative max-h-[42vh] overflow-y-auto border-t border-fg/8 px-4 pt-2 pb-4">
       {#each sections as sec}
-        {#if sec.name}<div class="mt-2 text-xs font-semibold text-amber-300">{sec.name}</div>{/if}
+        {#if sec.name}<h3 class="mt-3 text-sm font-medium text-fg">{sec.name}</h3>{/if}
         {#each sec.lines as line}
           <div class="mt-2 flex flex-wrap gap-y-3">
             {#each line as bar (bar.line)}
               <div
                 data-bar={bar.slots[0].bar}
-                class="flex border-l font-mono text-[11px] leading-4 transition {bar.repeatStart ? 'border-l-4 border-double border-sky-300/70' : 'border-white/25'} {bar.repeatEnd ? 'border-r-4 border-r-sky-300/70' : ''} {curBar === bar ? 'rounded-sm bg-amber-400/10' : ''}"
+                class="flex border-l font-mono text-[11px] leading-4 transition-colors duration-150 ease-out {bar.repeatStart ? 'border-l-4 border-double border-fg-2' : 'border-fg/25'} {bar.repeatEnd ? 'border-r-4 border-r-fg-2' : ''} {curBar === bar ? 'cur bg-accent/8' : ''}"
               >
                 {#each bar.slots as slot, i}
                   <button
-                    class="flex min-w-6 flex-col items-center rounded px-0.5 transition hover:bg-white/10 {current === slot ? 'bg-amber-400/25 text-amber-100' : 'text-stone-300'}"
+                    class="flex min-w-6 flex-col items-center rounded px-0.5 transition-colors duration-150 ease-out hover:bg-raised {current === slot ? 'cur bg-accent/25 text-fg' : 'text-fg-2'}"
                     onclick={() => seekSlot(bar, i)}
                     title={`Bar ${bar.number}`}
                   >
-                    <span class="h-4 text-[10px] whitespace-nowrap text-fuchsia-300">{chordAt(bar, i)}</span>
+                    <span class="h-4 font-sans text-[10px] whitespace-nowrap text-accent">{chordAt(bar, i)}</span>
                     {#each [1, 2, 3, 4, 5, 6] as s}
-                      <span class="staff w-full text-center"><span class={['px-0.5', current === slot && 'font-bold', slot.notes.some((n) => n.string === s && n.tied) && 'text-stone-500']}>{fretAt(bar, i, s)}</span></span>
+                      <span class="staff w-full text-center"><span class={['px-0.5', current === slot && 'font-semibold', slot.notes.some((n) => n.string === s && n.tied) && 'text-fg-3']}>{fretAt(bar, i, s)}</span></span>
                     {/each}
                   </button>
                 {/each}
-                {#if bar.repeatEnd > 1}<span class="self-end pl-0.5 text-[10px] text-sky-300">×{bar.repeatEnd}</span>{/if}
+                {#if bar.repeatEnd > 1}<span class="self-end pl-0.5 text-[10px] text-fg-2">×{bar.repeatEnd}</span>{/if}
               </div>
             {/each}
           </div>
@@ -137,18 +138,22 @@
 </div>
 
 <style>
-  /* a staff line behind each string row; fret numbers mask it */
+  /* a faint staff line behind each string row */
   .staff {
     background: linear-gradient(
       to bottom,
       transparent calc(50% - 0.5px),
-      rgb(255 255 255 / 0.14) calc(50% - 0.5px),
-      rgb(255 255 255 / 0.14) calc(50% + 0.5px),
+      rgb(239 233 222 / 0.12) calc(50% - 0.5px),
+      rgb(239 233 222 / 0.12) calc(50% + 0.5px),
       transparent calc(50% + 0.5px)
     );
   }
   .staff > span:not(:empty) {
-    background: #1a1714;
+    background: var(--color-surface);
     border-radius: 2px;
+  }
+  /* on highlighted bars/notes the mask would show as a patch: just let the line through */
+  .cur .staff > span:not(:empty) {
+    background: transparent;
   }
 </style>
