@@ -1,27 +1,40 @@
 <script lang="ts">
-  import { ArrowRight, Clock, FileMusic, Layers, Loader2, Sparkles, TriangleAlert } from 'lucide-svelte'
+  import { ArrowRight, Clock, FileMusic, Layers, ListPlus, Loader2, Sparkles, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fmtTime } from './api'
   import JobProgress from './JobProgress.svelte'
-  import { go, job, library, refreshLibrary, resumeJob, startJob } from './state.svelte'
+  import Queue from './Queue.svelte'
+  import { go, job, library, queue, refreshLibrary, submit } from './state.svelte'
 
   let url = $state('')
-  const valid = $derived(/(youtube\.com\/(watch\?v=|shorts\/)|youtu\.be\/)[\w-]{11}/.test(url) || /^[\w-]{11}$/.test(url.trim()))
+  let wholePlaylist = $state(true)
+  // several links, one per line (or separated by spaces)
+  const urls = $derived(url.split(/\s+/).filter(Boolean))
+  const isVideo = (u: string) => /(youtube\.com\/(watch\?(.*&)?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{11}/.test(u) || /^[\w-]{11}$/.test(u)
+  const isPlaylist = (u: string) => /youtube\.com\/.*[?&]list=[\w-]+/.test(u)
+  const valid = $derived(urls.length > 0 && urls.every((u) => isVideo(u) || isPlaylist(u)))
+  // a video link that is also in a playlist: ask which one is meant
+  const mixed = $derived(urls.some((u) => isVideo(u) && isPlaylist(u)))
+  const queues = $derived(urls.length > 1 || urls.some((u) => isPlaylist(u) && (!isVideo(u) || wholePlaylist)))
   const busy = $derived(!!job.stage && job.stage !== 'done' && job.stage !== 'error')
+  const others = $derived(queue.jobs.some((j) => j.job !== job.id))
 
   onMount(() => {
     refreshLibrary()
-    resumeJob()
     const t = setInterval(() => {
       if (!busy) refreshLibrary()
-      if (!busy || job.stage === 'done') resumeJob()
     }, 5000)
     return () => clearInterval(t)
   })
 
-  function submit(e: Event) {
+  async function onsubmit(e: Event) {
     e.preventDefault()
-    if (valid && !busy) startJob(url.trim())
+    if (valid && !queue.adding && (await submit(urls, { playlist: mixed && wholePlaylist }))) url = ''
+  }
+
+  function onkeydown(e: KeyboardEvent) {
+    // Enter submits, Shift+Enter adds a line for another link
+    if (e.key === 'Enter' && !e.shiftKey) onsubmit(e)
   }
 
   const examples = [
@@ -42,18 +55,32 @@
     Paste a fingerstyle tutorial that shows tab on screen. It watches the video, reads every fret, bar, chord and repeat, and engraves a PDF you can edit.
   </p>
 
-  <form onsubmit={submit} class="glass mx-auto mt-9 flex max-w-2xl items-center gap-2 p-2 shadow-2xl shadow-black/40 focus-within:border-amber-400/40">
-    <input
+  <form {onsubmit} class="glass mx-auto mt-9 flex max-w-2xl items-end gap-2 p-2 shadow-2xl shadow-black/40 focus-within:border-amber-400/40">
+    <textarea
       bind:value={url}
-      placeholder="https://www.youtube.com/watch?v=…"
-      class="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-base outline-none placeholder:text-stone-600"
+      {onkeydown}
+      rows={Math.min(6, url.split('\n').length)}
+      placeholder="https://www.youtube.com/watch?v=…  (or a playlist, or several links)"
+      class="min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-base outline-none placeholder:text-stone-600"
       autocomplete="off"
       spellcheck="false"
-    />
-    <button class="btn-primary py-2.5" disabled={!valid || busy}>
-      {#if busy}<Loader2 size={16} class="animate-spin" /> Working…{:else}Make tab <ArrowRight size={16} />{/if}
+    ></textarea>
+    <button class="btn-primary py-2.5" disabled={!valid || queue.adding}>
+      {#if queue.adding}<Loader2 size={16} class="animate-spin" /> Adding…
+      {:else if queues || busy}Queue <ListPlus size={16} />
+      {:else}Make tab <ArrowRight size={16} />{/if}
     </button>
   </form>
+  {#if mixed}
+    <label class="mt-3 inline-flex items-center gap-2 text-sm text-stone-400">
+      <input type="checkbox" bind:checked={wholePlaylist} class="accent-amber-400" /> Queue the whole playlist, not just this video
+    </label>
+  {/if}
+  {#if queue.error}
+    <div class="mx-auto mt-3 flex max-w-2xl items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-left text-sm text-rose-200">
+      <TriangleAlert size={16} class="mt-0.5 shrink-0" />{queue.error}
+    </div>
+  {/if}
   <div class="mt-3 flex flex-wrap justify-center gap-2 text-xs text-stone-500">
     Try:
     {#each examples as ex}
@@ -64,6 +91,9 @@
 
 {#if job.stage}
   <JobProgress />
+{/if}
+{#if others}
+  <Queue />
 {/if}
 
 <section class="mt-14">

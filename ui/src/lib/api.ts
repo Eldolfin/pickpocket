@@ -16,6 +16,7 @@ export type Song = {
   thumbnail: string
   has_pdf: boolean
   running: boolean
+  queued: boolean
 }
 
 export type Page = {
@@ -35,6 +36,11 @@ export type JobEvent =
   | { stage: Stage; progress: number; meta?: Song; page?: Page; count?: number; warnings?: string[]; bars?: number; error?: string | null }
   | { stage: 'done' }
   | { stage: 'error'; error: string }
+  | { stage: 'cancelled' }
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
+
+export type QueuedJob = { job: string; song: string; url: string; title: string; status: JobStatus; error: string | null }
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -57,14 +63,17 @@ export const api = {
     put(`/api/songs/${id}/tab`, { text }).then(json<{ error: string | null; preview: string[] }>),
   saveMeta: (id: string, meta: { title: string; music: string; arranged: string }) =>
     put(`/api/songs/${id}/meta`, meta).then(json<{ error: string | null }>),
-  active: () => fetch('/api/jobs').then(json<{ job: string; song: string; url: string }[]>),
+  jobs: () => fetch('/api/jobs').then(json<QueuedJob[]>),
+  removeJob: (job: string) => fetch(`/api/jobs/${job}`, { method: 'DELETE' }).then(json<{}>),
+  clearJobs: () => fetch('/api/jobs', { method: 'DELETE' }).then(json<{}>),
   remove: (id: string) => fetch(`/api/songs/${id}`, { method: 'DELETE' }).then(json<{}>),
-  start: (url: string, force = false) =>
+  /** Queue videos (playlists expanded); `job` is null for songs already done. */
+  start: (urls: string[], force = false, playlist = false) =>
     fetch('/api/jobs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url, force }),
-    }).then(json<{ job: string | null; song: string }>),
+      body: JSON.stringify({ urls, force, playlist }),
+    }).then(json<{ jobs: { job: string | null; song: string }[] }>),
   events: (job: string, onEvent: (e: JobEvent) => void, onEnd: () => void) => {
     const es = new EventSource(`/api/jobs/${job}/events`)
     es.onmessage = (m) => onEvent(JSON.parse(m.data))
