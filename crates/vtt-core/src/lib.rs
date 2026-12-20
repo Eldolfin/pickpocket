@@ -4,6 +4,14 @@
 //! Every stage is a function over plain data, as in the Python implementation:
 //! `download -> extract_pages -> read_strips -> merge_bars -> format_tab -> to_typst -> compile`.
 
+pub mod bars;
+pub mod cv;
+pub mod geometry;
+pub mod glyphs;
+pub mod image;
+pub mod ink;
 pub mod model;
+pub mod ocr;
+pub mod strip;
 pub mod tabtext;
 pub mod typst;

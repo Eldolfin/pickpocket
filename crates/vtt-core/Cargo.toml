@@ -21,12 +21,18 @@ typst-svg = { version = "0.15.1", optional = true }
 
 [dev-dependencies]
 libtest-mimic.workspace = true
+serde_json.workspace = true
 
 [[test]]
 name = "cases"
 harness = false
 
 [features]
-default = ["embedded-typst"]
+default = ["embedded-typst", "tesseract"]
+# OCR with libtesseract (C API, linked via pkg-config)
+tesseract = []
 # compile Typst in-process (otherwise the `typst` CLI is used)
 embedded-typst = ["dep:typst", "dep:typst-pdf", "dep:typst-svg", "dep:typst-kit", "dep:typst-layout", "dep:include_dir"]
+
+[build-dependencies]
+pkg-config = "0.3.34"
