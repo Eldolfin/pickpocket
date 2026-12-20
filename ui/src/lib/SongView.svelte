@@ -202,8 +202,7 @@
         <div class="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           <div class="lg:sticky lg:top-5 lg:max-h-[calc(100vh-2.5rem)] lg:self-start lg:overflow-y-auto">
             <VideoPlayer {id} {player} />
-            <p class="mt-3 mb-3 text-sm text-fg-3">Click a bar to play the video from there</p>
-            <BarNav text={song.tab} timings={song.timings ?? []} {player} />
+            <div class="mt-3"><BarNav text={song.tab} timings={song.timings ?? []} {player} /></div>
           </div>
           <SheetPreview song={id} pages={song.preview} {version} />
         </div>

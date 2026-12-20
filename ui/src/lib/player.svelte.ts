@@ -4,14 +4,22 @@
 
 import type { BarTiming } from './api'
 
+/** A range of the video played over and over (`from`..`to`: the bars it covers). */
+export type Loop = { start: number; end: number; from: number; to: number }
+
 export class YouTubePlayer {
   /** Seconds, updated ~10 times a second while playing. */
   time = $state(0)
   playing = $state(false)
+  /** Playback rate (1 = normal speed). */
+  rate = $state(1)
+  loop = $state<Loop | null>(null)
 
   #iframe: HTMLIFrameElement | null = null
   #reported = { time: 0, at: 0, rate: 1 }
   #heard = false
+  #pendingRate: number | null = null // asked for, not reported back yet
+  #looped = 0 // when we last jumped back to the loop start
 
   /** Svelte attachment for the player's iframe (`{@attach player.attach}`). */
   attach = (iframe: HTMLIFrameElement) => {
@@ -28,10 +36,18 @@ export class YouTubePlayer {
       } catch {
         return
       }
-      this.#heard = true
+      if (!this.#heard) {
+        this.#heard = true
+        // a new iframe (e.g. after switching views) starts at normal speed
+        if (this.rate !== 1) this.setRate(this.rate)
+      }
       const info = msg.info
       if (!info) return
-      if (typeof info.playbackRate === 'number') this.#reported.rate = info.playbackRate
+      if (typeof info.playbackRate === 'number') {
+        this.#reported.rate = info.playbackRate
+        if (this.#pendingRate === null) this.rate = info.playbackRate
+        else if (this.#pendingRate === info.playbackRate) this.#pendingRate = null
+      }
       if (typeof info.playerState === 'number') {
         this.#reported = { ...this.#reported, time: this.#now(), at: performance.now() }
         this.playing = info.playerState === 1
@@ -47,6 +63,7 @@ export class YouTubePlayer {
     const retry = setInterval(listen, 1000)
     const tick = setInterval(() => {
       if (this.playing) this.time = this.#now()
+      this.#checkLoop()
     }, 100)
     return () => {
       window.removeEventListener('message', onMessage)
@@ -62,6 +79,16 @@ export class YouTubePlayer {
     return this.playing ? r.time + ((performance.now() - r.at) / 1000) * r.rate : r.time
   }
 
+  #checkLoop() {
+    const l = this.loop
+    // (stale time reports can arrive right after a seek: give it a moment)
+    if (!l || !this.playing || performance.now() - this.#looped < 500) return
+    if (this.time >= l.end) {
+      this.#looped = performance.now()
+      this.#seek(l.start)
+    }
+  }
+
   #post(msg: unknown) {
     this.#iframe?.contentWindow?.postMessage(JSON.stringify(msg), '*')
   }
@@ -70,12 +97,34 @@ export class YouTubePlayer {
     this.#post({ event: 'command', func, args, id: 1, channel: 'widget' })
   }
 
-  /** Play from `t` seconds. */
+  /** Play from `t` seconds (stops looping if that's outside the loop). */
   seek(t: number) {
+    if (this.loop && (t < this.loop.start || t >= this.loop.end)) this.loop = null
+    this.#seek(t)
+  }
+
+  #seek(t: number) {
     this.#command('seekTo', [t, true])
     this.#command('playVideo')
     this.time = t
     this.#reported = { ...this.#reported, time: t, at: performance.now() }
+  }
+
+  /** Change the playback speed (YouTube supports 0.25 to 2). */
+  setRate(rate: number) {
+    this.#reported = { ...this.#reported, time: this.#now(), at: performance.now(), rate }
+    this.#pendingRate = rate
+    this.rate = rate
+    this.#command('setPlaybackRate', [rate])
+  }
+
+  /** Play `loop` over and over from its start, or stop looping (null). */
+  setLoop(loop: Loop | null) {
+    this.loop = loop
+    if (loop) {
+      this.#looped = performance.now()
+      this.#seek(loop.start)
+    }
   }
 }
 
