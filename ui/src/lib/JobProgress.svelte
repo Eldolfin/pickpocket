@@ -2,7 +2,7 @@
   import { Check, FileText, Loader2, RotateCcw, TriangleAlert, X } from 'lucide-svelte'
   import { quintOut } from 'svelte/easing'
   import { fly } from 'svelte/transition'
-  import { file, fmtTime } from './api'
+  import { file, fmtEta, fmtTime } from './api'
   import { dismissJob, go, job, STAGES, startJob } from './state.svelte'
 
   const current = $derived(STAGES.findIndex((s) => s.key === job.stage))
@@ -15,6 +15,14 @@
     })),
   )
   let strip: HTMLDivElement | undefined = $state()
+
+  // remaining time of the current stage, counting down between events
+  let now = $state(Date.now())
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 1000)
+    return () => clearInterval(t)
+  })
+  const left = $derived(job.eta == null ? null : job.eta - (now - job.etaAt) / 1000)
 
   // keep the newest page in view
   $effect(() => {
@@ -61,6 +69,9 @@
           {#if s.key === 'pages' && job.pages.length}<span class="font-mono tabular-nums">{job.pages.length}</span> found
           {:else if s.key === 'ocr' && job.bars != null}<span class="font-mono tabular-nums">{job.bars}</span> bars
           {:else}{s.hint}{/if}
+          {#if active && left != null}
+            <div class="mt-1 text-fg-2">{#if left > 0.5}about <span class="font-mono tabular-nums">{fmtEta(left)}</span> left{:else}almost done…{/if}</div>
+          {/if}
         </div>
       </li>
     {/each}
@@ -86,7 +97,16 @@
   {#if job.stage === 'error' || job.error}
     <div class="mt-4 flex items-start gap-2 rounded-xl border border-negative/30 bg-negative/10 p-3 text-sm text-fg">
       <TriangleAlert size={16} class="mt-0.5 shrink-0 text-negative" />
-      <pre class="font-sans whitespace-pre-wrap">{job.error}</pre>
+      <div class="min-w-0">
+        <pre class="font-sans whitespace-pre-wrap">{job.error}</pre>
+        {#if job.hint}<p class="mt-1 text-fg-2">{job.hint}</p>{/if}
+        {#if job.details}
+          <details class="mt-2 text-xs text-fg-3">
+            <summary class="cursor-pointer select-none transition-colors duration-150 ease-out hover:text-fg-2">Details</summary>
+            <pre class="mt-2 max-h-40 overflow-auto rounded-lg bg-ink p-3 font-mono whitespace-pre-wrap text-fg-2">{job.details}</pre>
+          </details>
+        {/if}
+      </div>
     </div>
     <button class="btn-ghost mt-3" onclick={() => startJob(job.url, true)}><RotateCcw size={16} class="text-fg-2" /> Try again</button>
   {/if}

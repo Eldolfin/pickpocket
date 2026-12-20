@@ -19,9 +19,11 @@
   } from '@codemirror/view'
   import { onMount, untrack } from 'svelte'
   import { api, file, type SongDetail } from './api'
+  import { player as synth } from './playback.svelte'
   import { barAt, barStart, type YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
   import { go } from './state.svelte'
+  import TabPlayer from './TabPlayer.svelte'
   import { chordCompletions, lintTab, tabFolding, tabHighlight, tabLanguage } from './tablang'
   import VideoPlayer from './VideoPlayer.svelte'
 
@@ -157,12 +159,48 @@
     if (first != null) view.focus()
   }
 
+  // tab playback (synth): the line and the slot being played are outlined
+  type SynthCursor = { line: number; start: number; end: number } | null
+  const setSynth = StateEffect.define<SynthCursor>()
+  const synthLine = Decoration.line({ class: 'cm-synth-line' })
+  const synthNote = Decoration.mark({ class: 'cm-synth-note' })
+  const synthField = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(deco, tr) {
+      for (const e of tr.effects) {
+        if (!e.is(setSynth)) continue
+        const c = e.value
+        if (!c || c.line + 1 > tr.state.doc.lines) return Decoration.none
+        const line = tr.state.doc.line(c.line + 1)
+        const ranges = [synthLine.range(line.from)]
+        if (c.start >= 0 && c.end > c.start && c.end <= line.length) ranges.push(synthNote.range(line.from + c.start, line.from + c.end))
+        return Decoration.set(ranges, true)
+      }
+      return deco.map(tr.changes)
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+  const synthCursor = $derived.by((): SynthCursor => {
+    const slot = synth.current
+    const bar = slot ? synth.score.bars[slot.bar] : null
+    return slot && bar ? { line: bar.line, start: slot.start, end: slot.end } : null
+  })
+
   // CodeMirror, created once; it reports edits back into `text`
   let host: HTMLDivElement | undefined = $state()
   let view: EditorView | undefined
   $effect(() => {
     const bar = current
     view?.dispatch({ effects: setPlaying.of(bar) })
+  })
+  $effect(() => {
+    const c = synthCursor
+    const follow = synth.playing
+    if (!view) return
+    const effects: StateEffect<unknown>[] = [setSynth.of(c)]
+    if (c && follow && c.line + 1 <= view.state.doc.lines)
+      effects.push(EditorView.scrollIntoView(view.state.doc.line(c.line + 1).from, { y: 'nearest', yMargin: 48 }))
+    view.dispatch({ effects })
   })
   let shownPage: number | null | undefined
   $effect(() => {
@@ -199,6 +237,7 @@
           playing,
           pinnedField,
           seekOnLabel,
+          synthField,
           EditorView.updateListener.of((u) => {
             if (u.docChanged) text = u.state.doc.toString()
           }),
@@ -225,6 +264,8 @@
       '.cm-activeLine': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 3%, transparent)' },
       '.cm-line.cm-playing-bar': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 12%, transparent)', boxShadow: 'inset 2px 0 0 var(--color-accent)' },
       '.cm-line.cm-pinned-bar': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 6%, transparent)' },
+      '.cm-line.cm-synth-line': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 6%, transparent)' },
+      '.cm-synth-note': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 25%, transparent)', outline: '1px solid color-mix(in oklab, var(--color-accent) 60%, transparent)', borderRadius: '2px', color: 'var(--color-fg)' },
       '.cm-selectionMatch': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 8%, transparent)' },
       '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgb(125 211 252 / 0.2)', color: 'inherit' },
       '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--syntax-dim)', border: 'none' },
@@ -249,6 +290,8 @@
 </script>
 
 <svelte:window onkeydown={keydown} />
+
+<div class="mb-4"><TabPlayer {text} /></div>
 
 <div class="grid gap-4 lg:grid-cols-2">
   <div class="panel flex h-[65dvh] flex-col overflow-hidden lg:h-[80vh]">
