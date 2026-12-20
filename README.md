@@ -25,6 +25,11 @@ The library can be searched (title, artist, uploader, tags) and sorted by date a
 title or artist; favorites and tags (e.g. `learning`, `mastered`) are saved in each
 song's `meta.json` and kept when a song is re-run.
 
+Every version of the tab text is kept in `work/<id>/history/` (the OCR output, saved
+edits, restores, and the current tab before a re-run overwrites it): the History tab
+lists them with a diff against the current tab or the previous version, and restores
+one.
+
 Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
 `crates/vtt-server/web/` (committed and embedded in the binary, so Node is only
 needed to change the UI: `cd ui && npm install && npm run dev` with `video-to-tab

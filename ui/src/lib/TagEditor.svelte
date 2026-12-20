@@ -29,22 +29,23 @@
 
 <form class="flex flex-wrap items-center gap-1.5 text-xs" onsubmit={add}>
   {#each tags as t (t)}
-    <span class="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 py-0.5 pr-1 pl-2.5 text-stone-300">
-      #{t}
-      <button type="button" class="rounded-full p-0.5 text-stone-500 hover:bg-white/10 hover:text-stone-200" title="Remove tag" onclick={() => remove(t)}>
+    <span class="inline-flex h-6 items-center gap-1 rounded-md border border-fg/8 bg-raised pr-1 pl-2 text-fg-2">
+      {t}
+      <button type="button" class="grid size-4 place-items-center rounded text-fg-3 transition-colors duration-150 ease-out hover:bg-raised-hover hover:text-fg" title="Remove tag" aria-label={`Remove tag ${t}`} onclick={() => remove(t)}>
         <X size={11} />
       </button>
     </span>
   {/each}
-  <label class="inline-flex items-center gap-1 rounded-full border border-dashed border-white/15 px-2 py-0.5 text-stone-500 focus-within:border-amber-400/50">
+  <label class="inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-fg/16 px-2 text-fg-3 transition-colors duration-150 ease-out focus-within:border-accent/50">
     <Plus size={11} />
     <input
       bind:value={draft}
       onkeydown={keydown}
       onblur={() => add()}
       list={listId}
-      placeholder="add tag"
-      class="w-24 bg-transparent outline-none placeholder:text-stone-600"
+      placeholder="Add tag"
+      aria-label="Add tag"
+      class="w-24 bg-transparent outline-none placeholder:text-fg-3 focus-visible:outline-none"
       autocomplete="off"
       spellcheck="false"
     />
