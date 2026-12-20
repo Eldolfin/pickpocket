@@ -2,19 +2,18 @@
   import { Eye, Image, Pencil, Play } from 'lucide-svelte'
   import { file, fmtTime, type SongDetail } from './api'
   import { go } from './state.svelte'
+  import type { YouTubePlayer } from './player.svelte'
+  import VideoPlayer from './VideoPlayer.svelte'
 
-  let { song }: { song: SongDetail } = $props()
+  let { song, player }: { song: SongDetail; player: YouTubePlayer } = $props()
   let showRead = $state(false)
-  let active = $state<number | null>(null)
-  let player: HTMLIFrameElement | undefined = $state()
+  let clicked = $state<number | null>(null)
+  // the page being played (or the last one clicked, until the player reports its time)
+  const active = $derived(song.page_list.find((p) => p.start <= player.time && player.time < p.end)?.index ?? clicked)
 
-  // YouTube iframe API via postMessage (no script needed)
   function seek(t: number, index: number) {
-    active = index
-    const cmd = (func: string, args: unknown[] = []) =>
-      player?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*')
-    cmd('seekTo', [t, true])
-    cmd('playVideo')
+    clicked = index
+    player.seek(t)
   }
 
   // open the editor on this page's bars, with the strip pinned above the text
@@ -25,16 +24,7 @@
 
 <div class="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
   <div class="lg:sticky lg:top-5 lg:self-start">
-    <div class="overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl shadow-black/50">
-      <iframe
-        bind:this={player}
-        title="Video"
-        class="aspect-video w-full"
-        src={`https://www.youtube-nocookie.com/embed/${song.id}?enablejsapi=1&rel=0&modestbranding=1`}
-        allow="autoplay; encrypted-media; picture-in-picture"
-        allowfullscreen
-      ></iframe>
-    </div>
+    <VideoPlayer id={song.id} {player} />
     <p class="mt-3 text-sm text-stone-500">Click a page to play the video from there and compare with the tab. In “What was read”, click a page to fix its bars in the editor.</p>
     <div class="mt-3 inline-flex rounded-xl border border-white/10 bg-white/5 p-1 text-sm">
       <button class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition {!showRead ? 'bg-white/10 text-stone-100' : 'text-stone-500'}" onclick={() => (showRead = false)}><Image size={14} /> Video frame</button>
