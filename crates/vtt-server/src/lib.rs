@@ -6,7 +6,7 @@
 //! - `GET /api/songs`, `GET|DELETE /api/songs/{id}` (the song with its pages, tab text,
 //!   previews and `timings`: when each bar is played, see `vtt_core::timing`),
 //!   `PUT /api/songs/{id}/tab` (`{text}`), `PUT /api/songs/{id}/meta`
-//!   (`{title, music, arranged}`), `GET /api/songs/{id}/download`,
+//!   (`{title, music, arranged, tempo, time, tuning, capo}`), `GET /api/songs/{id}/download`,
 //!   `PUT /api/songs/{id}/library` (`{favorite, tags}`, no rebuild)
 //! - backup (zip of `<id>/...` song folders, without the video): `GET /api/songs/{id}/export`,
 //!   `GET /api/export` (whole library), `POST /api/import?replace=<bool>` (the zip as the
@@ -16,7 +16,9 @@
 //!   `POST /api/songs/{id}/history/{version}/restore`
 //! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
 //! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
-//!   `GET /api/jobs/{job}/events` (SSE, replayed from the start)
+//!   `GET /api/jobs/{job}/events` (SSE, replayed from the start): pipeline events
+//!   (`{stage, progress, eta?, ...}`), then `{"stage": "done"}` or
+//!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`)
 //!
 //! Errors are `{"detail": "..."}` with an HTTP status.
 
@@ -37,7 +39,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
-use vtt_core::{download, history, ocr, pipeline, timing};
+use vtt_core::{download, errors, history, ocr, pipeline, timing};
 
 mod backup;
 
@@ -432,6 +434,14 @@ struct MetaIn {
     music: String,
     #[serde(default)]
     arranged: String,
+    #[serde(default)]
+    tempo: Option<u32>,
+    #[serde(default)]
+    time: String,
+    #[serde(default)]
+    tuning: String,
+    #[serde(default)]
+    capo: u32,
 }
 
 async fn save_meta(
@@ -444,6 +454,10 @@ async fn save_meta(
     meta.title = body.title;
     meta.music = body.music;
     meta.arranged = body.arranged;
+    meta.tempo = body.tempo.filter(|&t| t > 0);
+    meta.time = body.time.trim().to_string();
+    meta.tuning = body.tuning.trim().to_string();
+    meta.capo = body.capo;
     if meta.added == 0 {
         meta.added = added_fallback(&d);
     }
@@ -664,7 +678,13 @@ async fn start(State(s): State<Shared>, Json(body): Json<JobIn>) -> ApiResult<Js
             Ok(_) => job.emit(json!({ "stage": "done" })),
             Err(e) => {
                 tracing::error!("job for {}: {e}", job.url);
-                job.emit(json!({ "stage": "error", "error": e }));
+                let explained = errors::explain(&e);
+                job.emit(json!({
+                    "stage": "error",
+                    "error": explained.message,
+                    "hint": explained.hint,
+                    "details": explained.details,
+                }));
             }
         }
         job.finish();

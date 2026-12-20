@@ -52,10 +52,15 @@ type JobState = {
   meta: Song | null
   stage: Stage | 'done' | 'error' | null
   progress: Record<Stage, number>
+  /** Seconds left in the current stage, as estimated when `etaAt` (ms) was received. */
+  eta: number | null
+  etaAt: number
   pages: Page[]
   warnings: string[]
   bars: number | null
   error: string | null
+  hint: string | null
+  details: string | null
 }
 
 const blank = (): JobState => ({
@@ -65,10 +70,14 @@ const blank = (): JobState => ({
   meta: null,
   stage: null,
   progress: { download: 0, pages: 0, ocr: 0, pdf: 0 },
+  eta: null,
+  etaAt: 0,
   pages: [],
   warnings: [],
   bars: null,
   error: null,
+  hint: null,
+  details: null,
 })
 
 export const job = $state<JobState>(blank())
@@ -118,7 +127,15 @@ function follow(id: string) {
       if (e.stage === 'error') {
         job.stage = 'error'
         job.error = e.error
+        job.hint = e.hint ?? null
+        job.details = e.details ?? null
+        job.eta = null
         return
+      }
+      if (e.stage !== job.stage) job.eta = null
+      if (e.eta != null) {
+        job.eta = e.eta
+        job.etaAt = Date.now()
       }
       job.stage = e.stage
       job.progress[e.stage] = Math.max(job.progress[e.stage], e.progress ?? 0)
