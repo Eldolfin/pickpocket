@@ -22,17 +22,23 @@ image="video-to-tab:$short"
 
 current=$(docker service inspect "${STACK}_app" --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}' 2>/dev/null || true)
 if [ "${current%%@*}" = "$image" ]; then exit 0; fi
+# a commit that failed once isn't retried automatically (pass its sha to force it)
+if [ -z "${1:-}" ] && [ -f "$DATA/failed/$sha" ]; then exit 0; fi
+mkdir -p "$DATA/failed"
 
 log "building $image ($(git -C "$SRC" log -1 --format=%s "$sha"))"
 git -C "$SRC" checkout -q --detach "$sha"
 # BuildKit (docker-buildx) is required: the Dockerfile uses cache mounts
 if ! DOCKER_BUILDKIT=1 docker build --progress=plain -t "$image" "$SRC" >"$DATA/build.log" 2>&1; then
   log "FAILED: build of $image (see $DATA/build.log), keeping ${current:-nothing}"
+  touch "$DATA/failed/$sha"
   exit 1
 fi
 
 log "deploying $image (was ${current:-nothing})"
 # the stack file comes from the commit being deployed
+# configs are immutable: a new name whenever nginx.conf changes
+VTT_NGINX_HASH=$(shasum "$SRC/deploy/local/nginx.conf" | cut -c1-12) \
 VTT_IMAGE=$image VTT_DATA=$DATA docker stack deploy --detach=false --resolve-image never -c "$SRC/deploy/local/stack.yml" "$STACK" >/dev/null || true
 
 now=$(docker service inspect "${STACK}_app" --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}')
@@ -43,5 +49,6 @@ if [ "${now%%@*}" = "$image" ] && [ "$state" != "rollback_completed" ] && [ "$st
   docker image ls video-to-tab --format '{{.Tag}}' | tail -n +4 | xargs -I{} docker image rm -f video-to-tab:{} >/dev/null 2>&1 || true
 else
   log "FAILED: $image unhealthy, rolled back to ${now} ($state)"
+  touch "$DATA/failed/$sha"
   exit 1
 fi
