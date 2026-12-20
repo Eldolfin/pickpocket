@@ -20,7 +20,8 @@ Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
 next to the YouTube player to compare. Video and bars are synced: click a bar (in the
 bar list beside the sheet, or a `bar N:` label in the editor) to play the video from
-there, and the bar being played is highlighted. Songs are kept in `work/`.
+there, and the bar being played is highlighted. The title form also edits the sheet
+header: tempo, time signature, tuning and capo (`meta.json`). Songs are kept in `work/`.
 Several links (one per line) or a playlist link can be queued at once: videos are
 processed one after another, the running one is followed and the queue shows each
 job's status (queued jobs can be cancelled).
@@ -75,7 +76,8 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
    barlines, repeat signs, glyph candidates, bar numbers, chord names; digits of the
    whole video classified together (tesseract seeds + nearest-neighbour vote); bars
    merged across pages by number, with playing-order checks. Writes `tab.txt`.
-4. `typst.rs`: `tab.txt` → Typst (sections, repeats, ties, chords; eighth notes) → PDF
+4. `typst.rs`: `tab.txt` → Typst (sections as boxed rehearsal marks, repeats, ties,
+   chords; eighth notes; tempo, time signature, tuning and capo in the header) → PDF
    and SVG previews.
 
 `cv.rs` holds ports of the few OpenCV primitives used, following OpenCV's arithmetic

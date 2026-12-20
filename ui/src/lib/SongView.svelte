@@ -2,7 +2,7 @@
   import { Archive, Download, ExternalLink, FileText, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
-  import { api, exportUrl, type SongDetail } from './api'
+  import { api, exportUrl, TUNINGS, type SongDetail, type SongMeta } from './api'
   import BarNav from './BarNav.svelte'
   import Editor from './Editor.svelte'
   import History from './History.svelte'
@@ -18,13 +18,21 @@
   let error = $state<string | null>(null)
   let version = $state(Date.now()) // busts the PDF cache after a rebuild
   let editingMeta = $state(false)
-  let meta = $state({ title: '', music: '', arranged: '' })
+  let meta = $state<SongMeta>({ title: '', music: '', arranged: '', tempo: null, time: '4/4', tuning: 'standard', capo: 0 })
   const player = new YouTubePlayer()
 
   async function load() {
     try {
       song = await api.song(id)
-      meta = { title: song.title, music: song.music, arranged: song.arranged }
+      meta = {
+        title: song.title,
+        music: song.music,
+        arranged: song.arranged,
+        tempo: song.tempo ?? null,
+        time: song.time || '4/4',
+        tuning: song.tuning || 'standard',
+        capo: song.capo ?? 0,
+      }
     } catch (e) {
       error = (e as Error).message
     }
@@ -32,7 +40,13 @@
   onMount(load)
 
   async function saveMeta() {
-    const res = await api.saveMeta(id, meta)
+    const tempo = Number(meta.tempo)
+    const capo = Number(meta.capo)
+    const res = await api.saveMeta(id, {
+      ...meta,
+      tempo: meta.tempo != null && Number.isInteger(tempo) && tempo > 0 ? tempo : null,
+      capo: Number.isInteger(capo) && capo > 0 ? capo : 0,
+    })
     editingMeta = false
     await load()
     version = Date.now()
@@ -76,13 +90,26 @@
               <input bind:value={meta.title} aria-label="Title" class="h-10 rounded-lg border border-fg/8 bg-ink px-3 text-lg font-medium outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none" placeholder="Title" />
               <input bind:value={meta.music} aria-label="Artist" class="h-9 rounded-lg border border-fg/8 bg-ink px-3 text-sm outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none" placeholder="Artist" />
               <input bind:value={meta.arranged} aria-label="Arranged by" class="h-9 rounded-lg border border-fg/8 bg-ink px-3 text-sm outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none" placeholder="Arranged by" />
+              <div class="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                <label class="flex items-center gap-2 text-fg-2">Tempo <input type="number" min="1" max="999" bind:value={meta.tempo} class="h-9 w-20 rounded-lg px-2 border border-fg/8 bg-ink text-fg outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none" placeholder="bpm" /></label>
+                <label class="flex items-center gap-2 text-fg-2">Time <input bind:value={meta.time} class="h-9 w-16 rounded-lg px-2 border border-fg/8 bg-ink text-fg outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none" placeholder="4/4" pattern={'\\d+\\s*/\\s*\\d+'} title="Time signature, e.g. 3/4" /></label>
+                <label class="flex items-center gap-2 text-fg-2">Tuning
+                  <select bind:value={meta.tuning} class="h-9 rounded-lg px-2 border border-fg/8 bg-ink text-fg outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none">
+                    {#each TUNINGS as t}<option value={t.key} class="bg-surface">{t.label}</option>{/each}
+                  </select>
+                </label>
+                <label class="flex items-center gap-2 text-fg-2">Capo <input type="number" min="0" max="24" bind:value={meta.capo} class="h-9 w-16 rounded-lg px-2 border border-fg/8 bg-ink text-fg outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none" /></label>
+              </div>
               <div class="mt-1 flex gap-2"><button class="btn-primary">Save</button><button type="button" class="btn-ghost" onclick={() => (editingMeta = false)}>Cancel</button></div>
             </form>
           {:else}
-            <button class="group rounded-lg text-left" onclick={() => (editingMeta = true)} title="Edit title and credits">
+            <button class="group rounded-lg text-left" onclick={() => (editingMeta = true)} title="Edit title, credits and sheet header">
               <h1 class="text-2xl font-medium sm:text-3xl">{song.title} <Pencil size={16} class="inline text-fg-3 opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100" /></h1>
               <div class="mt-1 text-fg-2">{song.music}</div>
               <div class="mt-1 truncate text-sm text-fg-3">Arranged by {song.arranged}</div>
+              <div class="mt-1 text-sm text-fg-3 tabular-nums">
+                {song.tempo ? `♩ = ${song.tempo} · ` : ''}{song.time || '4/4'} · {TUNINGS.find((t) => t.key === (song?.tuning || 'standard'))?.label ?? song.tuning}{song.capo ? ` · Capo ${song.capo}` : ''}
+              </div>
             </button>
           {/if}
         </div>
