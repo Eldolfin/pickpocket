@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { Download, ExternalLink, FileText, Layers, Loader2, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-svelte'
+  import { Download, ExternalLink, FileText, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
   import { api, type SongDetail } from './api'
   import Editor from './Editor.svelte'
+import History from './History.svelte'
   import PagesView from './PagesView.svelte'
   import SheetPreview from './SheetPreview.svelte'
   import { go, refreshLibrary, startJob } from './state.svelte'
@@ -41,7 +42,7 @@
   }
 
   async function rerun() {
-    if (!song || !confirm('Process the video again? Manual edits to the tab will be lost.')) return
+    if (!song || !confirm('Process the video again? The current tab is kept in its history.')) return
     await startJob(song.url, true)
     go('#/')
   }
@@ -50,6 +51,7 @@
     { key: 'sheet', label: 'Sheet', icon: FileText },
     { key: 'edit', label: 'Edit', icon: Pencil },
     { key: 'pages', label: 'Pages', icon: Layers },
+    { key: 'history', label: 'History', icon: HistoryIcon },
   ]
 </script>
 
@@ -115,6 +117,8 @@
         <Editor {song} onSaved={() => { version = Date.now(); load() }} />
       {:else if tab === 'pages'}
         <PagesView {song} />
+      {:else if tab === 'history'}
+        <History {song} onRestored={() => { version = Date.now(); load() }} />
       {:else}
         <SheetPreview song={id} pages={song.preview} {version} />
       {/if}

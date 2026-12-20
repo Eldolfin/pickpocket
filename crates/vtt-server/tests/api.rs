@@ -178,6 +178,80 @@ async fn edit_tab_and_meta() {
 }
 
 #[tokio::test]
+async fn tab_history_and_restore() {
+    let c = client("history");
+    let original = std::fs::read_to_string(case_dir().join("tab.txt")).unwrap();
+    let base = format!("/api/songs/{CASE}/history");
+    assert_eq!(c.json("GET", &base, None).await, json!([]));
+
+    // the first edit keeps the tab it replaces; quick successive edits make one version
+    for text in ["== Intro\nbar 1: 5/4\n", "== Intro\nbar 1: 5/4 7/3\n"] {
+        c.json(
+            "PUT",
+            &format!("/api/songs/{CASE}/tab"),
+            Some(json!({ "text": text })),
+        )
+        .await;
+    }
+    let versions = c.json("GET", &base, None).await;
+    let [edit, backup] = versions.as_array().unwrap().as_slice() else {
+        panic!("two versions expected: {versions}")
+    };
+    assert_eq!(edit["kind"], "edit");
+    assert_eq!(edit["current"], true);
+    assert_eq!(edit["bars"], 1);
+    assert_eq!(backup["kind"], "backup");
+    assert_eq!(backup["current"], false);
+    assert!(edit["time"].as_u64().unwrap() > backup["time"].as_u64().unwrap());
+    let v = c
+        .json(
+            "GET",
+            &format!("{base}/{}", edit["id"].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(v["text"], "== Intro\nbar 1: 5/4 7/3\n");
+
+    let backup_id = backup["id"].as_str().unwrap();
+    let res = c
+        .json("POST", &format!("{base}/{backup_id}/restore"), None)
+        .await;
+    assert_eq!(res["error"], Value::Null);
+    assert_eq!(res["tab"], original.as_str());
+    let detail = c.json("GET", &format!("/api/songs/{CASE}"), None).await;
+    assert_eq!(detail["tab"], original.as_str());
+    let versions = c.json("GET", &base, None).await;
+    let kinds: Vec<_> = versions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| (v["kind"].as_str().unwrap(), v["current"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [("restore", true), ("edit", false), ("backup", true)]
+    );
+
+    for uri in [
+        format!("{base}/nope"),
+        format!("{base}/1-edit"),
+        format!("{base}/..%2F..%2Fmeta.json"),
+    ] {
+        assert_eq!(
+            c.send("GET", &uri, None).await.0,
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+    assert_eq!(
+        c.send("POST", &format!("{base}/1-edit/restore"), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
 async fn rejects_bad_input() {
     let c = client("bad");
     let (status, bytes, _) = c
