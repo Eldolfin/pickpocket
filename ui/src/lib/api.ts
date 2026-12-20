@@ -31,11 +31,15 @@ export type Page = {
 export type NoteConfidence = { bar: number; event: number; note: number; fret: number; string: number; confidence: number }
 export type Confidence = { threshold: number; notes: NoteConfidence[] }
 
+/** One playing of a bar in the video (seconds). */
+export type BarTiming = { bar: number; start: number; end: number; page: number }
+
 export type SongDetail = Song & {
   page_list: Page[]
   tab: string
   typst: string
   preview: string[]
+  timings: BarTiming[]
   confidence: Confidence | null
 }
 

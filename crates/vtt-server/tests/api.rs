@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tower::ServiceExt;
 use vtt_core::events::SongMeta;
+use vtt_core::timing::{BarTiming, Timings};
 use vtt_core::{pipeline, typst};
 
 const CASE: &str = "K643ZIiG-18";
@@ -175,6 +176,35 @@ async fn edit_tab_and_meta() {
             .unwrap()
             .contains("unexpected character"),
         "{bad}"
+    );
+}
+
+#[tokio::test]
+async fn bar_timings() {
+    let c = client("timings");
+    let uri = format!("/api/songs/{CASE}");
+    let detail = c.json("GET", &uri, None).await;
+    assert_eq!(detail["timings"], json!([]));
+    let timings = Timings {
+        bars: vec![BarTiming {
+            bar: 1,
+            start: 0.5,
+            end: 2.25,
+            page: 0,
+        }],
+    };
+    let song = std::env::temp_dir()
+        .join(format!("vtt-server-timings-{}", std::process::id()))
+        .join(CASE);
+    std::fs::write(
+        song.join("timings.json"),
+        serde_json::to_string(&timings).unwrap(),
+    )
+    .unwrap();
+    let detail = c.json("GET", &uri, None).await;
+    assert_eq!(
+        detail["timings"],
+        json!([{"bar": 1, "start": 0.5, "end": 2.25, "page": 0}])
     );
 }
 
