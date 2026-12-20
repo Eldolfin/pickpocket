@@ -3,41 +3,63 @@
 YouTube guitar tutorial with an on-screen tab → printable tab (Typst + PDF, using the
 [`fretwork`](https://typst.app/universe/package/fretwork) package).
 
+    cargo build --release      # binary: target/release/video-to-tab
+
+Requirements: a Rust toolchain (1.92+), `ffmpeg`/`ffprobe` on the PATH, libtesseract
+with its English data (found with pkg-config at build time: `brew install tesseract
+pkg-config` / `apt install libtesseract-dev tesseract-ocr pkg-config`). Typst is
+compiled in-process with a vendored `fretwork` (no typst install, works offline).
+`yt-dlp` is taken from `$VTT_YTDLP` or the PATH, or downloaded on first use into
+`~/.cache/video-to-tab/` (YouTube also needs `deno` for yt-dlp).
+
 ## Web UI
 
-    uv run video-to-tab serve          # opens http://localhost:8737
+    video-to-tab serve          # opens http://localhost:8737   (-o work, --port, --no-browser)
 
 Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
 next to the YouTube player to compare. Songs are kept in `work/`.
 
 Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
-`src/video_to_tab/web/` (committed, so Node is only needed to change the UI:
-`cd ui && npm install && npm run dev` with the server running, `npm run build` to update).
-Back-end: FastAPI (`server.py`), progress over server-sent events.
+`crates/vtt-server/web/` (committed and embedded in the binary, so Node is only
+needed to change the UI: `cd ui && npm install && npm run dev` with `video-to-tab
+serve` running, `npm run build` to update). Back-end: axum (`crates/vtt-server`),
+progress over server-sent events.
 
 ## Command line
 
-    uv run video-to-tab https://www.youtube.com/watch?v=K643ZIiG-18
+    video-to-tab https://www.youtube.com/watch?v=K643ZIiG-18     # -o work
 
 Output in `work/<video id>/`: `song.pdf` and `song.typ`, plus `tab.txt` (the tab
 as text), `contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read,
 drawn under each original strip) for checking.
 
-Requires `ffmpeg`, `tesseract` (for its language data), `typst` and `deno` (used by
-yt-dlp for YouTube) on the PATH.
+Options: `--ocr ocrs` (pure-Rust OCR, build with `--features vtt-core/ocrs`;
+experimental, much less accurate), `RUST_LOG=info` for stage timings. Cargo features
+of `vtt-core`: `tesseract` and `embedded-typst` (default; without the latter the
+`typst` CLI is used).
 
 ## Pipeline
 
-1. `download.py`: yt-dlp, video only, ≤1080p.
-2. `frames.py`: find the tab strip, split the video into distinct tab pages
-   (per-band ink comparison of consecutive frames, ignoring the moving playhead and
-   highlight), one median strip image per page, OCR of the section label.
-3. `ocr.py`: per strip: staff lines, barlines, repeat signs, glyph candidates, bar
-   numbers, chord names; digits of the whole video classified together (tesseract
-   seeds + nearest-neighbour vote); bars merged across pages by number, with
-   playing-order checks. Writes `tab.txt`.
-4. `typst.py`: `tab.txt` → Typst (sections, repeats, ties, chords; eighth notes) → PDF.
+Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-server`
+(web UI back-end), `crates/vtt-cli` (the `video-to-tab` binary).
+
+1. `download.rs`: yt-dlp, video only, ≤1080p; `info.json` cached so re-runs don't
+   touch the network.
+2. `pages.rs` (+ `video.rs`: ffmpeg): find the tab strip, split the video into
+   distinct tab pages in one decoding pass (per-band ink comparison of consecutive
+   frames, ignoring the moving playhead and highlight), one median strip image per
+   page, OCR of the section label.
+3. `strip.rs`, `geometry.rs`, `glyphs.rs`, `bars.rs`: per strip: staff lines,
+   barlines, repeat signs, glyph candidates, bar numbers, chord names; digits of the
+   whole video classified together (tesseract seeds + nearest-neighbour vote); bars
+   merged across pages by number, with playing-order checks. Writes `tab.txt`.
+4. `typst.rs`: `tab.txt` → Typst (sections, repeats, ties, chords; eighth notes) → PDF
+   and SVG previews.
+
+`cv.rs` holds ports of the few OpenCV primitives used, following OpenCV's arithmetic
+(the thresholds were tuned on OpenCV output). History of the rewrite from Python:
+[`docs/rust-status.md`](docs/rust-status.md), [`docs/rust-rewrite-plan.md`](docs/rust-rewrite-plan.md).
 
 ## Known limitations
 
@@ -45,11 +67,16 @@ yt-dlp for YouTube) on the PATH.
 - Tab that scrolls continuously (e.g. Kenneth Acoustic) is not supported (warning).
 - A few notes right after slide marks can be missed or misread.
 - Chord names are occasionally misread (`Em` → `E`).
+- OCR results depend slightly on the tesseract version. The test cases' expected
+  outputs were checked with 5.5.4 and 5.5.5; with other versions (e.g. Ubuntu's
+  5.5.0 in CI) the OCR-dependent checks print their diff but don't fail (see
+  `known_difference` in `crates/vtt-core/tests/cases.rs`).
 
 ## Tests
 
-    uv run pytest      # ~40 s, offline, data in tests/cases (see its README)
+    cargo test --release      # ~25 s, offline, data in tests/cases (see its README)
 
-## Plans
-
-[`docs/rust-rewrite-plan.md`](docs/rust-rewrite-plan.md): rewrite in Rust with feature parity.
+Developer helpers (`cargo run --release -p vtt-core --example <name>`): `make_case
+<id>` (turn `work/<id>/` into a test case), `read_strips tests/cases/<id>` (OCR a
+case's strips), `time_cases` (per-stage timings), `dump_strips` / `dump_glyphs`
+(intermediates as JSON, to diff before/after a change).

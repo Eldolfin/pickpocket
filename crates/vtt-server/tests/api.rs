@@ -1,0 +1,250 @@
+//! Web API, offline: a song folder made from a test case's tab text.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use tower::ServiceExt;
+use vtt_core::events::SongMeta;
+use vtt_core::{pipeline, typst};
+
+const CASE: &str = "K643ZIiG-18";
+
+fn case_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/cases")
+        .join(CASE)
+}
+
+struct Client {
+    app: Router,
+    _tmp: TempDir,
+}
+
+/// A temporary directory removed on drop.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn client(name: &str) -> Client {
+    let tmp = std::env::temp_dir().join(format!("vtt-server-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let song = tmp.join(CASE);
+    std::fs::create_dir_all(&song).unwrap();
+    let data: Value =
+        serde_json::from_str(&std::fs::read_to_string(case_dir().join("case.json")).unwrap())
+            .unwrap();
+    let (title, music, arranged) = typst::song_meta(
+        data["title"].as_str().unwrap(),
+        data["uploader"].as_str().unwrap(),
+    );
+    let meta = SongMeta {
+        id: CASE.into(),
+        url: data["url"].as_str().unwrap().into(),
+        title,
+        music,
+        arranged,
+        status: "done".into(),
+        ..Default::default()
+    };
+    pipeline::write_meta(&song, &meta).unwrap();
+    let text = std::fs::read_to_string(case_dir().join("tab.txt")).unwrap();
+    assert_eq!(pipeline::build(&song, &text).unwrap(), None);
+    Client {
+        app: vtt_server::app(&tmp, "").unwrap(),
+        _tmp: TempDir(tmp),
+    }
+}
+
+impl Client {
+    async fn send(
+        &self,
+        method: &str,
+        uri: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Vec<u8>, header::HeaderMap) {
+        let mut req = Request::builder().method(method).uri(uri);
+        let body = match body {
+            Some(b) => {
+                req = req.header(header::CONTENT_TYPE, "application/json");
+                Body::from(b.to_string())
+            }
+            None => Body::empty(),
+        };
+        let res = self
+            .app
+            .clone()
+            .oneshot(req.body(body).unwrap())
+            .await
+            .unwrap();
+        let (status, headers) = (res.status(), res.headers().clone());
+        let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+        (status, bytes, headers)
+    }
+
+    async fn json(&self, method: &str, uri: &str, body: Option<Value>) -> Value {
+        let (status, bytes, _) = self.send(method, uri, body).await;
+        assert!(status.is_success(), "{method} {uri}: {status}");
+        serde_json::from_slice(&bytes).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn library_and_song() {
+    let c = client("library");
+    let songs = c.json("GET", "/api/songs", None).await;
+    let [song] = songs.as_array().unwrap().as_slice() else {
+        panic!("one song expected: {songs}")
+    };
+    assert_eq!(song["title"], "The Winner Takes It All");
+    assert_eq!(song["has_pdf"], true);
+    assert_eq!(song["running"], false);
+    let id = song["id"].as_str().unwrap();
+    let detail = c.json("GET", &format!("/api/songs/{id}"), None).await;
+    assert!(detail["tab"].as_str().unwrap().starts_with("== Intro"));
+    let preview = detail["preview"].as_array().unwrap();
+    assert!(!preview.is_empty());
+    let (status, _, headers) = c
+        .send(
+            "GET",
+            &format!("/files/{id}/{}", preview[0].as_str().unwrap()),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "image/svg+xml");
+    let (status, bytes, headers) = c
+        .send("GET", &format!("/api/songs/{id}/download"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/pdf");
+    assert!(bytes.starts_with(b"%PDF"));
+    assert!(
+        headers[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .contains("the-winner-takes-it-all.pdf"),
+        "{:?}",
+        headers[header::CONTENT_DISPOSITION]
+    );
+}
+
+#[tokio::test]
+async fn edit_tab_and_meta() {
+    let c = client("edit");
+    let ok = c
+        .json(
+            "PUT",
+            &format!("/api/songs/{CASE}/tab"),
+            Some(json!({"text": "== Intro\nbar 1: 5/4 7/3\n"})),
+        )
+        .await;
+    assert_eq!(ok["error"], Value::Null);
+    assert!(!ok["preview"].as_array().unwrap().is_empty());
+    let ok = c
+        .json(
+            "PUT",
+            &format!("/api/songs/{CASE}/meta"),
+            Some(json!({"title": "Renamed", "music": "ABBA"})),
+        )
+        .await;
+    assert_eq!(ok["error"], Value::Null);
+    let detail = c.json("GET", &format!("/api/songs/{CASE}"), None).await;
+    assert_eq!(detail["title"], "Renamed");
+    assert_eq!(detail["music"], "ABBA");
+    assert_eq!(detail["arranged"], "");
+    assert!(detail["typst"].as_str().unwrap().contains("Renamed"));
+
+    let bad = c
+        .json(
+            "PUT",
+            &format!("/api/songs/{CASE}/tab"),
+            Some(json!({"text": "bar 1: 5/4 ))\n"})),
+        )
+        .await;
+    assert!(
+        bad["error"]
+            .as_str()
+            .unwrap()
+            .contains("unexpected character"),
+        "{bad}"
+    );
+}
+
+#[tokio::test]
+async fn rejects_bad_input() {
+    let c = client("bad");
+    let (status, bytes, _) = c
+        .send(
+            "POST",
+            "/api/jobs",
+            Some(json!({"url": "https://example.com"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let err: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(err["detail"].as_str().unwrap().contains("YouTube"));
+    for uri in [
+        format!("/files/{CASE}/../../etc/passwd"),
+        format!("/files/{CASE}/%2e%2e/%2e%2e/etc/passwd"),
+        "/files/../tab.txt".into(),
+        "/api/songs/nope".into(),
+        "/api/songs/..".into(),
+    ] {
+        assert_eq!(
+            c.send("GET", &uri, None).await.0,
+            StatusCode::NOT_FOUND,
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn existing_song_is_not_redone_and_ui_is_served() {
+    let c = client("jobs");
+    let res = c
+        .json(
+            "POST",
+            "/api/jobs",
+            Some(json!({"url": format!("https://youtu.be/{CASE}")})),
+        )
+        .await;
+    assert_eq!(res, json!({"job": null, "song": CASE}));
+    assert_eq!(c.json("GET", "/api/jobs", None).await, json!([]));
+    assert_eq!(
+        c.send("GET", "/api/jobs/nope/events", None).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (status, bytes, headers) = c.send("GET", "/", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    let html = String::from_utf8(bytes).unwrap();
+    let asset = html
+        .split('"')
+        .find(|s| s.starts_with("/assets/") && s.ends_with(".js"))
+        .unwrap();
+    let (status, _, headers) = c.send("GET", asset, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .contains("javascript")
+    );
+
+    let (status, _, _) = c.send("DELETE", &format!("/api/songs/{CASE}"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(c.json("GET", "/api/songs", None).await, json!([]));
+}

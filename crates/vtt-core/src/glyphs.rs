@@ -1,0 +1,364 @@
+//! Glyph candidates inside the staff and their classification.
+//!
+//! Candidates are connected components of the line-free ink mask, with two repairs:
+//! digits on adjacent strings can touch (big fonts), so tall blobs are cut between the
+//! lines; slides/ties drawn as thin lines can glue neighbouring digits, so wide blobs
+//! are cut where a column holds almost no ink. Size filters drop stem fragments, time
+//! signatures and clef letters; taller thin blobs are parentheses of tied notes.
+//!
+//! Classification works over the *whole video at once*: glyphs on which two tesseract
+//! modes (single character, single word) agree become self-labelled templates (the tab
+//! font is uniform), then every glyph gets the similarity-weighted vote of its 5
+//! nearest templates (cosine similarity of fixed-scale appearance windows); a low
+//! similarity means junk (clef, line stubs) and leaves the glyph unlabelled.
+
+use crate::cv::{self, Component};
+use crate::image::{Gray, Img, Mask};
+use crate::model::Rect;
+use crate::ocr::{Ocr, Psm};
+use rayon::prelude::*;
+
+/// Feature window size (width, height).
+pub const FEAT_W: usize = 20;
+pub const FEAT_H: usize = 26;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlyphKind {
+    Digit,
+    Paren,
+}
+
+#[derive(Debug, Clone)]
+pub struct Glyph {
+    pub bbox: Rect,
+    /// Nearest staff line, 1 = top (highest string).
+    pub string: u8,
+    /// Normalised appearance vector for template matching (FEAT_H x FEAT_W).
+    pub feat: Vec<f32>,
+    /// Grayscale crop (for OCR).
+    pub crop: Gray,
+    pub kind: GlyphKind,
+    /// Recognised character ("" = unrecognised).
+    pub label: String,
+}
+
+/// A candidate blob: box and pixel count.
+#[derive(Debug, Clone, Copy)]
+struct Blob {
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+    area: i64,
+}
+
+impl From<Component> for Blob {
+    fn from(c: Component) -> Self {
+        Blob {
+            x: c.x as i64,
+            y: c.y as i64,
+            w: c.w as i64,
+            h: c.h as i64,
+            area: c.area as i64,
+        }
+    }
+}
+
+/// Tight box of the set pixels of `mask[y0:y1, x0:x1]` (offset back to image
+/// coordinates), if there are at least 15 of them.
+fn tight_blob(mask: &Mask, x0: i64, y0: i64, x1: i64, y1: i64) -> Option<Blob> {
+    let (mut minx, mut miny, mut maxx, mut maxy, mut n) = (i64::MAX, i64::MAX, -1, -1, 0);
+    for y in y0.max(0)..y1.min(mask.h as i64) {
+        for x in x0.max(0)..x1.min(mask.w as i64) {
+            if mask.get(x as usize, y as usize) {
+                minx = minx.min(x);
+                miny = miny.min(y);
+                maxx = maxx.max(x);
+                maxy = maxy.max(y);
+                n += 1;
+            }
+        }
+    }
+    (n >= 15).then_some(Blob {
+        x: minx,
+        y: miny,
+        w: maxx - minx + 1,
+        h: maxy - miny + 1,
+        area: n,
+    })
+}
+
+/// Glyph candidates in a cleaned (line-free) ink mask. `gray` is the strip at the same
+/// scale (for features and OCR crops), `x_range` the columns read (glyph centres
+/// strictly inside: after the clef, within the staff).
+pub fn find_glyphs(
+    clean: &Mask,
+    gray: &Gray,
+    lines: &[f64],
+    s: f64,
+    x_range: (f64, f64),
+) -> Vec<Glyph> {
+    let n_lines = lines.len() as f64;
+    let (comps, _) = cv::components(clean, true);
+    // wide blobs: cut where a column holds (almost) no ink
+    let mut unglued = vec![];
+    for b in comps.into_iter().map(Blob::from) {
+        if b.w as f64 >= 1.2 * s && (b.h as f64) < n_lines * s {
+            let solid: Vec<bool> = (b.x..b.x + b.w)
+                .map(|x| {
+                    (b.y..b.y + b.h)
+                        .filter(|&y| clean.get(x as usize, y as usize))
+                        .count()
+                        > 2
+                })
+                .collect();
+            let mut start = None;
+            for cx in 0..=b.w {
+                if cx < b.w && solid[cx as usize] {
+                    start.get_or_insert(cx);
+                } else if let Some(st) = start.take()
+                    && let Some(piece) = tight_blob(clean, b.x + st, b.y, b.x + cx, b.y + b.h)
+                {
+                    unglued.push(piece);
+                }
+            }
+        } else {
+            unglued.push(b);
+        }
+    }
+    // tall blobs: cut between the staff lines
+    let mut pieces = vec![];
+    for b in unglued {
+        if 1.3 * s <= b.h as f64 && (b.h as f64) < n_lines * s && (b.w as f64) < 1.2 * s {
+            let mut cuts = vec![b.y];
+            for pair in lines.windows(2) {
+                let mid = (pair[0] + pair[1]) / 2.0;
+                if (b.y as f64) < mid && mid < (b.y + b.h) as f64 {
+                    cuts.push(mid as i64);
+                }
+            }
+            cuts.push(b.y + b.h);
+            for c in cuts.windows(2) {
+                if let Some(piece) = tight_blob(clean, b.x, c[0], b.x + b.w, c[1]) {
+                    pieces.push(piece);
+                }
+            }
+        } else {
+            pieces.push(b);
+        }
+    }
+    // size and position filters
+    let (top, bot) = (lines[0] - 0.5 * s, lines[lines.len() - 1] + 0.5 * s);
+    let comps: Vec<(Blob, f64, f64)> = pieces
+        .into_iter()
+        .filter_map(|b| {
+            let (cx, cy) = (b.x as f64 + b.w as f64 / 2.0, b.y as f64 + b.h as f64 / 2.0);
+            let (w, h) = (b.w as f64, b.h as f64);
+            let ok = top < cy
+                && cy < bot
+                && cx > x_range.0
+                && cx < x_range.1
+                && b.area >= 15
+                && 0.18 * s < w
+                && w < 1.2 * s // thinner = stem fragment
+                && 0.45 * s < h
+                && h < 1.3 * s;
+            ok.then_some((b, cx, cy))
+        })
+        .collect();
+    let digit_h = if comps.is_empty() {
+        s * 0.8
+    } else {
+        cv::median(&comps.iter().map(|c| c.0.h as f64).collect::<Vec<_>>())
+    };
+    comps
+        .into_iter()
+        .filter_map(|(b, cx, cy)| {
+            let (w, h) = (b.w as f64, b.h as f64);
+            let kind = if h > 1.15 * digit_h && w < 0.4 * s {
+                GlyphKind::Paren // taller than digits and thin
+            } else if h < 1.15 * digit_h {
+                GlyphKind::Digit
+            } else {
+                return None; // time signature, clef letters
+            };
+            let string = nearest_line(lines, cy);
+            let bbox = Rect::new(b.x as i32, b.y as i32, b.w as i32, b.h as i32);
+            Some(Glyph {
+                bbox,
+                string,
+                feat: feature(gray, cx, cy, s),
+                crop: crop(gray, bbox, 4),
+                kind,
+                label: String::new(),
+            })
+        })
+        .collect()
+}
+
+/// 1-based index of the staff line nearest to `y` (first one on ties).
+fn nearest_line(lines: &[f64], y: f64) -> u8 {
+    let mut best = 0;
+    for (i, ly) in lines.iter().enumerate() {
+        if (y - ly).abs() < (y - lines[best]).abs() {
+            best = i;
+        }
+    }
+    best as u8 + 1
+}
+
+/// `gray[y-pad : y+h+pad, x-pad : x+w+pad]` (start clipped at 0).
+pub fn crop(gray: &Gray, b: Rect, pad: i32) -> Gray {
+    let (x, y, w, h) = (b.x as i64, b.y as i64, b.w as i64, b.h as i64);
+    let pad = pad as i64;
+    gray.py_crop(0.max(x - pad), 0.max(y - pad), x + w + pad, y + h + pad)
+}
+
+/// Fixed-scale window around a glyph centre (keeps the aspect: '1' stays narrow),
+/// resized to FEAT_W x FEAT_H, ink = high, background removed, L2-normalised.
+pub fn feature(gray: &Gray, cx: f64, cy: f64, s: f64) -> Vec<f32> {
+    let (hw, hh) = ((0.45 * s) as i64, (0.55 * s) as i64);
+    let (x0, y0) = (cx as i64 - hw, cy as i64 - hh);
+    // replicated border (the window may stick out of the strip)
+    let mut win = Img::<f32>::new((2 * hw) as usize, (2 * hh) as usize, 1);
+    for y in 0..2 * hh {
+        for x in 0..2 * hw {
+            let v = cv::at_replicate(gray, x0 + x, y0 + y);
+            win.set(x as usize, y as usize, 0, v as f32);
+        }
+    }
+    let win = cv::resize_area_up_f32(&win, FEAT_W, FEAT_H);
+    let mut v: Vec<f32> = win.data.iter().map(|p| 255.0 - p).collect();
+    let mut sorted = v.clone();
+    sorted.sort_by(f32::total_cmp);
+    let n = sorted.len();
+    let med = if n % 2 == 1 {
+        sorted[n / 2]
+    } else {
+        (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+    };
+    for p in &mut v {
+        *p = (*p - med).max(0.0); // remove background (white or highlight yellow)
+    }
+    let norm = v.iter().map(|p| p * p).sum::<f32>().sqrt();
+    if norm > 0.0 {
+        v.iter_mut().for_each(|p| *p /= norm);
+    }
+    v
+}
+
+/// OCR of a small crop: upscale (cubic), Otsu binarisation, white margin.
+pub fn ocr_crop(ocr: &dyn Ocr, crop: &Gray, whitelist: &str, psm: Psm, scale: f64) -> String {
+    let big = cv::resize_cubic_u8(crop, scale);
+    let bin = cv::threshold_otsu(&big);
+    let padded = cv::pad_constant(&bin, 30, 255);
+    ocr.read(&padded, psm, whitelist)
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("no confidently recognised digits")]
+pub struct NoSeeds;
+
+/// OCR reads of a digit glyph in the two modes (single character, single word).
+pub fn seed_reads(g: &Glyph, ocr: &dyn Ocr) -> (String, String) {
+    const DIGITS: &str = "0123456789";
+    (
+        ocr_crop(ocr, &g.crop, DIGITS, Psm::Char, 3.0),
+        ocr_crop(ocr, &g.crop, DIGITS, Psm::Word, 3.0),
+    )
+}
+
+/// Seed (template) indices: glyphs whose two OCR reads agree on a single character.
+pub fn seeds(reads: &[(String, String)]) -> Vec<usize> {
+    (0..reads.len())
+        .filter(|&k| reads[k].0 == reads[k].1 && reads[k].0.chars().count() == 1)
+        .collect()
+}
+
+/// Similarity-weighted vote of the 5 most similar seeds (cosine similarity, features
+/// are L2-normalised). "" when even the best match is below `min_sim`.
+pub fn knn_label(
+    feat: &[f32],
+    seed_feats: &[&[f32]],
+    seed_labels: &[&str],
+    min_sim: f32,
+) -> String {
+    let mut sims: Vec<(f32, usize)> = seed_feats
+        .iter()
+        .enumerate()
+        .map(|(k, sf)| {
+            let dot: f64 = feat
+                .iter()
+                .zip(sf.iter())
+                .map(|(a, b)| *a as f64 * *b as f64)
+                .sum();
+            (dot as f32, k)
+        })
+        .collect();
+    sims.sort_by(|a, b| b.0.total_cmp(&a.0)); // stable: ties keep seed order
+    if sims.first().is_none_or(|s| s.0 < min_sim) {
+        return String::new();
+    }
+    // first seen wins ties, like Counter.most_common
+    let mut votes: Vec<(&str, f32)> = vec![];
+    for &(sim, k) in sims.iter().take(5) {
+        if sim >= min_sim {
+            match votes.iter_mut().find(|v| v.0 == seed_labels[k]) {
+                Some(v) => v.1 += sim,
+                None => votes.push((seed_labels[k], sim)),
+            }
+        }
+    }
+    let mut best = votes[0];
+    for &v in &votes[1..] {
+        if v.1 > best.1 {
+            best = v;
+        }
+    }
+    best.0.to_string()
+}
+
+/// Label digit glyphs in place (kNN over self-labelled seeds) and parentheses by
+/// shape. Unrecognised glyphs get the label "".
+pub fn classify_glyphs(
+    glyphs: &mut [&mut Glyph],
+    ocr: &dyn Ocr,
+    min_sim: f32,
+) -> Result<(), NoSeeds> {
+    let digit_idx: Vec<usize> = (0..glyphs.len())
+        .filter(|&i| glyphs[i].kind == GlyphKind::Digit)
+        .collect();
+    let reads: Vec<(String, String)> = digit_idx
+        .par_iter()
+        .map(|&i| seed_reads(glyphs[i], ocr))
+        .collect();
+    let seeds = seeds(&reads);
+    if seeds.is_empty() {
+        return Err(NoSeeds);
+    }
+    let seed_feats: Vec<&[f32]> = seeds
+        .iter()
+        .map(|&k| glyphs[digit_idx[k]].feat.as_slice())
+        .collect();
+    let seed_labels: Vec<&str> = seeds.iter().map(|&k| reads[k].0.as_str()).collect();
+    let labels: Vec<String> = digit_idx
+        .par_iter()
+        .map(|&i| knn_label(&glyphs[i].feat, &seed_feats, &seed_labels, min_sim))
+        .collect();
+    for (&i, label) in digit_idx.iter().zip(labels) {
+        glyphs[i].label = label;
+    }
+    for g in glyphs.iter_mut().filter(|g| g.kind == GlyphKind::Paren) {
+        // which half of the centred window holds more ink tells "(" from ")"
+        let (mut left, mut right) = (0f32, 0f32);
+        for (i, v) in g.feat.iter().enumerate() {
+            if i % FEAT_W < FEAT_W / 2 {
+                left += v;
+            } else {
+                right += v;
+            }
+        }
+        g.label = if left < right { "(" } else { ")" }.into();
+    }
+    Ok(())
+}

@@ -1,0 +1,23 @@
+//! video-to-tab core: a YouTube guitar tutorial with an on-screen tab -> tab text ->
+//! Typst/PDF.
+//!
+//! Every stage is a function over plain data:
+//! `download -> extract_pages -> read_strips -> merge_bars -> format_tab -> to_typst -> compile`.
+
+pub mod bars;
+pub mod cv;
+pub mod download;
+pub mod draw;
+pub mod events;
+pub mod geometry;
+pub mod glyphs;
+pub mod image;
+pub mod ink;
+pub mod model;
+pub mod ocr;
+pub mod pages;
+pub mod pipeline;
+pub mod strip;
+pub mod tabtext;
+pub mod typst;
+pub mod video;

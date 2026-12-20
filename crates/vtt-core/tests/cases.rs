@@ -1,0 +1,269 @@
+//! End-to-end checks on `tests/cases/*` (language-neutral test data, see
+//! `tests/cases/README.md`); every case/check pair is its own test.
+
+use libtest_mimic::{Arguments, Failed, Trial};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use vtt_core::ocr::Ocr;
+use vtt_core::{bars, image, ocr, pages, tabtext, typst};
+
+#[derive(Debug, Deserialize)]
+#[allow(dead_code)]
+struct CaseData {
+    url: String,
+    title: String,
+    uploader: String,
+    time_tolerance: f64,
+    pages: Vec<(f64, f64, String)>,
+    known_chord_errors: Option<String>,
+    /// Section label of each strip, when the strips (from the full video) and the clip's
+    /// pages don't line up one to one.
+    strip_labels: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone)]
+struct Case {
+    dir: PathBuf,
+}
+
+impl Case {
+    fn name(&self) -> String {
+        self.dir.file_name().unwrap().to_string_lossy().into_owned()
+    }
+    fn data(&self) -> CaseData {
+        serde_json::from_str(&std::fs::read_to_string(self.dir.join("case.json")).unwrap()).unwrap()
+    }
+    fn read(&self, file: &str) -> String {
+        std::fs::read_to_string(self.dir.join(file)).unwrap()
+    }
+}
+
+fn cases() -> Vec<Case> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cases");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.join("case.json").exists())
+        .collect();
+    dirs.sort();
+    dirs.into_iter().map(|dir| Case { dir }).collect()
+}
+
+fn check(cond: bool, msg: impl FnOnce() -> String) -> Result<(), Failed> {
+    if cond { Ok(()) } else { Err(msg().into()) }
+}
+
+/// Page detection on the small offline clip: same pages (times within tolerance, labels).
+fn pages_found(case: &Case) -> Result<(), Failed> {
+    let data = case.data();
+    let dir = tempdir(&format!("pages-{}", case.name()));
+    let got = pages::extract_pages(
+        &case.dir.join("video.mp4"),
+        &dir,
+        &pages::Options::default(),
+        engine().as_ref(),
+        &mut |_| {},
+        &mut |_| {},
+    )?;
+    let got: Vec<(f64, f64, String)> = got.into_iter().map(|p| (p.start, p.end, p.label)).collect();
+    let tol = data.time_tolerance;
+    check(got.len() == data.pages.len(), || {
+        format!(
+            "{} pages, expected {}: {got:?}",
+            got.len(),
+            data.pages.len()
+        )
+    })?;
+    for (g, e) in got.iter().zip(&data.pages) {
+        let ok = (g.0 - e.0).abs() <= tol && (g.1 - e.1).abs() <= tol && g.2 == e.2;
+        check(ok, || format!("got {g:?}, expected {e:?}"))?;
+    }
+    Ok(())
+}
+
+/// `tab.txt` parses and prints back identically.
+fn tabtext_round_trip(case: &Case) -> Result<(), Failed> {
+    let text = case.read("tab.txt");
+    let tab = tabtext::parse(&text).map_err(|e| e.to_string())?;
+    let printed = tab.to_string();
+    check(printed == text, || diff(&text, &printed))
+}
+
+/// `song.typ` generated from `tab.txt` is identical; it compiles to a PDF.
+fn typst_source(case: &Case) -> Result<(), Failed> {
+    let data = case.data();
+    let (title, music, arranged) = typst::song_meta(&data.title, &data.uploader);
+    let typ = typst::to_typst(&case.read("tab.txt"), &title, &music, &arranged);
+    let expected = case.read("song.typ");
+    check(typ == expected, || diff(&expected, &typ))?;
+    let dir = tempdir(&format!("typst-{}", case.name()));
+    let path = dir.join("song.typ");
+    std::fs::write(&path, &typ)?;
+    let pdf = typst::compile_pdf(&path)?;
+    check(std::fs::read(&pdf)?.starts_with(b"%PDF"), || {
+        "not a PDF".into()
+    })
+}
+
+fn tempdir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("vtt-tests-{}", std::process::id()))
+        .join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The OCR engine, shared by all tests (dropped before exit, see `main`).
+static OCR: Mutex<Option<Arc<dyn Ocr>>> = Mutex::new(None);
+
+fn engine() -> Arc<dyn Ocr> {
+    OCR.lock()
+        .unwrap()
+        .get_or_insert_with(|| Arc::from(ocr::default_engine().expect("OCR engine")))
+        .clone()
+}
+
+/// Known differences with the expected outputs that come from the tesseract version:
+/// (check, case, reason). Such checks still run but don't fail; see docs/rust-status.md.
+fn known_difference(check: &str, case: &str) -> Option<String> {
+    let tess = ocr::tesseract::version();
+    // The expected outputs were made with tesseract 5.5.4 (the build bundled with the
+    // former Python tool) and 5.5.5; other versions read a few glyphs/labels
+    // differently. Checks that depend on OCR are strict only with these two.
+    if tess == "5.5.4" {
+        return None;
+    }
+    if tess != "5.5.5" && matches!(check, "ocr_notes" | "ocr_chords" | "pages") {
+        return Some(format!(
+            "tesseract {tess}: expected outputs were checked with 5.5.4/5.5.5 only"
+        ));
+    }
+    let reason = match (check, case) {
+        ("ocr_notes" | "ocr_chords", "TFFwfZXMnS0") => {
+            "3 notes seeded differently (bars 7, 62, 101; bar 62 is actually right with it)"
+        }
+        ("pages", "D4JwjgR0MZk") => {
+            "page 12 label read as \"Reff\" (what the video shows) instead of \"Bridge\""
+        }
+        _ => return None,
+    };
+    Some(format!(
+        "tesseract {tess} (expected outputs: 5.5.4): {reason}"
+    ))
+}
+
+type Shared = Arc<OnceLock<Result<String, String>>>;
+static OCR_TEXT: LazyLock<Mutex<HashMap<String, Shared>>> = LazyLock::new(Default::default);
+
+/// The tab text read from the case's strips (computed once, shared by the OCR tests).
+fn ocr_text(case: &Case) -> Result<String, Failed> {
+    let cell = OCR_TEXT
+        .lock()
+        .unwrap()
+        .entry(case.name())
+        .or_default()
+        .clone();
+    cell.get_or_init(|| {
+        let mut strips: Vec<PathBuf> = std::fs::read_dir(case.dir.join("strips"))
+            .map_err(|e| e.to_string())?
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "webp"))
+            .collect();
+        strips.sort();
+        let images = strips
+            .iter()
+            .map(|p| image::load_bgr(p))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut tabs = bars::read_strips(&images, engine().as_ref()).map_err(|e| e.to_string())?;
+        let (merged, _) = bars::merge_bars(&mut tabs);
+        let data = case.data();
+        let labels: Vec<String> = data
+            .strip_labels
+            .unwrap_or_else(|| data.pages.into_iter().map(|p| p.2).collect());
+        Ok(bars::format_tab(&merged, &tabs, &labels).to_string())
+    })
+    .clone()
+    .map_err(Failed::from)
+}
+
+fn without_chords(text: &str) -> String {
+    regex::Regex::new(r"@\S+ ")
+        .unwrap()
+        .replace_all(text, "")
+        .into_owned()
+}
+
+/// Notes, bars, repeats, sections.
+fn ocr_notes(case: &Case) -> Result<(), Failed> {
+    let (got, want) = (
+        without_chords(&ocr_text(case)?),
+        without_chords(&case.read("tab.txt")),
+    );
+    check(got == want, || diff(&want, &got))
+}
+
+/// Everything, chord names included (an expected failure where `case.json` says so).
+fn ocr_chords(case: &Case) -> Result<(), Failed> {
+    let (got, want) = (ocr_text(case)?, case.read("tab.txt"));
+    let ok = got == want;
+    match case.data().known_chord_errors {
+        Some(reason) => check(!ok, || format!("expected failure ({reason}) passed")),
+        None => check(ok, || diff(&want, &got)),
+    }
+}
+
+/// First differing line, for readable failures.
+fn diff(expected: &str, got: &str) -> String {
+    for (i, (e, g)) in expected.lines().zip(got.lines()).enumerate() {
+        if e != g {
+            return format!("line {}:\n  expected: {e}\n       got: {g}", i + 1);
+        }
+    }
+    format!(
+        "{} lines expected, {} got",
+        expected.lines().count(),
+        got.lines().count()
+    )
+}
+
+fn main() {
+    let args = Arguments::from_args();
+    let mut trials = vec![];
+    type Check = fn(&Case) -> Result<(), Failed>;
+    let checks: [(&str, Check); 5] = [
+        ("pages", pages_found),
+        ("tabtext", tabtext_round_trip),
+        ("typst", typst_source),
+        ("ocr_notes", ocr_notes),
+        ("ocr_chords", ocr_chords),
+    ];
+    for case in cases() {
+        for (check, f) in checks {
+            let c = case.clone();
+            let name = format!("{check}::{}", case.name());
+            let trial = match known_difference(check, &case.name()) {
+                None => Trial::test(name, move || f(&c)),
+                Some(reason) => Trial::test(name, move || {
+                    if let Err(e) = f(&c) {
+                        eprintln!(
+                            "known difference ({reason}):\n{}",
+                            e.message().unwrap_or("")
+                        );
+                    }
+                    Ok(())
+                })
+                .with_kind("known difference"),
+            };
+            trials.push(trial);
+        }
+    }
+    let conclusion = libtest_mimic::run(&args, trials);
+    OCR.lock().unwrap().take(); // shut tesseract down before its static destructors run
+    let _ = std::fs::remove_dir_all(
+        std::env::temp_dir().join(format!("vtt-tests-{}", std::process::id())),
+    );
+    conclusion.exit();
+}

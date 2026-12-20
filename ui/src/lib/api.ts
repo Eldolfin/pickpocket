@@ -1,4 +1,4 @@
-// Typed client for the Python server (src/video_to_tab/server.py).
+// Typed client for the server (crates/vtt-server/src/lib.rs).
 
 export type Song = {
   id: string

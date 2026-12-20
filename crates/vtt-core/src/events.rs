@@ -1,0 +1,94 @@
+//! Progress events emitted by the pipeline; the CLI and the web UI subscribe to the
+//! same stream. Serialised as JSON for the UI (server-sent events):
+//! `{"stage": "pages", "progress": 0.3, "page": {...}}`.
+
+use crate::model::Page;
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Stage {
+    Download,
+    Pages,
+    Ocr,
+    Pdf,
+}
+
+/// Song metadata (`meta.json`).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, serde::Deserialize)]
+pub struct SongMeta {
+    pub id: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub video_title: String,
+    #[serde(default)]
+    pub uploader: String,
+    #[serde(default)]
+    pub duration: f64,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub music: String,
+    #[serde(default)]
+    pub arranged: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warnings: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Option<String>>,
+}
+
+/// What happened, besides progress.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Detail {
+    /// Plain progress.
+    None {},
+    /// Download done.
+    Meta { meta: Box<SongMeta> },
+    /// A tab page was found.
+    Page { page: PageFound },
+    /// Page detection done.
+    Pages { count: usize, warnings: Vec<String> },
+    /// OCR done.
+    Bars { bars: usize },
+    /// PDF done (or failed).
+    Pdf { error: Option<String> },
+}
+
+/// A page as sent to the UI: its fields plus `image`, the strip path relative to the
+/// song directory.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PageFound {
+    #[serde(flatten)]
+    pub page: Page,
+    pub image: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Event {
+    pub stage: Stage,
+    pub progress: f64,
+    #[serde(flatten)]
+    pub detail: Detail,
+}
+
+impl Event {
+    pub fn progress(stage: Stage, progress: f64) -> Self {
+        Self {
+            stage,
+            progress,
+            detail: Detail::None {},
+        }
+    }
+
+    pub fn done(stage: Stage, detail: Detail) -> Self {
+        Self {
+            stage,
+            progress: 1.0,
+            detail,
+        }
+    }
+}
