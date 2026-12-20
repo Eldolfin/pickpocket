@@ -461,7 +461,7 @@ async fn restore_version(
     UrlPath((id, version)): UrlPath<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let d = s.song_dir(&id)?;
-    if s.running(&id) {
+    if s.song_status(&id, Status::Running) {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "The video is being processed, try again when it's done".into(),
