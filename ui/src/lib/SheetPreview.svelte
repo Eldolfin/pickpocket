@@ -6,7 +6,7 @@
 </script>
 
 {#if pages.length === 0}
-  <div class="glass grid place-items-center gap-2 py-20 text-stone-500"><FileText size={26} /> No sheet yet.</div>
+  <div class="panel grid place-items-center gap-3 py-20 text-sm text-fg-3"><FileText size={24} /> No sheet yet</div>
 {:else}
   <div class="space-y-6 {compact ? '' : 'mx-auto max-w-4xl'}">
     {#each pages as p, i (p)}
@@ -14,9 +14,9 @@
         <img
           src={file(song, p, version)}
           alt={`Sheet page ${i + 1}`}
-          class="w-full rounded-md bg-white shadow-2xl shadow-black/60 ring-1 ring-black/5"
+          class="w-full rounded-md bg-white shadow-[0_8px_24px_rgb(0_0_0/0.35)]"
         />
-        <span class="absolute right-3 bottom-2 text-[10px] text-stone-400">{i + 1} / {pages.length}</span>
+        <span class="absolute right-3 bottom-2 font-mono text-xs text-[#7b7266] tabular-nums">{i + 1} / {pages.length}</span>
       </div>
     {/each}
   </div>
