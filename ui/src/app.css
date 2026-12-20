@@ -6,6 +6,56 @@
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
   --color-ink: #0c0a09;
+  /* always-white surfaces (sheet pages, text on solid badges), unaffected by the theme */
+  --color-paper: #fff;
+}
+
+/*
+ * Light theme.
+ *
+ * The components are written dark-first (stone text, white/x overlays, light accent shades).
+ * Rather than doubling every class with a `dark:` variant, the light theme remaps the palette
+ * tokens those classes resolve to, so the same markup works in both themes:
+ *   - stone-100..900 is mirrored (stone-200 text becomes stone-800, ...); stone-950 stays dark
+ *     because it is only used as text on the amber/rose accents;
+ *   - `white` becomes a dark tint, so `bg-white/5` / `border-white/10` overlays stay subtle on
+ *     a light page (use `paper` for things that must stay white);
+ *   - the pale accent shades used for text (200/300) map to their dark counterparts (800/700).
+ * `html.dark` is set by index.html / src/lib/theme.svelte.ts (system preference + toggle).
+ */
+@layer base {
+  :root {
+    --glass: rgb(255 255 255 / 0.04);
+    --scrollbar: rgb(255 255 255 / 0.15);
+    color-scheme: dark;
+  }
+  html:not(.dark) {
+    color-scheme: light;
+    --glass: rgb(255 255 255 / 0.7);
+    --scrollbar: rgb(0 0 0 / 0.2);
+
+    --color-ink: oklch(97.5% 0.004 75);
+    --color-white: oklch(21.6% 0.006 56.043);
+
+    --color-stone-100: oklch(21.6% 0.006 56.043);
+    --color-stone-200: oklch(26.8% 0.007 34.298);
+    --color-stone-300: oklch(37.4% 0.01 67.558);
+    --color-stone-400: oklch(44.4% 0.011 73.639);
+    --color-stone-500: oklch(55.3% 0.013 58.071);
+    --color-stone-600: oklch(70.9% 0.01 56.259);
+    --color-stone-700: oklch(86.9% 0.005 56.366);
+    --color-stone-800: oklch(92.3% 0.003 48.717);
+    --color-stone-900: oklch(97% 0.001 106.424);
+
+    --color-amber-200: oklch(47.3% 0.137 46.201);
+    --color-amber-300: oklch(55.5% 0.163 48.998);
+    --color-rose-200: oklch(45.5% 0.188 13.697);
+    --color-rose-300: oklch(51.4% 0.222 16.935);
+    --color-emerald-200: oklch(43.2% 0.095 166.913);
+    --color-emerald-300: oklch(50.8% 0.118 165.612);
+    --color-sky-300: oklch(50% 0.134 242.749);
+    --color-fuchsia-300: oklch(51.8% 0.253 323.949);
+  }
 }
 
 html,
@@ -22,12 +72,13 @@ body {
 }
 
 @utility glass {
-  @apply rounded-2xl border border-white/10 bg-white/[0.04] backdrop-blur-xl;
+  @apply rounded-2xl border border-white/10 backdrop-blur-xl;
+  background-color: var(--glass);
 }
 
 @utility btn {
   @apply inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium transition
-    disabled:cursor-not-allowed disabled:opacity-40;
+    disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-11;
 }
 @utility btn-primary {
   @apply btn bg-gradient-to-r from-amber-400 to-rose-500 text-stone-950 shadow-lg shadow-rose-500/20
@@ -40,8 +91,8 @@ body {
   @apply bg-gradient-to-r from-amber-300 via-orange-400 to-rose-500 bg-clip-text text-transparent;
 }
 
-/* thin, dark scrollbars */
+/* thin scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgb(255 255 255 / 0.15) transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }

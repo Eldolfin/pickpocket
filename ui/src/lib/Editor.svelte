@@ -73,7 +73,7 @@
 <svelte:window onkeydown={keydown} />
 
 <div class="grid gap-4 lg:grid-cols-2">
-  <div class="glass flex h-[80vh] flex-col overflow-hidden">
+  <div class="glass flex h-[65dvh] flex-col overflow-hidden lg:h-[80vh]">
     <div class="flex items-center gap-3 border-b border-white/10 px-4 py-2 text-xs text-stone-400">
       <span class="font-medium text-stone-300">tab.txt</span>
       {#if status === 'rendering'}<span class="inline-flex items-center gap-1 text-amber-300"><Loader2 size={12} class="animate-spin" /> rendering</span>
@@ -81,7 +81,7 @@
       {:else if status === 'ok'}<span class="inline-flex items-center gap-1 text-emerald-300"><Check size={12} /> rendered</span>
       {:else if status === 'error'}<span class="inline-flex items-center gap-1 text-rose-300"><TriangleAlert size={12} /> error</span>{/if}
       <span class="ml-auto hidden sm:inline">⌘S to render now</span>
-      <button class="hover:text-stone-200" onclick={() => (help = !help)} aria-label="Syntax help"><CircleHelp size={15} /></button>
+      <button class="-m-1.5 p-1.5 hover:text-stone-200 pointer-coarse:-m-2.5 pointer-coarse:p-2.5 max-sm:ml-auto" onclick={() => (help = !help)} aria-label="Syntax help"><CircleHelp size={15} /></button>
     </div>
     {#if help}
       <div class="border-b border-white/10 bg-black/20 px-4 py-3 text-xs leading-relaxed text-stone-400">
@@ -94,7 +94,8 @@
         <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat
       </div>
     {/if}
-    <div class="relative flex-1 overflow-hidden font-mono text-[13px] leading-6">
+    <!-- 16px on phones: smaller inputs make iOS zoom in on focus -->
+    <div class="relative flex-1 overflow-hidden font-mono text-base leading-6 sm:text-[13px]">
       <pre bind:this={backdrop} aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden px-4 py-3 whitespace-pre text-stone-200">{@html highlight(text)}</pre>
       <textarea
         bind:this={area}
@@ -109,7 +110,7 @@
     {/if}
   </div>
 
-  <div class="h-[80vh] overflow-y-auto rounded-2xl pr-1 transition {status === 'rendering' ? 'opacity-60' : ''}">
+  <div class="overflow-y-auto rounded-2xl pr-1 lg:h-[80vh] transition {status === 'rendering' ? 'opacity-60' : ''}">
     <SheetPreview song={song.id} pages={preview} {version} compact />
   </div>
 </div>

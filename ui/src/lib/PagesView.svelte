@@ -29,10 +29,10 @@
         allowfullscreen
       ></iframe>
     </div>
-    <p class="mt-3 text-sm text-stone-500">Click a page to play the video from there and compare with the tab.</p>
-    <div class="mt-3 inline-flex rounded-xl border border-white/10 bg-white/5 p-1 text-sm">
-      <button class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition {!showRead ? 'bg-white/10 text-stone-100' : 'text-stone-500'}" onclick={() => (showRead = false)}><Image size={14} /> Video frame</button>
-      <button class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition {showRead ? 'bg-white/10 text-stone-100' : 'text-stone-500'}" onclick={() => (showRead = true)}><Eye size={14} /> What was read</button>
+    <p class="mt-3 text-sm text-stone-500">Tap a page to play the video from there and compare with the tab.</p>
+    <div class="mt-3 flex rounded-xl sm:inline-flex border border-white/10 bg-white/5 p-1 text-sm">
+      <button class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition pointer-coarse:py-2.5 sm:flex-none {!showRead ? 'bg-white/10 text-stone-100' : 'text-stone-500'}" onclick={() => (showRead = false)}><Image size={14} /> Video frame</button>
+      <button class="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 transition pointer-coarse:py-2.5 sm:flex-none {showRead ? 'bg-white/10 text-stone-100' : 'text-stone-500'}" onclick={() => (showRead = true)}><Eye size={14} /> What was read</button>
     </div>
   </div>
 
@@ -49,7 +49,7 @@
           <span>Page {p.index + 1}</span>
           <span class="inline-flex items-center gap-1 group-hover:text-amber-300"><Play size={12} /> {fmtTime(p.start)} – {fmtTime(p.end)}</span>
         </div>
-        <img src={file(song.id, showRead ? p.ocr : p.image)} alt={`page ${p.index + 1}`} class="w-full bg-white" loading="lazy" />
+        <img src={file(song.id, showRead ? p.ocr : p.image)} alt={`page ${p.index + 1}`} class="w-full bg-paper" loading="lazy" />
       </button>
     {/each}
   </div>

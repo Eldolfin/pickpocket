@@ -60,10 +60,10 @@
 {:else}
   <div in:fade={{ duration: 150 }}>
     <!-- header -->
-    <section class="glass relative overflow-hidden p-5">
+    <section class="glass relative overflow-hidden p-4 sm:p-5">
       <img src={song.thumbnail} alt="" class="absolute inset-0 size-full scale-110 object-cover opacity-15 blur-2xl" />
       <div class="relative flex flex-col gap-5 sm:flex-row sm:items-center">
-        <img src={song.thumbnail} alt="" class="w-40 rounded-xl shadow-lg shadow-black/50" />
+        <img src={song.thumbnail} alt="" class="w-32 rounded-xl shadow-lg shadow-black/50 sm:w-40" />
         <div class="min-w-0 flex-1">
           {#if editingMeta}
             <form class="grid gap-2" onsubmit={(e) => { e.preventDefault(); saveMeta() }}>
@@ -74,15 +74,15 @@
             </form>
           {:else}
             <button class="group text-left" onclick={() => (editingMeta = true)} title="Edit title and credits">
-              <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">{song.title} <Pencil size={16} class="inline opacity-0 transition group-hover:opacity-50" /></h1>
+              <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">{song.title} <Pencil size={16} class="inline opacity-40 transition pointer-fine:opacity-0 pointer-fine:group-hover:opacity-50" /></h1>
               <div class="mt-1 text-stone-400">{song.music}</div>
               <div class="mt-1 truncate text-xs text-stone-500">Arranged by {song.arranged}</div>
             </button>
           {/if}
         </div>
         <div class="flex flex-wrap gap-2 sm:flex-col sm:items-stretch">
-          <a class="btn-primary justify-center" href={`/api/songs/${id}/download`}><Download size={16} /> PDF</a>
-          <a class="btn-ghost justify-center" href={song.url} target="_blank" rel="noreferrer"><ExternalLink size={15} /> YouTube</a>
+          <a class="btn-primary flex-1 justify-center sm:flex-none" href={`/api/songs/${id}/download`}><Download size={16} /> PDF</a>
+          <a class="btn-ghost flex-1 justify-center sm:flex-none" href={song.url} target="_blank" rel="noreferrer"><ExternalLink size={15} /> YouTube</a>
         </div>
       </div>
     </section>
@@ -96,16 +96,18 @@
 
     <!-- tabs -->
     <nav class="mt-6 flex items-center gap-1 border-b border-white/10">
+      <div class="-mb-px flex min-w-0 flex-1 overflow-x-auto">
       {#each tabs as t}
         <button
-          class="-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm transition {tab === t.key ? 'border-amber-400 text-stone-100' : 'border-transparent text-stone-500 hover:text-stone-300'}"
+          class="inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-2.5 text-sm transition pointer-coarse:py-3 sm:px-4 {tab === t.key ? 'border-amber-400 text-stone-100' : 'border-transparent text-stone-500 hover:text-stone-300'}"
           onclick={() => go(`#/song/${id}/${t.key}`)}
         >
           <t.icon size={15} />{t.label}
         </button>
       {/each}
-      <div class="ml-auto flex gap-1 pb-1.5">
-        <button class="btn-ghost px-2.5 py-1.5 text-xs" onclick={rerun} title="Process the video again"><RotateCcw size={14} /> Re-run</button>
+      </div>
+      <div class="flex shrink-0 gap-1 pb-1.5">
+        <button class="btn-ghost px-2.5 py-1.5 text-xs" onclick={rerun} title="Process the video again" aria-label="Re-run"><RotateCcw size={14} /> <span class="hidden sm:inline">Re-run</span></button>
         <button class="btn-ghost px-2.5 py-1.5 text-xs hover:border-rose-500/40 hover:text-rose-300" onclick={remove} title="Delete"><Trash2 size={14} /></button>
       </div>
     </nav>

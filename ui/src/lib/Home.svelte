@@ -31,11 +31,11 @@
   ]
 </script>
 
-<section class="pt-10 pb-12 text-center sm:pt-16">
+<section class="pt-6 pb-10 text-center sm:pt-16 sm:pb-12">
   <div class="mx-auto mb-5 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-stone-400">
     <Sparkles size={13} class="text-amber-300" /> Guitar tutorial in, printable tab out
   </div>
-  <h1 class="mx-auto max-w-3xl text-4xl font-semibold tracking-tight text-balance sm:text-6xl">
+  <h1 class="mx-auto max-w-3xl text-3xl font-semibold tracking-tight text-balance sm:text-6xl">
     Turn a YouTube lesson into a <span class="gradient-text">clean tab sheet</span>
   </h1>
   <p class="mx-auto mt-4 max-w-xl text-stone-400 text-balance">
@@ -85,7 +85,7 @@
       >
         <div class="relative aspect-video overflow-hidden">
           <img src={s.thumbnail} alt="" class="size-full object-cover opacity-80 transition duration-500 group-hover:scale-105 group-hover:opacity-100" loading="lazy" />
-          <div class="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/20 to-transparent"></div>
+          <div class="absolute inset-0 bg-gradient-to-t from-ink via-ink/20 to-transparent"></div>
           <div class="absolute bottom-3 left-4 right-4">
             <div class="truncate text-lg font-semibold">{s.title}</div>
             <div class="truncate text-sm text-stone-400">{s.music || s.uploader}</div>
@@ -93,7 +93,7 @@
           {#if s.running}
             <span class="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-amber-400/90 px-2 py-0.5 text-xs font-medium text-stone-950"><Loader2 size={12} class="animate-spin" /> processing</span>
           {:else if s.status === 'error' || (s.warnings?.length ?? 0) > 0}
-            <span class="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-rose-500/90 px-2 py-0.5 text-xs font-medium text-white"><TriangleAlert size={12} /> check</span>
+            <span class="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-rose-500/90 px-2 py-0.5 text-xs font-medium text-paper"><TriangleAlert size={12} /> check</span>
           {/if}
         </div>
         <div class="flex items-center gap-4 px-4 py-3 text-xs text-stone-500">

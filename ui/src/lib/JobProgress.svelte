@@ -22,14 +22,14 @@
   })
 </script>
 
-<section class="glass relative mx-auto max-w-5xl overflow-hidden p-6" in:fly={{ y: 16 }}>
+<section class="glass relative mx-auto max-w-5xl overflow-hidden p-4 sm:p-6" in:fly={{ y: 16 }}>
   {#if finished || job.stage === 'error'}
-    <button class="absolute top-4 right-4 text-stone-500 hover:text-stone-200" onclick={dismissJob} aria-label="Dismiss"><X size={18} /></button>
+    <button class="absolute top-2 right-2 p-2 text-stone-500 hover:text-stone-200" onclick={dismissJob} aria-label="Dismiss"><X size={18} /></button>
   {/if}
 
-  <div class="flex items-center gap-4">
+  <div class="flex items-center gap-3 pr-8 sm:gap-4">
     {#if job.meta}
-      <img src={`https://i.ytimg.com/vi/${job.meta.id}/mqdefault.jpg`} alt="" class="h-14 rounded-lg" />
+      <img src={`https://i.ytimg.com/vi/${job.meta.id}/mqdefault.jpg`} alt="" class="h-12 shrink-0 rounded-lg sm:h-14" />
       <div class="min-w-0">
         <div class="truncate text-lg font-semibold">{job.meta.title}</div>
         <div class="truncate text-sm text-stone-400">{job.meta.music || job.meta.uploader} · {fmtTime(job.meta.duration)}</div>
@@ -69,7 +69,7 @@
   {#if job.pages.length && job.song}
     <div bind:this={strip} class="mt-5 flex gap-3 overflow-x-auto pb-2">
       {#each job.pages as p (p.index)}
-        <figure class="w-72 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-white" in:fly={{ x: 30, duration: 400 }}>
+        <figure class="w-60 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-paper sm:w-72" in:fly={{ x: 30, duration: 400 }}>
           <img src={file(job.song, p.image)} alt={`page ${p.index}`} class="w-full" />
           <figcaption class="flex justify-between bg-stone-900 px-2 py-1 text-[11px] text-stone-400">
             <span>{p.label || `page ${p.index + 1}`}</span><span>{fmtTime(p.start)}</span>
@@ -91,7 +91,7 @@
   {/if}
 
   {#if finished && job.song}
-    <div class="mt-6 flex items-center justify-between rounded-xl bg-emerald-400/10 p-4" in:fly={{ y: 8 }}>
+    <div class="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-400/10 p-4" in:fly={{ y: 8 }}>
       <div class="text-sm text-emerald-200">Done: {job.pages.length} pages, {job.bars} bars.</div>
       <button class="btn-primary" onclick={() => { go(`#/song/${job.song}`); dismissJob() }}><FileText size={16} /> Open the sheet</button>
     </div>

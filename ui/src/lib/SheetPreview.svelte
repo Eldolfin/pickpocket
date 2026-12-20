@@ -14,7 +14,7 @@
         <img
           src={file(song, p, version)}
           alt={`Sheet page ${i + 1}`}
-          class="w-full rounded-md bg-white shadow-2xl shadow-black/60 ring-1 ring-black/5"
+          class="w-full rounded-md bg-paper shadow-2xl shadow-black/60 ring-1 ring-black/5"
         />
         <span class="absolute right-3 bottom-2 text-[10px] text-stone-400">{i + 1} / {pages.length}</span>
       </div>
