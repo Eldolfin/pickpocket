@@ -14,7 +14,12 @@ compiled in-process with a vendored `fretwork` (no typst install, works offline)
 
 ## Web UI
 
-    video-to-tab serve          # opens http://localhost:8737   (-o work, --port, --no-browser)
+    video-to-tab serve          # opens http://localhost:8737   (-o work, --host, --port, --no-browser)
+
+Or with Docker (ffmpeg, tesseract, yt-dlp and deno included, see
+[`docs/docker.md`](docs/docker.md)):
+
+    docker run -p 8737:8737 -v ./work:/work ghcr.io/eldolfin/video-to-tab
 
 Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
