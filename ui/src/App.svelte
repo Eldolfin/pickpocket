@@ -1,14 +1,17 @@
 <script lang="ts">
-  import { Library } from 'lucide-svelte'
+  import { Activity, Library } from 'lucide-svelte'
+  import { onMount } from 'svelte'
+  import About from './lib/About.svelte'
   import Home from './lib/Home.svelte'
   import SongView from './lib/SongView.svelte'
-  import { onMount } from 'svelte'
-  import { go, job, queue, refreshQueue, route } from './lib/state.svelte'
+  import { go, job, queue, refreshHealth, refreshQueue, route, system } from './lib/state.svelte'
 
   const waiting = $derived(queue.jobs.filter((j) => j.status === 'queued').length)
 
-  // keep the queue fresh and follow whichever job is running, on every page
   onMount(() => {
+    // once at start, for the warning dot (the System page re-checks)
+    if (route.current.name !== 'about') refreshHealth()
+    // keep the queue fresh and follow whichever job is running, on every page
     refreshQueue()
     const t = setInterval(() => refreshQueue().catch(() => {}), 3000)
     return () => clearInterval(t)
@@ -33,6 +36,12 @@
         </button>
       {/if}
       <button class="btn-ghost" onclick={() => go('#/')}><Library size={16} class="text-fg-2" /> Library</button>
+      <button class="btn-ghost relative" onclick={() => go('#/about')} title="Dependencies and versions">
+        <Activity size={16} class="text-fg-2" /> System
+        {#if system.health?.status === 'degraded'}
+          <span class="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-negative" title="Something required is missing"></span>
+        {/if}
+      </button>
     </nav>
   </header>
 
@@ -41,6 +50,8 @@
       {#key route.current.id}
         <SongView id={route.current.id} tab={route.current.tab} page={route.current.page} />
       {/key}
+    {:else if route.current.name === 'about'}
+      <About />
     {:else}
       <Home />
     {/if}

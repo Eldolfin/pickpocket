@@ -2,6 +2,7 @@
   import { Archive, ArrowRight, Clock, FileMusic, Layers, ListPlus, Loader2, Search, Star, TriangleAlert, Upload, X } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { api, exportUrl, fmtTime, type Song } from './api'
+  import ChannelAvatar from './ChannelAvatar.svelte'
   import JobProgress from './JobProgress.svelte'
   import Queue from './Queue.svelte'
   import TabSample from './TabSample.svelte'
@@ -286,7 +287,12 @@
             <div class="mt-3 flex items-center gap-4 text-xs text-fg-3">
               <span class="inline-flex items-center gap-1.5"><Layers size={14} /><span><span class="font-mono tabular-nums">{s.pages}</span> pages</span></span>
               <span class="inline-flex items-center gap-1.5"><Clock size={14} /><span class="font-mono tabular-nums">{fmtTime(s.duration || 0)}</span></span>
-              <span class="ml-auto truncate">{s.uploader}</span>
+              {#if s.channel || s.uploader}
+                <span class="ml-auto inline-flex min-w-0 items-center gap-1.5" title={s.channel || s.uploader}>
+                  <ChannelAvatar src={s.avatar} name={s.channel || s.uploader} size={18} />
+                  <span class="truncate">{s.channel || s.uploader}</span>
+                </span>
+              {/if}
             </div>
             {#if s.tags?.length}
               <div class="mt-3 flex flex-wrap gap-1 text-xs text-fg-2">

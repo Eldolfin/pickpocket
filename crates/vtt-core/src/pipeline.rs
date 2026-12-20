@@ -4,10 +4,10 @@
 //! Outputs:
 //! `video.mp4`, `info.json`, `meta.json`, `frames/` + `pages.json` + `contact_sheet.jpg`
 //! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
-//! each strip), `ocr/bars.json` (bar numbers shown on each page), `tab.txt`,
-//! `timings.json` (when each bar is played), `song.typ`, `song.pdf`,
-//! `preview/page-N.svg`, and `history/` (versions of `tab.txt`, see
-//! [`crate::history`]).
+//! each strip), `ocr/bars.json` (bar numbers shown on each page), `tab.txt` +
+//! `confidence.json` (per-note OCR confidence), `timings.json` (when each bar is
+//! played), `song.typ`, `song.pdf`, `preview/page-N.svg`, and `history/` (versions of
+//! `tab.txt`, see [`crate::history`]).
 
 use crate::bars::{self, Merged};
 use crate::download::{self, DownloadedVideo};
@@ -15,6 +15,7 @@ use crate::draw;
 use crate::errors;
 use crate::eta::{self, StageEta};
 use crate::events::{Detail, Event, PageFound, SongMeta, Stage};
+use crate::glyphs::UNCERTAIN_BELOW;
 use crate::history;
 use crate::image::{self, Bgr};
 use crate::model::Page;
@@ -79,6 +80,9 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
         url: format!("https://www.youtube.com/watch?v={}", video.id),
         video_title: video.title.clone(),
         uploader: video.uploader.clone(),
+        channel: video.channel.clone(),
+        channel_url: video.channel_url.clone(),
+        avatar: video.avatar.clone(),
         duration: video.duration,
         title,
         music,
@@ -229,7 +233,13 @@ pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<Strin
         serde_json::to_string_pretty(&page_bars)?,
     )?;
     let labels: Vec<String> = pages.iter().map(|p| p.label.clone()).collect();
-    let text = bars::format_tab(&merged, &tabs, &labels).to_string();
+    let tab = bars::format_tab(&merged, &tabs, &labels);
+    let confidence = bars::note_confidences(&merged, &tab);
+    std::fs::write(
+        out_dir.join("confidence.json"),
+        serde_json::to_string(&confidence)?,
+    )?;
+    let text = tab.to_string();
     std::fs::write(out_dir.join("tab.txt"), &text)?;
     let timings = timing::timings(pages, &tabs, &merged);
     std::fs::write(
@@ -320,7 +330,13 @@ pub fn debug_overlay(img: &Bgr, tab: &StripTab) -> Bgr {
                     y + th / 2 + 2,
                     [255, 255, 255],
                 );
-                draw::text(&mut panel, &txt, x0, y + th / 2, 18.0, [200, 0, 0]);
+                if nt.confidence < UNCERTAIN_BELOW {
+                    // uncertain read: orange and underlined, to check first
+                    draw::text(&mut panel, &txt, x0, y + th / 2, 18.0, [0, 120, 255]);
+                    draw::hline(&mut panel, y + th / 2 + 3, x0, x0 + tw, 2, [0, 120, 255]);
+                } else {
+                    draw::text(&mut panel, &txt, x0, y + th / 2, 18.0, [200, 0, 0]);
+                }
             }
         }
     }

@@ -47,6 +47,15 @@ pub fn version() -> String {
     unsafe { CStr::from_ptr(TessVersion()).to_string_lossy().into_owned() }
 }
 
+/// The tessdata directory, checked to hold usable `eng` data (what [`Tesseract::new`]
+/// needs).
+pub fn eng_data() -> Result<String, OcrError> {
+    let dir = tessdata()?;
+    let datapath = CString::new(dir.clone()).map_err(|e| OcrError::Tesseract(e.to_string()))?;
+    Engine::new(&datapath, Psm::Line, "")?;
+    Ok(dir)
+}
+
 /// An initialised engine (used by one thread at a time).
 struct Engine(*mut TessBaseAPI);
 

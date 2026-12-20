@@ -24,6 +24,8 @@
 //!   start): pipeline events (`{stage, progress, eta?, ...}`), then `{"stage": "done"}`,
 //!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`) or
 //!   `{"stage": "cancelled"}`
+//! - `GET /api/health`: status and versions of the external dependencies (ffmpeg,
+//!   ffprobe, yt-dlp, deno, tesseract + its English data), with install hints
 //!
 //! Errors are `{"detail": "..."}` with an HTTP status.
 
@@ -42,7 +44,7 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::watch;
-use vtt_core::{download, errors, history, ocr, pipeline, timing};
+use vtt_core::{download, errors, health, history, ocr, pipeline, timing};
 
 mod backup;
 
@@ -152,6 +154,8 @@ impl Job {
 
 struct AppState {
     work: PathBuf,
+    /// OCR engine name for jobs ("" = default).
+    ocr: String,
     /// Every job of this session, in submission order.
     jobs: Mutex<Vec<Arc<Job>>>,
     /// To the worker thread, which runs jobs one at a time (they're CPU heavy).
@@ -196,6 +200,7 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
     }
     let state = Arc::new(AppState {
         work,
+        ocr: ocr.to_string(),
         jobs: Mutex::default(),
         queue,
     });
@@ -222,6 +227,7 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .route("/api/jobs", get(list_jobs).post(start).delete(clear_jobs))
         .route("/api/jobs/{id}", delete(remove_job))
         .route("/api/jobs/{id}/events", get(events))
+        .route("/api/health", get(health_check))
         .fallback(static_file)
         .with_state(state))
 }
@@ -298,6 +304,7 @@ impl AppState {
     fn summary(&self, d: &Path) -> Value {
         let id = name(d);
         let mut meta = pipeline::load_meta(d);
+        fill_channel(d, &mut meta);
         if meta.added == 0 {
             meta.added = added_fallback(d);
         }
@@ -312,6 +319,30 @@ impl AppState {
         });
         merge(&mut v, extra);
         v
+    }
+}
+
+/// Channel fields missing from `meta.json` (songs made before they were recorded), from
+/// `info.json` when it has them, the uploader's name otherwise.
+fn fill_channel(d: &Path, meta: &mut vtt_core::events::SongMeta) {
+    if meta.channel.is_empty() || meta.avatar.is_empty() {
+        let info: Value = std::fs::read_to_string(d.join("info.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let field = |k: &str| info[k].as_str().unwrap_or_default().to_string();
+        for (have, k) in [
+            (&mut meta.channel, "channel"),
+            (&mut meta.channel_url, "channel_url"),
+            (&mut meta.avatar, "avatar"),
+        ] {
+            if have.is_empty() {
+                *have = field(k);
+            }
+        }
+    }
+    if meta.channel.is_empty() {
+        meta.channel = meta.uploader.clone();
     }
 }
 
@@ -370,6 +401,14 @@ fn read_timings(d: &Path) -> timing::Timings {
 
 fn read_text(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
+}
+
+/// A JSON file, `null` when missing or invalid.
+fn read_json(path: &Path) -> Value {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null)
 }
 
 /// SVG previews (relative to the song dir), in page order.
@@ -432,6 +471,7 @@ async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResul
         json!({
             "page_list": pages,
             "tab": read_text(&d.join("tab.txt")),
+            "confidence": read_json(&d.join("confidence.json")),
             "typst": read_text(&d.join("song.typ")),
             "preview": preview(&d),
             "timings": read_timings(&d).bars,
@@ -914,6 +954,17 @@ async fn events(
         }
     });
     Ok(Sse::new(stream))
+}
+
+// ---------------------------------------------------------------- health
+
+/// Always 200: the overall state is in `status` ("ok" / "degraded").
+async fn health_check(State(s): State<Shared>) -> ApiResult<Json<health::Health>> {
+    let ocr = s.ocr.clone();
+    let report = tokio::task::spawn_blocking(move || health::check(&ocr))
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(report))
 }
 
 // ---------------------------------------------------------------- front-end

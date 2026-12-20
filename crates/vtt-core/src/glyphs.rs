@@ -11,6 +11,10 @@
 //! font is uniform), then every glyph gets the similarity-weighted vote of its 5
 //! nearest templates (cosine similarity of fixed-scale appearance windows); a low
 //! similarity means junk (clef, line stubs) and leaves the glyph unlabelled.
+//!
+//! Each label comes with a confidence: the winning label's share of the vote, lowered
+//! when the glyph's own two OCR reads agree on another digit. Notes below
+//! [`UNCERTAIN_BELOW`] are the ones to check first.
 
 use crate::cv::{self, Component};
 use crate::image::{Gray, Img, Mask};
@@ -21,6 +25,9 @@ use rayon::prelude::*;
 /// Feature window size (width, height).
 pub const FEAT_W: usize = 20;
 pub const FEAT_H: usize = 26;
+
+/// Confidence below which a read is flagged as uncertain (to check first).
+pub const UNCERTAIN_BELOW: f32 = 0.7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlyphKind {
@@ -40,6 +47,8 @@ pub struct Glyph {
     pub kind: GlyphKind,
     /// Recognised character ("" = unrecognised).
     pub label: String,
+    /// How sure the classification is, 0..=1 (see [`knn_label`]).
+    pub confidence: f32,
 }
 
 /// A candidate blob: box and pixel count.
@@ -191,6 +200,7 @@ pub fn find_glyphs(
                 crop: crop(gray, bbox, 4),
                 kind,
                 label: String::new(),
+                confidence: 1.0,
             })
         })
         .collect()
@@ -276,13 +286,14 @@ pub fn seeds(reads: &[(String, String)]) -> Vec<usize> {
 }
 
 /// Similarity-weighted vote of the 5 most similar seeds (cosine similarity, features
-/// are L2-normalised). "" when even the best match is below `min_sim`.
+/// are L2-normalised). "" when even the best match is below `min_sim`. Also returns
+/// the confidence: the winner's share of the total vote weight (1 = unanimous).
 pub fn knn_label(
     feat: &[f32],
     seed_feats: &[&[f32]],
     seed_labels: &[&str],
     min_sim: f32,
-) -> String {
+) -> (String, f32) {
     let mut sims: Vec<(f32, usize)> = seed_feats
         .iter()
         .enumerate()
@@ -297,7 +308,7 @@ pub fn knn_label(
         .collect();
     sims.sort_by(|a, b| b.0.total_cmp(&a.0)); // stable: ties keep seed order
     if sims.first().is_none_or(|s| s.0 < min_sim) {
-        return String::new();
+        return (String::new(), 0.0);
     }
     // first seen wins ties, like Counter.most_common
     let mut votes: Vec<(&str, f32)> = vec![];
@@ -315,7 +326,9 @@ pub fn knn_label(
             best = v;
         }
     }
-    best.0.to_string()
+    let total: f32 = votes.iter().map(|v| v.1).sum();
+    let confidence = if total > 0.0 { best.1 / total } else { 0.0 };
+    (best.0.to_string(), confidence)
 }
 
 /// Label digit glyphs in place (kNN over self-labelled seeds) and parentheses by
@@ -341,11 +354,19 @@ pub fn classify_glyphs(
         .map(|&k| glyphs[digit_idx[k]].feat.as_slice())
         .collect();
     let seed_labels: Vec<&str> = seeds.iter().map(|&k| reads[k].0.as_str()).collect();
-    let labels: Vec<String> = digit_idx
+    let labels: Vec<(String, f32)> = digit_idx
         .par_iter()
         .map(|&i| knn_label(&glyphs[i].feat, &seed_feats, &seed_labels, min_sim))
         .collect();
-    for (&i, label) in digit_idx.iter().zip(labels) {
+    for ((&i, (label, confidence)), read) in digit_idx.iter().zip(labels).zip(&reads) {
+        // both OCR modes agree on another digit: the neighbours may well be wrong
+        let contradicted =
+            !label.is_empty() && read.0 == read.1 && read.0.chars().count() == 1 && read.0 != label;
+        glyphs[i].confidence = if contradicted {
+            confidence.min(0.5)
+        } else {
+            confidence
+        };
         glyphs[i].label = label;
     }
     for g in glyphs.iter_mut().filter(|g| g.kind == GlyphKind::Paren) {
@@ -361,4 +382,21 @@ pub fn classify_glyphs(
         g.label = if left < right { "(" } else { ")" }.into();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knn_confidence() {
+        let (a, b): (&[f32], &[f32]) = (&[1.0, 0.0], &[0.9, 0.435_89]);
+        let (label, conf) = knn_label(&[1.0, 0.0], &[a, a, b], &["1", "1", "7"], 0.75);
+        assert_eq!(label, "1");
+        assert!((conf - 2.0 / 2.9).abs() < 1e-3, "{conf}");
+        let (label, conf) = knn_label(&[1.0, 0.0], &[a, a], &["1", "1"], 0.75);
+        assert_eq!((label.as_str(), conf), ("1", 1.0));
+        let (label, conf) = knn_label(&[0.0, 1.0], &[a], &["1"], 0.75);
+        assert_eq!((label.as_str(), conf), ("", 0.0));
+    }
 }

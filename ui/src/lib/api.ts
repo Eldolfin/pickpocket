@@ -11,6 +11,9 @@ export type Song = {
   tuning?: string
   capo?: number
   uploader: string
+  channel: string
+  channel_url: string
+  avatar: string // channel avatar image URL, '' if unknown
   video_title: string
   duration: number
   status: 'processing' | 'done' | 'error'
@@ -35,6 +38,10 @@ export type Page = {
   ocr: string
   bars?: number[] // bar numbers shown on this page (missing for songs processed before)
 }
+
+/** OCR confidence of one note of tab.txt: bar number, event and note indices (0-based). */
+export type NoteConfidence = { bar: number; event: number; note: number; fret: number; string: number; confidence: number }
+export type Confidence = { threshold: number; notes: NoteConfidence[] }
 
 /** Sheet header fields, editable with the title/artist form. */
 export type SongMeta = {
@@ -61,7 +68,14 @@ export const TUNINGS = [
 /** One playing of a bar in the video (seconds). */
 export type BarTiming = { bar: number; start: number; end: number; page: number }
 
-export type SongDetail = Song & { page_list: Page[]; tab: string; typst: string; preview: string[]; timings: BarTiming[] }
+export type SongDetail = Song & {
+  page_list: Page[]
+  tab: string
+  typst: string
+  preview: string[]
+  timings: BarTiming[]
+  confidence: Confidence | null
+}
 
 export type VersionKind = 'ocr' | 'edit' | 'restore' | 'backup'
 export type Version = { id: string; time: number; kind: VersionKind; bars: number; current: boolean }
@@ -88,6 +102,19 @@ export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 
 export type QueuedJob = { job: string; song: string; url: string; title: string; status: JobStatus; error: string | null }
 
+export type Dependency = {
+  name: string
+  purpose: string
+  ok: boolean
+  required: boolean // otherwise optional or fetched on demand
+  version: string | null
+  path: string | null
+  detail: string | null
+  hint: string | null
+}
+
+export type Health = { status: 'ok' | 'degraded'; version: string; ocr: string; dependencies: Dependency[] }
+
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let detail = res.statusText
@@ -112,6 +139,7 @@ export const api = {
   jobs: () => fetch('/api/jobs').then(json<QueuedJob[]>),
   removeJob: (job: string) => fetch(`/api/jobs/${job}`, { method: 'DELETE' }).then(json<{}>),
   clearJobs: () => fetch('/api/jobs', { method: 'DELETE' }).then(json<{}>),
+  health: () => fetch('/api/health').then(json<Health>),
   saveLibrary: (id: string, lib: { favorite: boolean; tags: string[] }) =>
     put(`/api/songs/${id}/library`, lib).then(json<{ favorite: boolean; tags: string[] }>),
   history: (id: string) => fetch(`/api/songs/${id}/history`).then(json<Version[]>),
