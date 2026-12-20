@@ -27,7 +27,10 @@ export type Page = {
   ocr: string
 }
 
-export type SongDetail = Song & { page_list: Page[]; tab: string; typst: string; preview: string[] }
+/** One playing of a bar in the video (seconds). */
+export type BarTiming = { bar: number; start: number; end: number; page: number }
+
+export type SongDetail = Song & { page_list: Page[]; tab: string; typst: string; preview: string[]; timings: BarTiming[] }
 
 export type Stage = 'download' | 'pages' | 'ocr' | 'pdf'
 
