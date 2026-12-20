@@ -22,6 +22,11 @@ next to the YouTube player to compare. Video and bars are synced: click a bar (i
 bar list beside the sheet, or a `bar N:` label in the editor) to play the video from
 there, and the bar being played is highlighted. Songs are kept in `work/`.
 
+Every version of the tab text is kept in `work/<id>/history/` (the OCR output, saved
+edits, restores, and the current tab before a re-run overwrites it): the History tab
+lists them with a diff against the current tab or the previous version, and restores
+one.
+
 Backup: *Export* on a song or *Export all* on the home page downloads a zip of the
 song folders (`<id>/...`, without the video, which can be downloaded again); *Import*
 adds the songs of such a zip to the library (asking before replacing existing ones),
