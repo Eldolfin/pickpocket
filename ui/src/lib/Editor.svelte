@@ -5,8 +5,10 @@
   import { bracketMatching, foldGutter, foldKeymap } from '@codemirror/language'
   import { lintGutter, linter, lintKeymap } from '@codemirror/lint'
   import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
-  import { EditorState } from '@codemirror/state'
+  import { EditorState, RangeSetBuilder, StateEffect, StateField, type Text } from '@codemirror/state'
   import {
+    Decoration,
+    type DecorationSet,
     drawSelection,
     EditorView,
     highlightActiveLine,
@@ -17,10 +19,12 @@
   } from '@codemirror/view'
   import { onMount, untrack } from 'svelte'
   import { api, type SongDetail } from './api'
+  import { barAt, barStart, type YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
   import { chordCompletions, lintTab, tabFolding, tabHighlight, tabLanguage } from './tablang'
+  import VideoPlayer from './VideoPlayer.svelte'
 
-  let { song, onSaved }: { song: SongDetail; onSaved: () => void } = $props()
+  let { song, player, onSaved }: { song: SongDetail; player: YouTubePlayer; onSaved: () => void } = $props()
 
   // the editor owns the text from here on (the parent reloads `song` after each render)
   let text = $state(untrack(() => song.tab))
@@ -62,10 +66,54 @@
     }
   }
 
+  // video sync: the bar being played is highlighted, a click on a `bar N:` label plays it
+  const timings = $derived(song.timings ?? [])
+  const current = $derived(barAt(timings, player.time))
+  const BAR_LABEL = /^bar\s+(\d+):/
+  const setPlaying = StateEffect.define<number | null>()
+  const playingLine = Decoration.line({ class: 'cm-playing-bar' })
+  function playingDecorations(doc: Text, bar: number | null): DecorationSet {
+    const b = new RangeSetBuilder<Decoration>()
+    if (bar != null)
+      for (let i = 1; i <= doc.lines; i++) {
+        const line = doc.line(i)
+        const m = line.text.match(BAR_LABEL)
+        if (m && Number(m[1]) === bar) b.add(line.from, line.from, playingLine)
+      }
+    return b.finish()
+  }
+  const playing = StateField.define<{ bar: number | null; deco: DecorationSet }>({
+    create: () => ({ bar: null, deco: Decoration.none }),
+    update(value, tr) {
+      let bar = value.bar
+      for (const e of tr.effects) if (e.is(setPlaying)) bar = e.value
+      if (bar === value.bar && !tr.docChanged) return value
+      return { bar, deco: playingDecorations(tr.state.doc, bar) }
+    },
+    provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+  })
+  const seekOnLabel = EditorView.domEventHandlers({
+    click(e, view) {
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY })
+      if (pos == null || !view.state.selection.main.empty) return false
+      const line = view.state.doc.lineAt(pos)
+      const m = line.text.match(BAR_LABEL)
+      if (!m || pos - line.from > m[0].length) return false
+      const t = barStart(timings, Number(m[1]))
+      if (t != null) player.seek(t)
+      return false
+    },
+  })
+
   // CodeMirror, created once; it reports edits back into `text`
   let host: HTMLDivElement | undefined = $state()
+  let view: EditorView | undefined
+  $effect(() => {
+    const bar = current
+    view?.dispatch({ effects: setPlaying.of(bar) })
+  })
   onMount(() => {
-    const view = new EditorView({
+    view = new EditorView({
       parent: host!,
       state: EditorState.create({
         doc: text,
@@ -89,13 +137,19 @@
           keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap]),
           EditorView.contentAttributes.of({ spellcheck: 'false', 'aria-label': 'tab.txt' }),
           theme,
+          playing,
+          seekOnLabel,
           EditorView.updateListener.of((u) => {
             if (u.docChanged) text = u.state.doc.toString()
           }),
         ],
       }),
     })
-    return () => view.destroy()
+    view.dispatch({ effects: setPlaying.of(untrack(() => current)) })
+    return () => {
+      view?.destroy()
+      view = undefined
+    }
   })
 
   const theme = EditorView.theme(
@@ -108,6 +162,7 @@
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
         { backgroundColor: 'rgb(251 191 36 / 0.3)' },
       '.cm-activeLine': { backgroundColor: 'rgb(255 255 255 / 0.03)' },
+      '.cm-line.cm-playing-bar': { backgroundColor: 'rgb(251 191 36 / 0.18)', boxShadow: 'inset 3px 0 0 #fbbf24' },
       '.cm-selectionMatch': { backgroundColor: 'rgb(255 255 255 / 0.08)' },
       '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgb(125 211 252 / 0.2)', color: 'inherit' },
       '.cm-gutters': { backgroundColor: 'transparent', color: '#57534e', border: 'none' },
@@ -153,6 +208,7 @@
         <code class="text-stone-500">(7)/3</code> tied ·
         <code class="text-fuchsia-300">@Am</code> chord name ·
         <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat ·
+        click a <code>bar 12:</code> label to play the video from there ·
         type <code class="text-fuchsia-300">@</code> to complete chord names · fold sections in the gutter (⌘⌥[ / ⌘⌥])
       </div>
     {/if}
@@ -162,7 +218,10 @@
     {/if}
   </div>
 
-  <div class="h-[80vh] overflow-y-auto rounded-2xl pr-1 transition {status === 'rendering' ? 'opacity-60' : ''}">
-    <SheetPreview song={song.id} pages={preview} {version} compact />
+  <div class="flex h-[80vh] flex-col gap-4">
+    <div class="shrink-0"><VideoPlayer id={song.id} {player} /></div>
+    <div class="min-h-0 flex-1 overflow-y-auto rounded-2xl pr-1 transition {status === 'rendering' ? 'opacity-60' : ''}">
+      <SheetPreview song={song.id} pages={preview} {version} compact />
+    </div>
   </div>
 </div>
