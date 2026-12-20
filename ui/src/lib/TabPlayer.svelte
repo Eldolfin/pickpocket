@@ -75,7 +75,7 @@
   const chordAt = (bar: Bar, i: number) => bar.chords.find((c) => c.slot === i)?.name ?? ''
   const fretAt = (bar: Bar, i: number, string: number) => {
     const n = bar.slots[i].notes.find((n) => n.string === string)
-    return n ? (n.tied ? `(${n.fret})` : String(n.fret)) : ''
+    return n ? (n.tied ? `(${n.fret})` : String(n.fret)) + (n.technique ?? '') : ''
   }
 </script>
 

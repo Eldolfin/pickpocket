@@ -71,8 +71,8 @@
   })
 
   // ------------------------------------------------------------ dots
-  type Dot = { on: boolean; fret: number; open: boolean; tied: boolean; x: number }
-  const dots = $state<Dot[]>([1, 2, 3, 4, 5, 6].map(() => ({ on: false, fret: 0, open: false, tied: false, x: LEFT - 10 })))
+  type Dot = { on: boolean; fret: number; open: boolean; tied: boolean; x: number; glide: boolean }
+  const dots = $state<Dot[]>([1, 2, 3, 4, 5, 6].map(() => ({ on: false, fret: 0, open: false, tied: false, x: LEFT - 10, glide: false })))
   const rings: SVGCircleElement[] = []
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -91,12 +91,17 @@
       if (d.on !== !!n) d.on = !!n
       if (!n) continue
       const x = n.fret === 0 && c === 0 ? LEFT - 10 : middle(n.fret + c)
+      // reached by a slide: the dot slides along the string (set before it moves)
+      const glide = n.into === 's' || n.into === 'S'
+      if (d.glide !== glide) d.glide = glide
       if (d.x !== x) d.x = x
       if (d.fret !== n.fret) d.fret = n.fret
       if (d.open !== (n.fret === 0)) d.open = n.fret === 0
       if (d.tied !== n.tied) d.tied = n.tied
-      // a pluck: a ring fading out, on the compositor
-      if (!n.tied && !still)
+      // a pluck: a ring fading out, on the compositor (not for hammer-ons, pull-offs and
+      // legato slides: the string isn't picked again)
+      const picked = !n.tied && (!n.into || n.into === 'S')
+      if (picked && !still)
         rings[s - 1]?.animate(
           [
             { transform: 'scale(1)', opacity: 0.55 },
@@ -147,7 +152,7 @@
 
     <!-- the notes: one dot per string, moved along it -->
     {#each dots as d, i}
-      <g class={['dot', d.on && 'on', still && 'still']} style:transform="translate({d.x}px, {stringY(i + 1)}px)">
+      <g class={['dot', d.on && 'on', d.glide && 'glide', still && 'still']} style:transform="translate({d.x}px, {stringY(i + 1)}px)">
         <circle {@attach (el: SVGCircleElement) => void (rings[i] = el)} r="6" class="ring" opacity="0" />
         <circle r="6" class={[d.tied || d.open ? 'hollow' : 'fill', d.tied && 'tied']} />
         <text y="2.6" text-anchor="middle" class={d.tied || d.open ? 'num-hollow' : 'num'}>{d.fret}</text>
@@ -184,6 +189,11 @@
   }
   .dot.on {
     opacity: 1;
+  }
+  .dot.glide:not(.still) {
+    transition:
+      transform 220ms cubic-bezier(0.45, 0, 0.55, 1),
+      opacity 120ms var(--ease-out);
   }
   .dot.still {
     transition: none;

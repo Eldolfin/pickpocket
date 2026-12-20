@@ -4,6 +4,7 @@
 //   == Intro
 //   bar   1: |: @G 5/4 7/3 (3/6 0/2) 8/1
 //   bar   2: (7)/3 0/3 :|x2
+//   bar   3: 1/3s 4/3 5/2h 7/2 7/2p 5/2   (slide, hammer-on, pull-off)
 
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
 import { HighlightStyle, StreamLanguage, foldService, syntaxHighlighting } from '@codemirror/language'
@@ -13,12 +14,16 @@ import { tags } from '@lezer/highlight'
 
 // --- highlighting ------------------------------------------------------------------
 
-type TokState = { bar: boolean }
+type TokState = { bar: boolean; note: boolean }
 
 export const tabLanguage = StreamLanguage.define<TokState>({
   name: 'tab',
-  startState: () => ({ bar: false }),
+  startState: () => ({ bar: false, note: false }),
   token(stream, state) {
+    // a technique suffix right after a note: `1/3s`
+    const afterNote = state.note
+    state.note = false
+    if (afterNote && stream.match(/^[sShp](?=[\s)]|$)/)) return 'operator'
     if (stream.sol()) {
       state.bar = false
       if (stream.match(/^\s*==.*/)) return 'heading'
@@ -34,8 +39,14 @@ export const tabLanguage = StreamLanguage.define<TokState>({
     }
     if (stream.match('|:') || stream.match(/^:\|x\d*/)) return 'keyword'
     if (stream.match(/^@\S+/)) return 'atom'
-    if (stream.match(/^\(\d+\)\/\d+/)) return 'comment' // tied note
-    if (stream.match(/^\d+\/\d+/)) return 'number'
+    if (stream.match(/^\(\d+\)\/\d+/)) {
+      state.note = true
+      return 'comment' // tied note
+    }
+    if (stream.match(/^\d+\/\d+/)) {
+      state.note = true
+      return 'number'
+    }
     if (stream.match(/^[()]/)) return 'bracket'
     stream.match(/^[^\s()]+/) || stream.next()
     return 'invalid'
@@ -50,6 +61,7 @@ export const tabHighlight = syntaxHighlighting(
     { tag: tags.meta, color: 'var(--syntax-dim)' }, // dim, bar labels
     { tag: tags.keyword, color: 'var(--syntax-repeat)' }, // sky-300, repeats
     { tag: tags.atom, color: 'var(--syntax-chord)' }, // rose-300, chords
+    { tag: tags.operator, color: 'var(--syntax-technique)' }, // violet-300, slides, hammer-ons, pull-offs
     { tag: tags.comment, color: 'var(--color-fg-3)' }, // fg-3
     { tag: tags.number, color: 'var(--color-fg)' }, // fg
     { tag: tags.bracket, color: 'var(--color-fg-2)' }, // fg-2
@@ -117,14 +129,24 @@ function tokenize(content: string, offset: number): Token[] {
 }
 
 const UINT = /^\+?\d+$/
+const TECHNIQUES: Record<string, string> = { s: 'slide', S: 'shift slide', h: 'hammer-on', p: 'pull-off' }
+
+/** A note read by the lint, for the checks that look at the next note on the string. */
+type LintNote = { fret: number; string: number; technique: string; from: number; to: number }
 
 function noteProblem(s: string): { message: string; severity: 'error' | 'warning' } | null {
   const bad = { message: `bad note "${s}" (expected fret/string, e.g. 3/2)`, severity: 'error' as const }
   const slash = s.indexOf('/')
   if (slash < 0) return bad
   let fret = s.slice(0, slash)
-  const string = s.slice(slash + 1)
+  let string = s.slice(slash + 1)
   if (fret.startsWith('(') && fret.endsWith(')')) fret = fret.slice(1, -1)
+  const suffix = string.match(/^\+?\d+(\D.*)$/)?.[1]
+  if (suffix !== undefined) {
+    if (!Object.hasOwn(TECHNIQUES, suffix))
+      return { message: `unknown technique "${suffix}" (s: slide, S: shift slide, h: hammer-on, p: pull-off)`, severity: 'error' }
+    string = string.slice(0, -suffix.length)
+  }
   if (!UINT.test(fret) || !UINT.test(string)) return bad
   const st = Number(string)
   if (st < 1 || st > 6) return { message: `string ${st} doesn't exist (1 = high e … 6 = low E)`, severity: 'warning' }
@@ -133,7 +155,7 @@ function noteProblem(s: string): { message: string; severity: 'error' | 'warning
 }
 
 /** Diagnostics for a bar's content; returns the number of events (notes or groups). */
-function lintBar(content: string, offset: number, out: Diagnostic[]): number {
+function lintBar(content: string, offset: number, out: Diagnostic[], notes: LintNote[]): number {
   let events = 0
   let repeatStart = false
   let repeatEnd: Token | null = null
@@ -143,6 +165,10 @@ function lintBar(content: string, offset: number, out: Diagnostic[]): number {
     const p = noteProblem(s)
     // an empty note (double space in a group) marks the whole group
     if (p) out.push(s ? { from, to: from + s.length, ...p } : { from: within.from, to: within.to, ...p })
+    else {
+      const m = s.match(/^\(?\+?(\d+)\)?\/\+?(\d+)(\D?)$/)
+      if (m) notes.push({ fret: Number(m[1]), string: Number(m[2]), technique: m[3], from, to: from + s.length })
+    }
   }
   for (const t of tokenize(content, offset)) {
     const tok = t.text
@@ -191,6 +217,7 @@ function mode(values: number[]) {
 export function lintTab(doc: Text): Diagnostic[] {
   const out: Diagnostic[] = []
   const bars: { from: number; to: number; label: string; events: number }[] = []
+  const notes: LintNote[] = []
   for (let n = 1; n <= doc.lines; n++) {
     const line = doc.line(n)
     const text = line.text
@@ -212,9 +239,25 @@ export function lintTab(doc: Text): Diagnostic[] {
       continue
     }
     const before = out.length
-    const events = lintBar(text.slice(colon + 1), line.from + colon + 1, out)
+    const events = lintBar(text.slice(colon + 1), line.from + colon + 1, out, notes)
     if (!out.slice(before).some((d) => d.severity === 'error')) bars.push({ from: line.from + lead, to: line.from + colon + 1, label: `bar ${num}`, events })
   }
+
+  // a technique links a note to the next one on its string: check that one
+  const pending = new Map<number, LintNote>()
+  const warn = (n: LintNote, message: string) => out.push({ from: n.to - 1, to: n.to, severity: 'warning', message })
+  for (const n of notes) {
+    const from = pending.get(n.string)
+    if (from) {
+      const name = TECHNIQUES[from.technique]
+      if (from.fret === n.fret) warn(from, `${name} to the same fret (${n.fret})`)
+      else if (from.technique === 'h' && n.fret < from.fret) warn(from, `hammer-on down to fret ${n.fret}: a pull-off (p)?`)
+      else if (from.technique === 'p' && n.fret > from.fret) warn(from, `pull-off up to fret ${n.fret}: a hammer-on (h)?`)
+    }
+    if (n.technique) pending.set(n.string, n)
+    else pending.delete(n.string)
+  }
+  for (const n of pending.values()) warn(n, `${TECHNIQUES[n.technique]} to nothing: no later note on string ${n.string}`)
 
   // bars with far fewer or more notes than most bars of the song
   const usual = mode(bars.map((b) => b.events))
