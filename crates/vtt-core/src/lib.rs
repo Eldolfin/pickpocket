@@ -8,6 +8,8 @@ pub mod bars;
 pub mod cv;
 pub mod download;
 pub mod draw;
+pub mod errors;
+pub mod eta;
 pub mod events;
 pub mod geometry;
 pub mod glyphs;

@@ -1,6 +1,6 @@
 //! Progress events emitted by the pipeline; the CLI and the web UI subscribe to the
 //! same stream. Serialised as JSON for the UI (server-sent events):
-//! `{"stage": "pages", "progress": 0.3, "page": {...}}`.
+//! `{"stage": "pages", "progress": 0.3, "eta": 4.2, "page": {...}}`.
 
 use crate::model::Page;
 use serde::Serialize;
@@ -83,6 +83,9 @@ pub struct PageFound {
 pub struct Event {
     pub stage: Stage,
     pub progress: f64,
+    /// Estimated seconds left in this stage, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eta: Option<f64>,
     #[serde(flatten)]
     pub detail: Detail,
 }
@@ -92,6 +95,7 @@ impl Event {
         Self {
             stage,
             progress,
+            eta: None,
             detail: Detail::None {},
         }
     }
@@ -100,7 +104,14 @@ impl Event {
         Self {
             stage,
             progress: 1.0,
+            eta: None,
             detail,
         }
+    }
+
+    /// The same event with a remaining-time estimate.
+    pub fn with_eta(mut self, eta: Option<f64>) -> Self {
+        self.eta = eta;
+        self
     }
 }
