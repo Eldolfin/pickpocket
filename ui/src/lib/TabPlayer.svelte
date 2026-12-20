@@ -26,16 +26,38 @@
     return out
   })
 
-  // keep the playing bar in view inside the tab panel
+  // keep the playing bar in view inside the tab panel (only when the bar changes)
   let panel: HTMLDivElement | undefined = $state()
+  const barIndex = $derived(current?.bar)
   $effect(() => {
-    const bar = current?.bar
+    const bar = barIndex
     if (!panel || bar == null) return
     const el = panel.querySelector<HTMLElement>(`[data-bar="${bar}"]`)
     if (!el) return
     const top = el.offsetTop - panel.offsetTop
     if (top < panel.scrollTop || top + el.offsetHeight > panel.scrollTop + panel.clientHeight)
       panel.scrollTo({ top: Math.max(0, top - 40), behavior: 'smooth' })
+  })
+
+  // highlight the playing bar and slot by toggling classes on just those two elements: when
+  // every slot's markup depended on `current`, each note re-ran ~8 effects per slot of the tab
+  const BAR_ON = ['cur', 'bg-accent/8']
+  const SLOT_ON = ['cur', 'cur-slot', 'bg-accent/25', 'text-fg']
+  $effect(() => {
+    const slot = current
+    void sections // re-apply after the tab is redrawn
+    if (!panel || !slot) return
+    const barEl = panel.querySelector<HTMLElement>(`[data-bar="${slot.bar}"]`)
+    const i = score.bars[slot.bar]?.slots.indexOf(slot) ?? -1
+    const slotEl = barEl?.querySelector<HTMLElement>(`[data-slot="${i}"]`)
+    barEl?.classList.add(...BAR_ON)
+    slotEl?.classList.remove('text-fg-2')
+    slotEl?.classList.add(...SLOT_ON)
+    return () => {
+      barEl?.classList.remove(...BAR_ON)
+      slotEl?.classList.remove(...SLOT_ON)
+      slotEl?.classList.add('text-fg-2')
+    }
   })
 
   function keydown(e: KeyboardEvent) {
@@ -113,17 +135,18 @@
             {#each line as bar (bar.line)}
               <div
                 data-bar={bar.slots[0].bar}
-                class="flex border-l font-mono text-[11px] leading-4 transition-colors duration-150 ease-out {bar.repeatStart ? 'border-l-4 border-double border-fg-2' : 'border-fg/25'} {bar.repeatEnd ? 'border-r-4 border-r-fg-2' : ''} {curBar === bar ? 'cur bg-accent/8' : ''}"
+                class="flex border-l font-mono text-[11px] leading-4 transition-colors duration-150 ease-out {bar.repeatStart ? 'border-l-4 border-double border-fg-2' : 'border-fg/25'} {bar.repeatEnd ? 'border-r-4 border-r-fg-2' : ''}"
               >
                 {#each bar.slots as slot, i}
                   <button
-                    class="flex min-w-6 flex-col items-center rounded px-0.5 transition-colors duration-150 ease-out hover:bg-raised {current === slot ? 'cur bg-accent/25 text-fg' : 'text-fg-2'}"
+                    data-slot={i}
+                    class="flex min-w-6 flex-col items-center rounded px-0.5 text-fg-2 transition-colors duration-150 ease-out hover:bg-raised"
                     onclick={() => seekSlot(bar, i)}
                     title={`Bar ${bar.number}`}
                   >
                     <span class="h-4 font-sans text-[10px] whitespace-nowrap text-accent">{chordAt(bar, i)}</span>
                     {#each [1, 2, 3, 4, 5, 6] as s}
-                      <span class="staff w-full text-center"><span class={['px-0.5', current === slot && 'font-semibold', slot.notes.some((n) => n.string === s && n.tied) && 'text-fg-3']}>{fretAt(bar, i, s)}</span></span>
+                      <span class="staff w-full text-center"><span class={['px-0.5', slot.notes.some((n) => n.string === s && n.tied) && 'text-fg-3']}>{fretAt(bar, i, s)}</span></span>
                     {/each}
                   </button>
                 {/each}
@@ -153,7 +176,11 @@
     border-radius: 2px;
   }
   /* on highlighted bars/notes the mask would show as a patch: just let the line through */
-  .cur .staff > span:not(:empty) {
+  :global(.cur) .staff > span:not(:empty) {
     background: transparent;
+  }
+  /* the playing slot's frets (`cur-slot` is toggled from the script) */
+  :global(.cur-slot) .staff > span {
+    font-weight: var(--font-weight-semibold, 600);
   }
 </style>
