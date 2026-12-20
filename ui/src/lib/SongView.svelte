@@ -97,9 +97,9 @@
 {:else}
   <div in:fade={{ duration: 150 }}>
     <!-- header -->
-    <section class="panel p-5">
+    <section class="panel p-4 sm:p-5">
       <div class="flex flex-col gap-5 sm:flex-row sm:items-center">
-        <img src={song.thumbnail} alt="" class="w-40 rounded-lg" />
+        <img src={song.thumbnail} alt="" class="w-32 rounded-lg sm:w-40" />
         <div class="min-w-0 flex-1">
           {#if editingMeta}
             <form class="grid gap-2" onsubmit={(e) => { e.preventDefault(); saveMeta() }}>
@@ -120,7 +120,7 @@
             </form>
           {:else}
             <button class="group rounded-lg text-left" onclick={() => (editingMeta = true)} title="Edit title, credits and sheet header">
-              <h1 class="text-2xl font-medium sm:text-3xl">{song.title} <Pencil size={16} class="inline text-fg-3 opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100" /></h1>
+              <h1 class="text-2xl font-medium sm:text-3xl">{song.title} <Pencil size={16} class="inline text-fg-3 transition-opacity duration-150 ease-out pointer-fine:opacity-0 pointer-fine:group-hover:opacity-100" /></h1>
               <div class="mt-1 text-fg-2">{song.music}</div>
               <div class="mt-1 truncate text-sm text-fg-3">Arranged by {song.arranged}</div>
               <div class="mt-1 text-sm text-fg-3 tabular-nums">
@@ -158,8 +158,8 @@
           </div>
         </div>
         <div class="flex flex-wrap gap-2 sm:flex-col sm:items-stretch">
-          <a class="btn-primary justify-center" href={`/api/songs/${id}/download`}><Download size={16} /> PDF</a>
-          <a class="btn-ghost justify-center" href={song.url} target="_blank" rel="noreferrer"><ExternalLink size={16} class="text-fg-2" /> YouTube</a>
+          <a class="btn-primary flex-1 justify-center sm:flex-none" href={`/api/songs/${id}/download`}><Download size={16} /> PDF</a>
+          <a class="btn-ghost flex-1 justify-center sm:flex-none" href={song.url} target="_blank" rel="noreferrer"><ExternalLink size={16} class="text-fg-2" /> YouTube</a>
         </div>
       </div>
     </section>
@@ -173,17 +173,19 @@
 
     <!-- tabs -->
     <nav class="mt-6 flex items-center gap-1 border-b border-fg/8">
+      <div class="-mb-px flex min-w-0 flex-1 overflow-x-auto">
       {#each tabs as t}
         <button
-          class="-mb-px inline-flex h-10 items-center gap-2 border-b-2 px-4 text-sm transition-colors duration-150 ease-out {tab === t.key ? 'border-accent text-fg' : 'border-transparent text-fg-3 hover:text-fg-2'}"
+          class="inline-flex h-10 shrink-0 items-center gap-2 border-b-2 px-3 text-sm pointer-coarse:h-11 sm:px-4 transition-colors duration-150 ease-out {tab === t.key ? 'border-accent text-fg' : 'border-transparent text-fg-3 hover:text-fg-2'}"
           onclick={() => go(`#/song/${id}/${t.key}`)}
         >
           <t.icon size={16} />{t.label}
         </button>
       {/each}
-      <div class="ml-auto flex gap-2 pb-2">
-        <a class="btn-ghost h-8 px-3 text-xs" href={exportUrl(id)} title="Back up this song (zip, without the video)"><Archive size={14} class="text-fg-2" /> Export</a>
-        <button class="btn-ghost h-8 px-3 text-xs" onclick={rerun} title="Process the video again"><RotateCcw size={14} class="text-fg-2" /> Re-run</button>
+      </div>
+      <div class="flex shrink-0 gap-2 pb-2">
+        <a class="btn-ghost h-8 px-3 text-xs" href={exportUrl(id)} title="Back up this song (zip, without the video)" aria-label="Export"><Archive size={14} class="text-fg-2" /> <span class="hidden sm:inline">Export</span></a>
+        <button class="btn-ghost h-8 px-3 text-xs" onclick={rerun} title="Process the video again" aria-label="Re-run"><RotateCcw size={14} class="text-fg-2" /> <span class="hidden sm:inline">Re-run</span></button>
         <button class="btn-ghost h-8 px-2.5 text-xs hover:border-negative/40 hover:text-negative" onclick={remove} title="Delete" aria-label="Delete"><Trash2 size={14} /></button>
       </div>
     </nav>

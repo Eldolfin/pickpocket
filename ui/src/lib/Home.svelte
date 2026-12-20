@@ -130,7 +130,7 @@
 
 <section class="grid items-center gap-12 pt-12 pb-16 sm:pt-20 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
   <div>
-    <h1 class="max-w-2xl text-4xl leading-[1.08] font-medium tracking-tight text-balance sm:text-5xl">
+    <h1 class="max-w-2xl text-3xl leading-[1.08] font-medium tracking-tight text-balance sm:text-5xl">
       Turn a YouTube guitar lesson into a printable tab sheet
     </h1>
     <p class="mt-4 max-w-xl text-lg leading-7 text-fg-2">

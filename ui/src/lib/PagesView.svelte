@@ -25,10 +25,10 @@
 <div class="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
   <div class="lg:sticky lg:top-5 lg:self-start">
     <VideoPlayer id={song.id} {player} />
-    <p class="mt-3 text-sm text-fg-3">Click a page to play the video from there and compare it with the tab. In “What was read”, click a page to fix its bars in the editor</p>
-    <div class="mt-4 inline-flex rounded-xl border border-fg/8 bg-surface p-1 text-sm">
-      <button class="inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors duration-150 ease-out {!showRead ? 'bg-raised text-fg' : 'text-fg-3 hover:text-fg-2'}" aria-pressed={!showRead} onclick={() => (showRead = false)}><Image size={16} /> Video frame</button>
-      <button class="inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors duration-150 ease-out {showRead ? 'bg-raised text-fg' : 'text-fg-3 hover:text-fg-2'}" aria-pressed={showRead} onclick={() => (showRead = true)}><Eye size={16} /> What was read</button>
+    <p class="mt-3 text-sm text-fg-3">Click or tap a page to play the video from there and compare it with the tab. In “What was read”, click a page to fix its bars in the editor</p>
+    <div class="mt-4 flex rounded-xl border sm:inline-flex border-fg/8 bg-surface p-1 text-sm">
+      <button class="inline-flex h-8 flex-1 items-center justify-center gap-2 rounded-lg px-3 transition-colors duration-150 ease-out pointer-coarse:h-10 sm:flex-none {!showRead ? 'bg-raised text-fg' : 'text-fg-3 hover:text-fg-2'}" aria-pressed={!showRead} onclick={() => (showRead = false)}><Image size={16} /> Video frame</button>
+      <button class="inline-flex h-8 flex-1 items-center justify-center gap-2 rounded-lg px-3 transition-colors duration-150 ease-out pointer-coarse:h-10 sm:flex-none {showRead ? 'bg-raised text-fg' : 'text-fg-3 hover:text-fg-2'}" aria-pressed={showRead} onclick={() => (showRead = true)}><Eye size={16} /> What was read</button>
     </div>
     {#if showRead}
       <p class="mt-2 text-xs leading-5 text-fg-3">Under each strip: <span class="text-blue-400">notes read</span>, <span class="text-orange-400 underline">uncertain ones</span> underlined (check them first).</p>

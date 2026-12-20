@@ -371,37 +371,37 @@
 
   const theme = EditorView.theme(
     {
-      '&': { height: '100%', color: '#efe9de', backgroundColor: 'transparent', fontSize: '13px' },
+      '&': { height: '100%', color: 'var(--color-fg)', backgroundColor: 'transparent', fontSize: 'inherit' },
       '&.cm-focused': { outline: 'none' },
       '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5rem' },
-      '.cm-content': { padding: '0.75rem 0', caretColor: '#f2b544' },
-      '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#f2b544' },
+      '.cm-content': { padding: '0.75rem 0', caretColor: 'var(--color-accent)' },
+      '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--color-accent)' },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
-        { backgroundColor: 'rgb(242 181 68 / 0.3)' },
-      '.cm-activeLine': { backgroundColor: 'rgb(239 233 222 / 0.03)' },
-      '.cm-line.cm-playing-bar': { backgroundColor: 'rgb(242 181 68 / 0.12)', boxShadow: 'inset 2px 0 0 #f2b544' },
-      '.cm-uncertain': { textDecoration: 'underline wavy #f2b544', textUnderlineOffset: '4px' },
-      '.cm-line.cm-pinned-bar': { backgroundColor: 'rgb(239 233 222 / 0.06)' },
-      '.cm-line.cm-synth-line': { backgroundColor: 'rgb(242 181 68 / 0.06)' },
-      '.cm-synth-note': { backgroundColor: 'rgb(242 181 68 / 0.25)', outline: '1px solid rgb(242 181 68 / 0.6)', borderRadius: '2px', color: '#efe9de' },
-      '.cm-selectionMatch': { backgroundColor: 'rgb(239 233 222 / 0.08)' },
+        { backgroundColor: 'color-mix(in oklab, var(--color-accent) 30%, transparent)' },
+      '.cm-activeLine': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 3%, transparent)' },
+      '.cm-line.cm-playing-bar': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 12%, transparent)', boxShadow: 'inset 2px 0 0 var(--color-accent)' },
+      '.cm-uncertain': { textDecoration: 'underline wavy var(--color-accent)', textUnderlineOffset: '4px' },
+      '.cm-line.cm-pinned-bar': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 6%, transparent)' },
+      '.cm-line.cm-synth-line': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 6%, transparent)' },
+      '.cm-synth-note': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 25%, transparent)', outline: '1px solid color-mix(in oklab, var(--color-accent) 60%, transparent)', borderRadius: '2px', color: 'var(--color-fg)' },
+      '.cm-selectionMatch': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 8%, transparent)' },
       '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgb(125 211 252 / 0.2)', color: 'inherit' },
-      '.cm-gutters': { backgroundColor: 'transparent', color: '#6f6a62', border: 'none' },
-      '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#aaa398' },
+      '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--syntax-dim)', border: 'none' },
+      '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--color-fg-2)' },
       '.cm-foldGutter .cm-gutterElement': { cursor: 'pointer', padding: '0 4px' },
-      '.cm-foldPlaceholder': { backgroundColor: 'rgb(239 233 222 / 0.08)', border: 'none', color: '#aaa398', padding: '0 6px' },
-      '.cm-tooltip': { backgroundColor: '#262421', border: '1px solid rgb(239 233 222 / 0.08)', borderRadius: '0.5rem', color: '#efe9de' },
-      '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'rgb(239 233 222 / 0.08)', color: '#efe9de' },
-      '.cm-completionDetail': { color: '#8a847a', marginLeft: '0.5em' },
+      '.cm-foldPlaceholder': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 8%, transparent)', border: 'none', color: 'var(--color-fg-2)', padding: '0 6px' },
+      '.cm-tooltip': { backgroundColor: 'var(--color-raised)', border: '1px solid color-mix(in oklab, var(--color-fg) 8%, transparent)', borderRadius: '0.5rem', color: 'var(--color-fg)' },
+      '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'color-mix(in oklab, var(--color-fg) 8%, transparent)', color: 'var(--color-fg)' },
+      '.cm-completionDetail': { color: 'var(--color-fg-3)', marginLeft: '0.5em' },
       '.cm-diagnostic': { padding: '4px 8px' },
-      '.cm-diagnostic-error': { borderLeftColor: '#e5484d' },
-      '.cm-diagnostic-warning': { borderLeftColor: '#f2b544' },
-      '.cm-panels': { backgroundColor: '#1c1a18', color: '#efe9de' },
-      '.cm-panels.cm-panels-bottom': { borderTop: '1px solid rgb(239 233 222 / 0.08)' },
-      '.cm-textfield': { backgroundColor: '#12110f', border: '1px solid rgb(239 233 222 / 0.08)', borderRadius: '0.375rem' },
-      '.cm-button': { backgroundImage: 'none', backgroundColor: '#262421', border: '1px solid rgb(239 233 222 / 0.08)', borderRadius: '0.375rem', color: 'inherit' },
-      '.cm-searchMatch': { backgroundColor: 'rgb(242 181 68 / 0.2)' },
-      '.cm-searchMatch-selected': { backgroundColor: 'rgb(242 181 68 / 0.4)' },
+      '.cm-diagnostic-error': { borderLeftColor: 'var(--color-negative)' },
+      '.cm-diagnostic-warning': { borderLeftColor: 'var(--color-accent)' },
+      '.cm-panels': { backgroundColor: 'var(--color-surface)', color: 'var(--color-fg)' },
+      '.cm-panels.cm-panels-bottom': { borderTop: '1px solid color-mix(in oklab, var(--color-fg) 8%, transparent)' },
+      '.cm-textfield': { backgroundColor: 'var(--color-ink)', border: '1px solid color-mix(in oklab, var(--color-fg) 8%, transparent)', borderRadius: '0.375rem' },
+      '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--color-raised)', border: '1px solid color-mix(in oklab, var(--color-fg) 8%, transparent)', borderRadius: '0.375rem', color: 'inherit' },
+      '.cm-searchMatch': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 20%, transparent)' },
+      '.cm-searchMatch-selected': { backgroundColor: 'color-mix(in oklab, var(--color-accent) 40%, transparent)' },
     },
     { dark: true },
   )
@@ -412,7 +412,7 @@
 <div class="mb-4"><TabPlayer {text} /></div>
 
 <div class="grid gap-4 lg:grid-cols-2">
-  <div class="panel flex h-[80vh] flex-col overflow-hidden">
+  <div class="panel flex h-[65dvh] flex-col overflow-hidden lg:h-[80vh]">
     <div class="flex h-10 items-center gap-3 border-b border-fg/8 px-4 text-xs text-fg-3">
       <span class="font-mono text-fg-2">tab.txt</span>
       {#if status === 'rendering'}<span class="inline-flex items-center gap-1.5 text-fg-2"><Loader2 size={12} class="animate-spin" /> Rendering</span>
@@ -422,7 +422,7 @@
       <span class="ml-auto hidden items-center gap-1.5 sm:inline-flex"><kbd class="kbd">⌘S</kbd> render now</span>
       {#if toCheck.length}
         <button
-          class="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-accent transition-colors duration-150 ease-out hover:bg-raised hover:text-accent-hover"
+          class="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-accent pointer-coarse:h-10 max-sm:ml-auto transition-colors duration-150 ease-out hover:bg-raised hover:text-accent-hover"
           onclick={nextToCheck}
           title="Notes the OCR was unsure about (wavy underline): click to select them, least sure first"
         >
@@ -430,7 +430,7 @@
           {toCheck.length} to check
         </button>
       {/if}
-      <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg {help ? 'text-fg' : ''}" onclick={() => (help = !help)} aria-label="Syntax help" aria-expanded={help}><CircleHelp size={16} /></button>
+      <button class="grid size-7 place-items-center rounded-md pointer-coarse:size-10 {toCheck.length ? '' : 'max-sm:ml-auto'} transition-colors duration-150 ease-out hover:bg-raised hover:text-fg {help ? 'text-fg' : ''}" onclick={() => (help = !help)} aria-label="Syntax help" aria-expanded={help}><CircleHelp size={16} /></button>
     </div>
     {#if help}
       <div class="border-b border-fg/8 bg-ink px-4 py-3 text-xs leading-5 text-fg-2">
@@ -439,16 +439,16 @@
         <code>3/2</code> fret 3 on string 2 (1 = high e) ·
         <code>(0/5 2/4)</code> played together ·
         <code class="text-fg-3">(7)/3</code> tied ·
-        <code class="text-rose-300">@Am</code> chord name ·
-        <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat ·
+        <code class="text-(--syntax-chord)">@Am</code> chord name ·
+        <code class="text-(--syntax-repeat)">|:</code> … <code class="text-(--syntax-repeat)">:|x2</code> repeat ·
         <code class="underline decoration-accent decoration-wavy underline-offset-4">7/3</code> uncertain read, check it against the video ·
         click a <code>bar 12:</code> label to play the video from there ·
-        type <code class="text-rose-300">@</code> to complete chord names · fold sections in the gutter (<kbd class="kbd">⌘⌥[</kbd> / <kbd class="kbd">⌘⌥]</kbd>)
+        type <code class="text-(--syntax-chord)">@</code> to complete chord names · fold sections in the gutter (<kbd class="kbd">⌘⌥[</kbd> / <kbd class="kbd">⌘⌥]</kbd>)
       </div>
     {/if}
     {#if pinned}
       <div class="border-b border-fg/8">
-        <div class="flex h-10 items-center gap-3 px-4 text-xs text-fg-3">
+        <div class="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1 text-xs text-fg-3">
           <span class="text-fg-2">Page {pinned.index + 1}</span>
           {#if pinned.bars?.length}
             <span class="font-mono tabular-nums">bars {pinned.bars[0]}–{pinned.bars[pinned.bars.length - 1]}</span>
@@ -456,23 +456,24 @@
             <span>Bar numbers unknown, re-run the video to jump to them</span>
           {/if}
           <div class="ml-auto flex items-center gap-1">
-            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40 {showRead ? 'bg-raised text-fg' : ''}" aria-pressed={showRead} onclick={() => (showRead = true)} title="What was read" aria-label="What was read"><Eye size={16} /></button>
-            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40 {!showRead ? 'bg-raised text-fg' : ''}" aria-pressed={!showRead} onclick={() => (showRead = false)} title="Video frame" aria-label="Video frame"><Image size={16} /></button>
-            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" disabled={pos <= 0} onclick={() => openPage(song.page_list[pos - 1].index)} title="Previous page" aria-label="Previous page"><ChevronLeft size={16} /></button>
-            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" disabled={pos >= song.page_list.length - 1} onclick={() => openPage(song.page_list[pos + 1].index)} title="Next page" aria-label="Next page"><ChevronRight size={16} /></button>
-            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" onclick={() => openPage(null)} title="Unpin the page" aria-label="Unpin the page"><X size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md pointer-coarse:size-10 transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40 {showRead ? 'bg-raised text-fg' : ''}" aria-pressed={showRead} onclick={() => (showRead = true)} title="What was read" aria-label="What was read"><Eye size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md pointer-coarse:size-10 transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40 {!showRead ? 'bg-raised text-fg' : ''}" aria-pressed={!showRead} onclick={() => (showRead = false)} title="Video frame" aria-label="Video frame"><Image size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md pointer-coarse:size-10 transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" disabled={pos <= 0} onclick={() => openPage(song.page_list[pos - 1].index)} title="Previous page" aria-label="Previous page"><ChevronLeft size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md pointer-coarse:size-10 transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" disabled={pos >= song.page_list.length - 1} onclick={() => openPage(song.page_list[pos + 1].index)} title="Next page" aria-label="Next page"><ChevronRight size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md pointer-coarse:size-10 transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" onclick={() => openPage(null)} title="Unpin the page" aria-label="Unpin the page"><X size={16} /></button>
           </div>
         </div>
         <img src={file(song.id, showRead ? pinned.ocr : pinned.image)} alt={`page ${pinned.index + 1}`} class="max-h-[30vh] w-full bg-white object-contain" />
       </div>
     {/if}
-    <div bind:this={host} class="min-h-0 flex-1 overflow-hidden bg-ink"></div>
+    <!-- 16px on phones: smaller inputs make iOS zoom in on focus -->
+    <div bind:this={host} class="min-h-0 flex-1 overflow-hidden bg-ink text-base sm:text-[13px]"></div>
     {#if error}
       <pre class="max-h-40 overflow-auto border-t border-negative/30 bg-negative/10 px-4 py-2 text-xs whitespace-pre-wrap text-fg">{error}</pre>
     {/if}
   </div>
 
-  <div class="flex h-[80vh] flex-col gap-4">
+  <div class="flex flex-col gap-4 lg:h-[80vh]">
     <div class="shrink-0"><VideoPlayer id={song.id} {player} /></div>
     <div class="min-h-0 flex-1 overflow-y-auto rounded-2xl pr-1 transition-opacity duration-300 ease-out {status === 'rendering' ? 'opacity-60' : ''}">
       <SheetPreview song={song.id} pages={preview} {version} compact />

@@ -46,7 +46,7 @@
         {#each row.bars as bar}
           <button
             class="h-7 min-w-9 rounded-md border px-1.5 font-mono text-xs tabular-nums transition-colors duration-150 ease-out disabled:cursor-default disabled:opacity-30 {current === bar
-              ? 'border-accent bg-accent text-ink'
+              ? 'border-accent bg-accent text-on-accent'
               : 'border-fg/8 bg-surface text-fg-2 hover:bg-raised hover:text-fg'}"
             disabled={!timed.has(bar)}
             title={timed.has(bar) ? `Play bar ${bar}` : `No timing for bar ${bar}`}

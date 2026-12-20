@@ -46,14 +46,14 @@ export const tabLanguage = StreamLanguage.define<TokState>({
 export const tabHighlight = syntaxHighlighting(
   HighlightStyle.define([
     // colors from the app's palette (ui/src/app.css): one meaning per hue, no bold
-    { tag: tags.heading, color: '#f2b544', fontWeight: '500' }, // accent
-    { tag: tags.meta, color: '#6f6a62' }, // dim, bar labels
-    { tag: tags.keyword, color: '#7dd3fc' }, // sky-300, repeats
-    { tag: tags.atom, color: '#fda4af' }, // rose-300, chords
-    { tag: tags.comment, color: '#8a847a' }, // fg-3
-    { tag: tags.number, color: '#efe9de' }, // fg
-    { tag: tags.bracket, color: '#aaa398' }, // fg-2
-    { tag: tags.invalid, color: '#e5484d' }, // negative
+    { tag: tags.heading, color: 'var(--color-accent)', fontWeight: '500' }, // accent
+    { tag: tags.meta, color: 'var(--syntax-dim)' }, // dim, bar labels
+    { tag: tags.keyword, color: 'var(--syntax-repeat)' }, // sky-300, repeats
+    { tag: tags.atom, color: 'var(--syntax-chord)' }, // rose-300, chords
+    { tag: tags.comment, color: 'var(--color-fg-3)' }, // fg-3
+    { tag: tags.number, color: 'var(--color-fg)' }, // fg
+    { tag: tags.bracket, color: 'var(--color-fg-2)' }, // fg-2
+    { tag: tags.invalid, color: 'var(--color-negative)' }, // negative
   ]),
 )
 

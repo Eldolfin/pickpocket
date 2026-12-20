@@ -31,14 +31,14 @@
   })
 </script>
 
-<section class="panel relative mx-auto max-w-5xl p-6" in:fly={{ y: 8, duration: 400, easing: quintOut }}>
+<section class="panel relative mx-auto max-w-5xl p-4 sm:p-6" in:fly={{ y: 8, duration: 400, easing: quintOut }}>
   {#if finished || job.stage === 'error'}
-    <button class="absolute top-4 right-4 grid size-8 place-items-center rounded-lg text-fg-3 transition-colors duration-150 ease-out hover:bg-raised hover:text-fg" onclick={dismissJob} aria-label="Dismiss"><X size={16} /></button>
+    <button class="absolute top-2 right-2 grid size-8 place-items-center pointer-coarse:size-11 sm:top-4 sm:right-4 rounded-lg text-fg-3 transition-colors duration-150 ease-out hover:bg-raised hover:text-fg" onclick={dismissJob} aria-label="Dismiss"><X size={16} /></button>
   {/if}
 
-  <div class="flex items-center gap-4 pr-10">
+  <div class="flex items-center gap-3 pr-10 sm:gap-4">
     {#if job.meta}
-      <img src={`https://i.ytimg.com/vi/${job.meta.id}/mqdefault.jpg`} alt="" class="h-14 rounded-lg" />
+      <img src={`https://i.ytimg.com/vi/${job.meta.id}/mqdefault.jpg`} alt="" class="h-12 shrink-0 rounded-lg sm:h-14" />
       <div class="min-w-0">
         <div class="truncate text-lg font-medium">{job.meta.title}</div>
         <div class="truncate text-sm text-fg-2">{job.meta.music || job.meta.uploader} · <span class="font-mono tabular-nums">{fmtTime(job.meta.duration)}</span></div>
@@ -81,7 +81,7 @@
   {#if job.pages.length && job.song}
     <div bind:this={strip} class="mt-6 flex gap-3 overflow-x-auto pb-2">
       {#each job.pages as p (p.index)}
-        <figure class="w-72 shrink-0 overflow-hidden rounded-lg border border-fg/8 bg-white" in:fly={{ x: 12, duration: 300, easing: quintOut }}>
+        <figure class="w-60 shrink-0 sm:w-72 overflow-hidden rounded-lg border border-fg/8 bg-white" in:fly={{ x: 12, duration: 300, easing: quintOut }}>
           <img src={file(job.song, p.image)} alt={`page ${p.index}`} class="w-full" />
           <figcaption class="flex justify-between bg-ink px-3 py-1.5 text-xs text-fg-3">
             <span>{p.label || `Page ${p.index + 1}`}</span><span class="font-mono tabular-nums">{fmtTime(p.start)}</span>
@@ -112,7 +112,7 @@
   {/if}
 
   {#if finished && job.song}
-    <div class="mt-6 flex items-center justify-between gap-4 rounded-xl border border-fg/8 bg-raised p-4" in:fly={{ y: 8, duration: 300, easing: quintOut }}>
+    <div class="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-fg/8 bg-raised p-4" in:fly={{ y: 8, duration: 300, easing: quintOut }}>
       <div class="inline-flex items-center gap-2 text-sm text-fg"><Check size={16} class="shrink-0 text-positive" /><span>Done: <span class="font-mono tabular-nums">{job.pages.length}</span> pages, <span class="font-mono tabular-nums">{job.bars}</span> bars</span></div>
       <button class="btn-primary" onclick={() => { go(`#/song/${job.song}`); dismissJob() }}><FileText size={16} /> Open the sheet</button>
     </div>

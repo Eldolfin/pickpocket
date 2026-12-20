@@ -20,8 +20,42 @@
   --color-positive: #4cc38a;
   --color-negative: #e5484d;
   --color-paper: #fdfbf7;
+  --color-on-accent: #12110f; /* text on accent fills, same in both themes */
 
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/*
+ * Light theme: the same tokens, remapped when <html> lacks `.dark`. The class is set before first
+ * paint by index.html and kept in sync (system preference + header toggle) by
+ * src/lib/theme.svelte.ts. `--syntax-*` are the editor colours (src/lib/tablang.ts) that have no
+ * UI token.
+ */
+@layer base {
+  :root {
+    color-scheme: dark;
+    --syntax-dim: #6f6a62;
+    --syntax-repeat: #7dd3fc;
+    --syntax-chord: #fda4af;
+  }
+  html:not(.dark) {
+    color-scheme: light;
+    --color-ink: #ebe6dd;
+    --color-page: #f6f3ed;
+    --color-surface: #fdfbf7;
+    --color-raised: #efebe3;
+    --color-raised-hover: #e7e2d8;
+    --color-fg: #1f1b16;
+    --color-fg-2: #5e574c;
+    --color-fg-3: #7b7266;
+    --color-accent: #c98510;
+    --color-accent-hover: #b5760b;
+    --color-positive: #1d8a58;
+    --color-negative: #cf3439;
+    --syntax-dim: #a39b8f;
+    --syntax-repeat: #0369a1;
+    --syntax-chord: #be123c;
+  }
 }
 
 html,
@@ -32,7 +66,7 @@ body {
 
 /* hairlines: primary text at 8% */
 @utility hairline {
-  border-color: rgb(239 233 222 / 0.08);
+  border-color: color-mix(in oklab, var(--color-fg) 8%, transparent);
 }
 
 @utility panel {
@@ -42,10 +76,10 @@ body {
 @utility btn {
   @apply inline-flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-medium whitespace-nowrap
     transition-[color,background-color,border-color,transform] duration-150 ease-out
-    active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40;
+    active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40 pointer-coarse:min-h-11;
 }
 @utility btn-primary {
-  @apply btn bg-accent text-ink hover:bg-accent-hover;
+  @apply btn bg-accent text-on-accent hover:bg-accent-hover;
 }
 @utility btn-ghost {
   @apply btn hairline border bg-raised text-fg hover:bg-raised-hover;
@@ -58,7 +92,7 @@ body {
 
 @layer base {
   :focus-visible {
-    outline: 2px solid rgb(242 181 68 / 0.6);
+    outline: 2px solid color-mix(in oklab, var(--color-accent) 60%, transparent);
     outline-offset: 2px;
   }
 }
@@ -66,7 +100,7 @@ body {
 /* thin, dark scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgb(239 233 222 / 0.15) transparent;
+  scrollbar-color: color-mix(in oklab, var(--color-fg) 15%, transparent) transparent;
 }
 
 /* one icon stroke everywhere */
