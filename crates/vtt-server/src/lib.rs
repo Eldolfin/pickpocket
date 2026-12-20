@@ -29,7 +29,8 @@
 //!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`) or
 //!   `{"stage": "cancelled"}`
 //! - `GET /api/health`: status and versions of the external dependencies (ffmpeg,
-//!   ffprobe, yt-dlp, deno, tesseract + its English data), with install hints
+//!   ffprobe, yt-dlp, deno, tesseract + its English data), with install hints, and
+//!   `recent_jobs`: the last pipeline runs (see `vtt_core::joblog`)
 //!
 //! Errors are `{"detail": "..."}` with an HTTP status.
 
@@ -50,7 +51,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::watch;
 use vtt_core::model::Confidence;
-use vtt_core::{download, errors, health, history, learn, ocr, pipeline, timing};
+use vtt_core::{download, errors, health, history, joblog, learn, ocr, pipeline, timing};
 
 mod backup;
 
@@ -951,9 +952,11 @@ fn worker(rx: mpsc::Receiver<Arc<Job>>, work: &Path, engine: &str) {
         if !job.begin() {
             continue; // cancelled
         }
+        let recorder = Mutex::new(joblog::Recorder::new(&job.url));
         let run = || -> Result<PathBuf, String> {
             let ocr = ocr::engine(engine).map_err(|e| e.to_string())?;
             let mut emit = |e: vtt_core::events::Event| {
+                recorder.lock().unwrap().observe(&e);
                 job.emit(serde_json::to_value(e).unwrap_or(Value::Null))
             };
             pipeline::run(&job.url, work, ocr.as_ref(), &mut emit).map_err(|e| e.to_string())
@@ -961,6 +964,11 @@ fn worker(rx: mpsc::Receiver<Arc<Job>>, work: &Path, engine: &str) {
         // a panic must not stop the queue
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
             .unwrap_or_else(|_| Err("internal error (panic), see the server log".into()));
+        let recorder = recorder.into_inner().unwrap_or_else(|p| p.into_inner());
+        let error = result.as_ref().err().map(|e| errors::explain(e).message);
+        if let Err(e) = joblog::append(work, &recorder.finish(error)) {
+            tracing::warn!("could not record the job: {e}");
+        }
         match result {
             Ok(_) => {
                 job.emit(json!({ "stage": "done" }));
@@ -1042,12 +1050,25 @@ async fn events(
 
 // ---------------------------------------------------------------- health
 
+/// Recent pipeline runs shown with the health report.
+const RECENT_JOBS: usize = 20;
+
+#[derive(Serialize)]
+struct HealthReport {
+    #[serde(flatten)]
+    health: health::Health,
+    recent_jobs: Vec<joblog::JobRecord>,
+}
+
 /// Always 200: the overall state is in `status` ("ok" / "degraded").
-async fn health_check(State(s): State<Shared>) -> ApiResult<Json<health::Health>> {
-    let ocr = s.ocr.clone();
-    let report = tokio::task::spawn_blocking(move || health::check(&ocr))
-        .await
-        .map_err(ApiError::internal)?;
+async fn health_check(State(s): State<Shared>) -> ApiResult<Json<HealthReport>> {
+    let (ocr, work) = (s.ocr.clone(), s.work.clone());
+    let report = tokio::task::spawn_blocking(move || HealthReport {
+        health: health::check(&ocr),
+        recent_jobs: joblog::recent(&work, RECENT_JOBS),
+    })
+    .await
+    .map_err(ApiError::internal)?;
     Ok(Json(report))
 }
 

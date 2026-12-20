@@ -127,7 +127,28 @@ export type Dependency = {
   hint: string | null
 }
 
-export type Health = { status: 'ok' | 'degraded'; version: string; ocr: string; dependencies: Dependency[] }
+// a pipeline run, from `work/jobs.jsonl` (newest first)
+export type JobRecord = {
+  song: string
+  url: string
+  title: string
+  started: number // unix seconds
+  seconds: number
+  status: 'done' | 'error'
+  stages: { stage: Stage; seconds: number }[]
+  pages: number | null
+  bars: number | null
+  warnings: string[]
+  error: string | null
+}
+
+export type Health = {
+  status: 'ok' | 'degraded'
+  version: string
+  ocr: string
+  dependencies: Dependency[]
+  recent_jobs: JobRecord[]
+}
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {

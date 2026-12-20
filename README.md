@@ -35,7 +35,8 @@ The library can be searched (title, artist, uploader, tags) and sorted by date a
 title or artist; favorites and tags (e.g. `learning`, `mastered`) are saved in each
 song's `meta.json` and kept when a song is re-run. The *System* page
 (`GET /api/health`) shows which dependencies are found, their versions, and how to
-install what's missing.
+install what's missing, and the recent jobs (per-stage durations, pages and bars found,
+warnings, error; the last 50 runs are kept in `work/jobs.jsonl`).
 Several links (one per line) or a playlist link can be queued at once: videos are
 processed one after another, the running one is followed and the queue shows each
 job's status (queued jobs can be cancelled).
@@ -77,7 +78,10 @@ is played: page start/end + the playhead position tracked during page detection)
 each original strip, uncertain notes underlined in orange) for checking.
 
 Options: `--ocr ocrs` (pure-Rust OCR, build with `--features vtt-core/ocrs`;
-experimental, much less accurate), `RUST_LOG=info` for stage timings. Cargo features
+experimental, much less accurate), `RUST_LOG=info` for stage timings,
+`--log-format json` (or `VTT_LOG_FORMAT=json`, also for `serve`) for one JSON object
+per log line, e.g. for container log collectors (level `info` by default then, with a
+`job finished` summary per run). Cargo features
 of `vtt-core`: `tesseract` and `embedded-typst` (default; without the latter the
 `typst` CLI is used).
 

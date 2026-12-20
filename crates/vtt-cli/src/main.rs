@@ -3,10 +3,10 @@
 //! `video-to-tab serve [-o work] [--host 127.0.0.1] [--port 8737] [--no-browser]`: the web UI.
 
 use anyhow::Result;
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 use vtt_core::events::{Detail, Event, Stage};
-use vtt_core::{errors, ocr, pipeline};
+use vtt_core::{errors, joblog, ocr, pipeline};
 
 #[derive(Parser)]
 #[command(
@@ -23,6 +23,9 @@ struct Args {
     /// OCR engine: tesseract (default) or ocrs (if built with the `ocrs` feature)
     #[arg(long, env = "VTT_OCR", default_value = "")]
     ocr: String,
+    /// Log format: json for log collectors (one object per line; level from RUST_LOG)
+    #[arg(long, env = "VTT_LOG_FORMAT", value_enum, default_value_t = LogFormat::Text)]
+    log_format: LogFormat,
 }
 
 #[derive(Parser)]
@@ -42,20 +45,38 @@ struct ServeArgs {
     /// OCR engine: tesseract (default) or ocrs (if built with the `ocrs` feature)
     #[arg(long, env = "VTT_OCR", default_value = "")]
     ocr: String,
+    /// Log format: json for log collectors (one object per line; level from RUST_LOG)
+    #[arg(long, env = "VTT_LOG_FORMAT", value_enum, default_value_t = LogFormat::Text)]
+    log_format: LogFormat,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum LogFormat {
+    Text,
+    Json,
+}
+
+/// Level from RUST_LOG, by default warnings (text) or info, with job summaries (json).
+fn init_logs(format: LogFormat) {
+    let default = match format {
+        LogFormat::Text => "warn",
+        LogFormat::Json => "info",
+    };
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| default.into());
+    let logs = tracing_subscriber::fmt().with_env_filter(filter);
+    match format {
+        LogFormat::Text => logs.with_target(false).without_time().init(),
+        LogFormat::Json => logs.json().init(),
+    }
 }
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
-        )
-        .with_target(false)
-        .without_time()
-        .init();
     if std::env::args().nth(1).as_deref() == Some("serve") {
         let args = ServeArgs::parse_from(
             std::iter::once("video-to-tab serve".to_string()).chain(std::env::args().skip(2)),
         );
+        init_logs(args.log_format);
         // fail early on a bad engine name
         ocr::engine(&args.ocr).unwrap_or_else(|e| fail(&e.to_string()));
         vtt_server::serve(
@@ -68,9 +89,12 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let args = Args::parse();
+    init_logs(args.log_format);
     let engine = ocr::engine(&args.ocr).unwrap_or_else(|e| fail(&e.to_string()));
     let mut last: Option<Stage> = None;
+    let mut recorder = joblog::Recorder::new(&args.url);
     let mut emit = |e: Event| {
+        recorder.observe(&e);
         match &e.detail {
             Detail::Meta { meta } => {
                 println!(
@@ -116,9 +140,16 @@ fn main() -> Result<()> {
         }
         last = Some(e.stage);
     };
-    let work = pipeline::run(&args.url, &args.out, engine.as_ref(), &mut emit)
-        .unwrap_or_else(|e| fail(&e.to_string()));
+    let result = pipeline::run(&args.url, &args.out, engine.as_ref(), &mut emit);
     drop(engine);
+    let error = result
+        .as_ref()
+        .err()
+        .map(|e| errors::explain(&e.to_string()).message);
+    if let Err(e) = joblog::append(&args.out, &recorder.finish(error)) {
+        tracing::warn!("could not record the job: {e}");
+    }
+    let work = result.unwrap_or_else(|e| fail(&e.to_string()));
     println!(
         "-> {}  (tab text: {}, checks: contact_sheet.jpg, ocr_sheet.jpg)",
         work.join("song.pdf").display(),
