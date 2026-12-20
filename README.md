@@ -31,8 +31,9 @@ progress over server-sent events.
     video-to-tab https://www.youtube.com/watch?v=K643ZIiG-18     # -o work
 
 Output in `work/<video id>/`: `song.pdf` and `song.typ`, plus `tab.txt` (the tab
-as text), `contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read,
-drawn under each original strip) for checking.
+as text), `confidence.json` (per-note OCR confidence), `contact_sheet.jpg` (detected
+pages) and `ocr_sheet.jpg` (what was read, drawn under each original strip, uncertain
+notes underlined in orange) for checking.
 
 Options: `--ocr ocrs` (pure-Rust OCR, build with `--features vtt-core/ocrs`;
 experimental, much less accurate), `RUST_LOG=info` for stage timings. Cargo features
@@ -53,7 +54,9 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
 3. `strip.rs`, `geometry.rs`, `glyphs.rs`, `bars.rs`: per strip: staff lines,
    barlines, repeat signs, glyph candidates, bar numbers, chord names; digits of the
    whole video classified together (tesseract seeds + nearest-neighbour vote); bars
-   merged across pages by number, with playing-order checks. Writes `tab.txt`.
+   merged across pages by number, with playing-order checks. Writes `tab.txt`, and
+   `confidence.json`: each note's confidence (share of the kNN vote, lowered when
+   tesseract's own reads disagree); the editor underlines notes below 0.7.
 4. `typst.rs`: `tab.txt` → Typst (sections, repeats, ties, chords; eighth notes) → PDF
    and SVG previews.
 

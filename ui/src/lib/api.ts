@@ -27,7 +27,17 @@ export type Page = {
   ocr: string
 }
 
-export type SongDetail = Song & { page_list: Page[]; tab: string; typst: string; preview: string[] }
+/** OCR confidence of one note of tab.txt: bar number, event and note indices (0-based). */
+export type NoteConfidence = { bar: number; event: number; note: number; fret: number; string: number; confidence: number }
+export type Confidence = { threshold: number; notes: NoteConfidence[] }
+
+export type SongDetail = Song & {
+  page_list: Page[]
+  tab: string
+  typst: string
+  preview: string[]
+  confidence: Confidence | null
+}
 
 export type Stage = 'download' | 'pages' | 'ocr' | 'pdf'
 

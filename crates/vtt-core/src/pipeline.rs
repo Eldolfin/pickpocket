@@ -4,12 +4,14 @@
 //! Outputs:
 //! `video.mp4`, `info.json`, `meta.json`, `frames/` + `pages.json` + `contact_sheet.jpg`
 //! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
-//! each strip), `tab.txt`, `song.typ`, `song.pdf`, `preview/page-N.svg`.
+//! each strip), `tab.txt` + `confidence.json` (per-note OCR confidence), `song.typ`,
+//! `song.pdf`, `preview/page-N.svg`.
 
 use crate::bars::{self, Merged};
 use crate::download::{self, DownloadedVideo};
 use crate::draw;
 use crate::events::{Detail, Event, PageFound, SongMeta, Stage};
+use crate::glyphs::UNCERTAIN_BELOW;
 use crate::image::{self, Bgr};
 use crate::model::Page;
 use crate::ocr::Ocr;
@@ -184,7 +186,13 @@ pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<Strin
         tracing::warn!("bar {num} reads differently on page {}", pages[page].index);
     }
     let labels: Vec<String> = pages.iter().map(|p| p.label.clone()).collect();
-    let text = bars::format_tab(&merged, &tabs, &labels).to_string();
+    let tab = bars::format_tab(&merged, &tabs, &labels);
+    let confidence = bars::note_confidences(&merged, &tab);
+    std::fs::write(
+        out_dir.join("confidence.json"),
+        serde_json::to_string(&confidence)?,
+    )?;
+    let text = tab.to_string();
     std::fs::write(out_dir.join("tab.txt"), &text)?;
     Ok(text)
 }
@@ -270,7 +278,13 @@ pub fn debug_overlay(img: &Bgr, tab: &StripTab) -> Bgr {
                     y + th / 2 + 2,
                     [255, 255, 255],
                 );
-                draw::text(&mut panel, &txt, x0, y + th / 2, 18.0, [200, 0, 0]);
+                if nt.confidence < UNCERTAIN_BELOW {
+                    // uncertain read: orange and underlined, to check first
+                    draw::text(&mut panel, &txt, x0, y + th / 2, 18.0, [0, 120, 255]);
+                    draw::hline(&mut panel, y + th / 2 + 3, x0, x0 + tw, 2, [0, 120, 255]);
+                } else {
+                    draw::text(&mut panel, &txt, x0, y + th / 2, 18.0, [200, 0, 0]);
+                }
             }
         }
     }

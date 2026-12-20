@@ -10,7 +10,7 @@
 
 use crate::glyphs::{self, Glyph, NoSeeds};
 use crate::image::Bgr;
-use crate::model::{Bar, Event, Note, Rect, Tab, TabBar, TabBlock};
+use crate::model::{Bar, Confidence, Event, Note, NoteConfidence, Rect, Tab, TabBar, TabBlock};
 use crate::ocr::Ocr;
 use crate::strip::{self, StripTab};
 use rayon::prelude::*;
@@ -52,6 +52,7 @@ pub fn build_bars(tab: &mut StripTab) {
                 x: bbox.x as f64 + bbox.w as f64 / 2.0,
                 tied: text.contains('(') || text.contains(')'),
                 bbox,
+                confidence: tok.iter().map(|g| g.confidence).fold(1.0, f32::min),
             })
         })
         .collect();
@@ -265,4 +266,32 @@ pub fn format_tab(bars: &Merged, tabs: &[StripTab], labels: &[String]) -> Tab {
         tab.blocks.push(TabBlock { heading, bars });
     }
     tab
+}
+
+/// Per-note confidence of a tab made by [`format_tab`] from `bars`, in `tab.txt`
+/// order (`confidence.json`).
+pub fn note_confidences(bars: &Merged, tab: &Tab) -> Confidence {
+    let mut notes = vec![];
+    for tab_bar in tab.blocks.iter().flat_map(|b| &b.bars) {
+        let Some(bar) = bars.get(&tab_bar.number) else {
+            continue;
+        };
+        for (e, ev) in bar.events.iter().enumerate() {
+            for (k, nt) in ev.tab_order().into_iter().enumerate() {
+                notes.push(NoteConfidence {
+                    bar: tab_bar.number,
+                    event: e,
+                    note: k,
+                    fret: nt.fret,
+                    string: nt.string,
+                    // two decimals are plenty
+                    confidence: (nt.confidence * 100.0).round() / 100.0,
+                });
+            }
+        }
+    }
+    Confidence {
+        threshold: glyphs::UNCERTAIN_BELOW,
+        notes,
+    }
 }

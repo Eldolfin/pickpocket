@@ -74,6 +74,8 @@ pub struct Note {
     /// Written "(7)": continuation of a previous note.
     pub tied: bool,
     pub bbox: Rect,
+    /// How sure the digit classification is, 0..=1 (lowest of its digits).
+    pub confidence: f32,
 }
 
 /// Notes sharing an x position: played together.
@@ -81,6 +83,16 @@ pub struct Note {
 pub struct Event {
     pub x: f64,
     pub notes: Vec<Note>,
+}
+
+impl Event {
+    /// The notes in `tab.txt` order: low string first (stable: same-string notes keep
+    /// their order).
+    pub fn tab_order(&self) -> Vec<&Note> {
+        let mut notes: Vec<&Note> = self.notes.iter().collect();
+        notes.sort_by_key(|n| std::cmp::Reverse(n.string));
+        notes
+    }
 }
 
 /// A bar as read from a strip, between two barlines.
@@ -128,12 +140,10 @@ impl Bar {
                     }
                     _ => None,
                 };
-                let mut notes: Vec<&Note> = ev.notes.iter().collect();
-                // low string first (stable: same-string notes keep their order)
-                notes.sort_by_key(|n| std::cmp::Reverse(n.string));
                 TabEvent {
                     chord,
-                    notes: notes
+                    notes: ev
+                        .tab_order()
                         .into_iter()
                         .map(|n| TabNote {
                             fret: n.fret,
@@ -189,4 +199,24 @@ pub struct TabNote {
     pub fret: u32,
     pub string: u8,
     pub tied: bool,
+}
+
+/// Confidence of one note of `tab.txt` (`confidence.json`), located by bar number,
+/// event index in the bar and note index in the event (both 0-based, `tab.txt`
+/// order); `fret`/`string` tell whether the note was edited since.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoteConfidence {
+    pub bar: i64,
+    pub event: usize,
+    pub note: usize,
+    pub fret: u32,
+    pub string: u8,
+    pub confidence: f32,
+}
+
+/// `confidence.json`: every note read, and the level below which it is uncertain.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Confidence {
+    pub threshold: f32,
+    pub notes: Vec<NoteConfidence>,
 }

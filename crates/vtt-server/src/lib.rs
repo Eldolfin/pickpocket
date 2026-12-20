@@ -210,6 +210,14 @@ fn read_text(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
+/// A JSON file, `null` when missing or invalid.
+fn read_json(path: &Path) -> Value {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null)
+}
+
 /// SVG previews (relative to the song dir), in page order.
 fn preview(d: &Path) -> Vec<String> {
     let mut pages: Vec<(u32, String)> = std::fs::read_dir(d.join("preview"))
@@ -265,6 +273,7 @@ async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResul
         json!({
             "page_list": pages,
             "tab": read_text(&d.join("tab.txt")),
+            "confidence": read_json(&d.join("confidence.json")),
             "typst": read_text(&d.join("song.typ")),
             "preview": preview(&d),
         }),
