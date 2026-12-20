@@ -9,6 +9,7 @@ mkdir -p "$DATA"
 mkdir -p "$DATA/bin" && cp "$(dirname "$0")"/{deploy.sh,watch.sh} "$DATA/bin/"
 
 docker info >/dev/null 2>&1 || colima start --cpu 4 --memory 4
+docker buildx version >/dev/null 2>&1 || { echo "needs docker-buildx (brew install docker-buildx, then link it into ~/.docker/cli-plugins)" >&2; exit 1; }
 [ "$(docker info --format '{{.Swarm.LocalNodeState}}')" = active ] || docker swarm init >/dev/null
 
 label=com.eldolfin.video-to-tab.deploy

@@ -25,7 +25,11 @@ if [ "${current%%@*}" = "$image" ]; then exit 0; fi
 
 log "building $image ($(git -C "$SRC" log -1 --format=%s "$sha"))"
 git -C "$SRC" checkout -q --detach "$sha"
-docker build -q -t "$image" "$SRC" >/dev/null
+# BuildKit (docker-buildx) is required: the Dockerfile uses cache mounts
+if ! DOCKER_BUILDKIT=1 docker build --progress=plain -t "$image" "$SRC" >"$DATA/build.log" 2>&1; then
+  log "FAILED: build of $image (see $DATA/build.log), keeping ${current:-nothing}"
+  exit 1
+fi
 
 log "deploying $image (was ${current:-nothing})"
 # the stack file comes from the commit being deployed
