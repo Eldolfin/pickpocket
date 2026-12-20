@@ -154,33 +154,33 @@
 
   const theme = EditorView.theme(
     {
-      '&': { height: '100%', color: '#e7e5e4', backgroundColor: 'transparent', fontSize: '13px' },
+      '&': { height: '100%', color: '#efe9de', backgroundColor: 'transparent', fontSize: '13px' },
       '&.cm-focused': { outline: 'none' },
       '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5rem' },
-      '.cm-content': { padding: '0.75rem 0', caretColor: '#fcd34d' },
-      '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#fcd34d' },
+      '.cm-content': { padding: '0.75rem 0', caretColor: '#f2b544' },
+      '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#f2b544' },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
-        { backgroundColor: 'rgb(251 191 36 / 0.3)' },
-      '.cm-activeLine': { backgroundColor: 'rgb(255 255 255 / 0.03)' },
-      '.cm-line.cm-playing-bar': { backgroundColor: 'rgb(251 191 36 / 0.18)', boxShadow: 'inset 3px 0 0 #fbbf24' },
-      '.cm-selectionMatch': { backgroundColor: 'rgb(255 255 255 / 0.08)' },
+        { backgroundColor: 'rgb(242 181 68 / 0.3)' },
+      '.cm-activeLine': { backgroundColor: 'rgb(239 233 222 / 0.03)' },
+      '.cm-line.cm-playing-bar': { backgroundColor: 'rgb(242 181 68 / 0.12)', boxShadow: 'inset 2px 0 0 #f2b544' },
+      '.cm-selectionMatch': { backgroundColor: 'rgb(239 233 222 / 0.08)' },
       '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgb(125 211 252 / 0.2)', color: 'inherit' },
-      '.cm-gutters': { backgroundColor: 'transparent', color: '#57534e', border: 'none' },
-      '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#a8a29e' },
+      '.cm-gutters': { backgroundColor: 'transparent', color: '#6f6a62', border: 'none' },
+      '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#aaa398' },
       '.cm-foldGutter .cm-gutterElement': { cursor: 'pointer', padding: '0 4px' },
-      '.cm-foldPlaceholder': { backgroundColor: 'rgb(255 255 255 / 0.08)', border: 'none', color: '#a8a29e', padding: '0 6px' },
-      '.cm-tooltip': { backgroundColor: '#1c1917', border: '1px solid rgb(255 255 255 / 0.1)', borderRadius: '0.5rem', color: '#e7e5e4' },
-      '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'rgb(251 191 36 / 0.25)', color: '#fef3c7' },
-      '.cm-completionDetail': { color: '#78716c', marginLeft: '0.5em' },
+      '.cm-foldPlaceholder': { backgroundColor: 'rgb(239 233 222 / 0.08)', border: 'none', color: '#aaa398', padding: '0 6px' },
+      '.cm-tooltip': { backgroundColor: '#262421', border: '1px solid rgb(239 233 222 / 0.08)', borderRadius: '0.5rem', color: '#efe9de' },
+      '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'rgb(239 233 222 / 0.08)', color: '#efe9de' },
+      '.cm-completionDetail': { color: '#8a847a', marginLeft: '0.5em' },
       '.cm-diagnostic': { padding: '4px 8px' },
-      '.cm-diagnostic-error': { borderLeftColor: '#fb7185' },
-      '.cm-diagnostic-warning': { borderLeftColor: '#fbbf24' },
-      '.cm-panels': { backgroundColor: '#1c1917', color: '#e7e5e4' },
-      '.cm-panels.cm-panels-bottom': { borderTop: '1px solid rgb(255 255 255 / 0.1)' },
-      '.cm-textfield': { backgroundColor: 'rgb(0 0 0 / 0.3)', border: '1px solid rgb(255 255 255 / 0.1)', borderRadius: '0.25rem' },
-      '.cm-button': { backgroundImage: 'none', backgroundColor: 'rgb(255 255 255 / 0.05)', border: '1px solid rgb(255 255 255 / 0.1)', borderRadius: '0.25rem', color: 'inherit' },
-      '.cm-searchMatch': { backgroundColor: 'rgb(251 191 36 / 0.2)' },
-      '.cm-searchMatch-selected': { backgroundColor: 'rgb(251 191 36 / 0.4)' },
+      '.cm-diagnostic-error': { borderLeftColor: '#e5484d' },
+      '.cm-diagnostic-warning': { borderLeftColor: '#f2b544' },
+      '.cm-panels': { backgroundColor: '#1c1a18', color: '#efe9de' },
+      '.cm-panels.cm-panels-bottom': { borderTop: '1px solid rgb(239 233 222 / 0.08)' },
+      '.cm-textfield': { backgroundColor: '#12110f', border: '1px solid rgb(239 233 222 / 0.08)', borderRadius: '0.375rem' },
+      '.cm-button': { backgroundImage: 'none', backgroundColor: '#262421', border: '1px solid rgb(239 233 222 / 0.08)', borderRadius: '0.375rem', color: 'inherit' },
+      '.cm-searchMatch': { backgroundColor: 'rgb(242 181 68 / 0.2)' },
+      '.cm-searchMatch-selected': { backgroundColor: 'rgb(242 181 68 / 0.4)' },
     },
     { dark: true },
   )
@@ -189,38 +189,38 @@
 <svelte:window onkeydown={keydown} />
 
 <div class="grid gap-4 lg:grid-cols-2">
-  <div class="glass flex h-[80vh] flex-col overflow-hidden">
-    <div class="flex items-center gap-3 border-b border-white/10 px-4 py-2 text-xs text-stone-400">
-      <span class="font-medium text-stone-300">tab.txt</span>
-      {#if status === 'rendering'}<span class="inline-flex items-center gap-1 text-amber-300"><Loader2 size={12} class="animate-spin" /> rendering</span>
-      {:else if dirty}<span class="inline-flex items-center gap-1"><span class="size-1.5 rounded-full bg-amber-400"></span> edited</span>
-      {:else if status === 'ok'}<span class="inline-flex items-center gap-1 text-emerald-300"><Check size={12} /> rendered</span>
-      {:else if status === 'error'}<span class="inline-flex items-center gap-1 text-rose-300"><TriangleAlert size={12} /> error</span>{/if}
-      <span class="ml-auto hidden sm:inline">⌘S to render now</span>
-      <button class="hover:text-stone-200" onclick={() => (help = !help)} aria-label="Syntax help"><CircleHelp size={15} /></button>
+  <div class="panel flex h-[80vh] flex-col overflow-hidden">
+    <div class="flex h-10 items-center gap-3 border-b border-fg/8 px-4 text-xs text-fg-3">
+      <span class="font-mono text-fg-2">tab.txt</span>
+      {#if status === 'rendering'}<span class="inline-flex items-center gap-1.5 text-fg-2"><Loader2 size={12} class="animate-spin" /> Rendering</span>
+      {:else if dirty}<span class="inline-flex items-center gap-1.5"><span class="size-1.5 rounded-full bg-accent"></span> Edited</span>
+      {:else if status === 'ok'}<span class="inline-flex items-center gap-1.5"><Check size={12} class="text-positive" /> Rendered</span>
+      {:else if status === 'error'}<span class="inline-flex items-center gap-1.5 text-negative"><TriangleAlert size={12} /> Error</span>{/if}
+      <span class="ml-auto hidden items-center gap-1.5 sm:inline-flex"><kbd class="kbd">⌘S</kbd> render now</span>
+      <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg {help ? 'text-fg' : ''}" onclick={() => (help = !help)} aria-label="Syntax help" aria-expanded={help}><CircleHelp size={16} /></button>
     </div>
     {#if help}
-      <div class="border-b border-white/10 bg-black/20 px-4 py-3 text-xs leading-relaxed text-stone-400">
-        <code class="text-amber-300">== Verse</code> section ·
+      <div class="border-b border-fg/8 bg-ink px-4 py-3 text-xs leading-5 text-fg-2">
+        <code class="text-accent">== Verse</code> section ·
         <code>bar 12:</code> one bar per line, blank line = new tab line ·
         <code>3/2</code> fret 3 on string 2 (1 = high e) ·
         <code>(0/5 2/4)</code> played together ·
-        <code class="text-stone-500">(7)/3</code> tied ·
-        <code class="text-fuchsia-300">@Am</code> chord name ·
+        <code class="text-fg-3">(7)/3</code> tied ·
+        <code class="text-rose-300">@Am</code> chord name ·
         <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat ·
         click a <code>bar 12:</code> label to play the video from there ·
-        type <code class="text-fuchsia-300">@</code> to complete chord names · fold sections in the gutter (⌘⌥[ / ⌘⌥])
+        type <code class="text-rose-300">@</code> to complete chord names · fold sections in the gutter (<kbd class="kbd">⌘⌥[</kbd> / <kbd class="kbd">⌘⌥]</kbd>)
       </div>
     {/if}
-    <div bind:this={host} class="min-h-0 flex-1 overflow-hidden"></div>
+    <div bind:this={host} class="min-h-0 flex-1 overflow-hidden bg-ink"></div>
     {#if error}
-      <pre class="max-h-40 overflow-auto border-t border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs whitespace-pre-wrap text-rose-200">{error}</pre>
+      <pre class="max-h-40 overflow-auto border-t border-negative/30 bg-negative/10 px-4 py-2 text-xs whitespace-pre-wrap text-fg">{error}</pre>
     {/if}
   </div>
 
   <div class="flex h-[80vh] flex-col gap-4">
     <div class="shrink-0"><VideoPlayer id={song.id} {player} /></div>
-    <div class="min-h-0 flex-1 overflow-y-auto rounded-2xl pr-1 transition {status === 'rendering' ? 'opacity-60' : ''}">
+    <div class="min-h-0 flex-1 overflow-y-auto rounded-2xl pr-1 transition-opacity duration-300 ease-out {status === 'rendering' ? 'opacity-60' : ''}">
       <SheetPreview song={song.id} pages={preview} {version} compact />
     </div>
   </div>

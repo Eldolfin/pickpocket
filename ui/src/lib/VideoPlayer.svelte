@@ -4,7 +4,7 @@
   let { id, player }: { id: string; player: YouTubePlayer } = $props()
 </script>
 
-<div class="overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl shadow-black/50">
+<div class="overflow-hidden rounded-2xl border border-fg/8 bg-black">
   <iframe
     {@attach player.attach}
     title="Video"
