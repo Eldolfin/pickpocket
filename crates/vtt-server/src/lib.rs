@@ -6,7 +6,7 @@
 //! - `GET /api/songs`, `GET|DELETE /api/songs/{id}` (the song with its pages, tab text,
 //!   previews and `timings`: when each bar is played, see `vtt_core::timing`),
 //!   `PUT /api/songs/{id}/tab` (`{text}`), `PUT /api/songs/{id}/meta`
-//!   (`{title, music, arranged}`), `GET /api/songs/{id}/download`
+//!   (`{title, music, arranged, tempo, time, tuning, capo}`), `GET /api/songs/{id}/download`
 //! - backup (zip of `<id>/...` song folders, without the video): `GET /api/songs/{id}/export`,
 //!   `GET /api/export` (whole library), `POST /api/import?replace=<bool>` (the zip as the
 //!   body; `{imported, skipped}`: songs already there are skipped unless `replace`)
@@ -419,6 +419,14 @@ struct MetaIn {
     music: String,
     #[serde(default)]
     arranged: String,
+    #[serde(default)]
+    tempo: Option<u32>,
+    #[serde(default)]
+    time: String,
+    #[serde(default)]
+    tuning: String,
+    #[serde(default)]
+    capo: u32,
 }
 
 async fn save_meta(
@@ -431,6 +439,10 @@ async fn save_meta(
     meta.title = body.title;
     meta.music = body.music;
     meta.arranged = body.arranged;
+    meta.tempo = body.tempo.filter(|&t| t > 0);
+    meta.time = body.time.trim().to_string();
+    meta.tuning = body.tuning.trim().to_string();
+    meta.capo = body.capo;
     pipeline::write_meta(&d, &meta).map_err(ApiError::internal)?;
     let text = read_text(&d.join("tab.txt"));
     let error = build(d, text).await?;
