@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Gauge, Pause, Play, Square } from 'lucide-svelte'
   import { onDestroy } from 'svelte'
+  import { registerActions, shortcutHint } from './actions.svelte'
   import { player } from './playback.svelte'
   import type { Bar } from './tab'
 
@@ -60,12 +61,12 @@
     }
   })
 
-  function keydown(e: KeyboardEvent) {
-    const t = e.target as HTMLElement | null
-    if (e.key !== ' ' || t?.closest('input, textarea, select, button, [contenteditable]')) return
-    e.preventDefault()
-    player.toggle()
-  }
+  // (Space is the video's on the song pages)
+  $effect(() =>
+    registerActions([
+      { id: 'tab.toggle', group: 'Tab playback', label: 'Play / pause the tab', keys: ['Shift+Space'], enabled: () => score.order.length > 0, run: () => player.toggle() },
+    ]),
+  )
 
   const seekSlot = (bar: Bar, i: number) => {
     const idx = player.score.order.indexOf(bar.slots[i])
@@ -78,15 +79,13 @@
   }
 </script>
 
-<svelte:window onkeydown={keydown} />
-
 <div class="panel overflow-hidden">
   <div class="flex min-h-13 flex-wrap items-center gap-3 px-4 py-2 text-sm">
     <button
       class="grid size-9 place-items-center rounded-full bg-accent text-on-accent transition-[background-color,transform] duration-150 ease-out hover:bg-accent-hover active:scale-[0.96] disabled:pointer-events-none disabled:opacity-40"
       onclick={() => player.toggle()}
       disabled={score.order.length === 0}
-      title={player.playing ? 'Pause (space)' : 'Play (space)'}
+      title={(player.playing ? 'Pause' : 'Play') + shortcutHint('tab.toggle')}
       aria-label={player.playing ? 'Pause' : 'Play'}
     >
       {#if player.playing}<Pause size={16} fill="currentColor" />{:else}<Play size={16} fill="currentColor" class="ml-0.5" />{/if}
