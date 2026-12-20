@@ -1,6 +1,7 @@
 // Tab playback: a plucked-string synth (Karplus-Strong, rendered into AudioBuffers)
 // and a look-ahead scheduler on the Web Audio clock. Every slot is an eighth note.
 
+import { untrack } from 'svelte'
 import { parseTab, type Score, type Slot } from './tab'
 
 const TUNING = [64, 59, 55, 50, 45, 40] // MIDI notes of strings 1 (high e) .. 6 (low E)
@@ -71,9 +72,14 @@ class Player {
   private raf = 0
 
   load(text: string) {
-    this.score = parseTab(text)
-    if (this.position >= this.score.order.length) this.position = 0
-    if (this.next > this.score.order.length) this.next = this.score.order.length
+    // untracked: called from an $effect, which must only depend on `text`. Reading
+    // `position`/`score` here made every cursor move re-parse the tab and re-render it,
+    // in a self-invalidating loop (seconds-long frames while playing).
+    untrack(() => {
+      this.score = parseTab(text)
+      if (this.position >= this.score.order.length) this.position = 0
+      if (this.next > this.score.order.length) this.next = this.score.order.length
+    })
   }
 
   private audio() {
