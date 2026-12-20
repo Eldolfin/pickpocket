@@ -5,6 +5,7 @@
   import { api, type SongDetail } from './api'
   import Editor from './Editor.svelte'
   import PagesView from './PagesView.svelte'
+  import Player from './Player.svelte'
   import SheetPreview from './SheetPreview.svelte'
   import { go, refreshLibrary, startJob } from './state.svelte'
 
@@ -116,6 +117,7 @@
       {:else if tab === 'pages'}
         <PagesView {song} />
       {:else}
+        <div class="mx-auto mb-5 max-w-4xl"><Player text={song.tab} showTab /></div>
         <SheetPreview song={id} pages={song.preview} {version} />
       {/if}
     </div>

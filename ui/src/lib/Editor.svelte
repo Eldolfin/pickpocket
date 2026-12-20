@@ -2,6 +2,8 @@
   import { Check, CircleHelp, Loader2, TriangleAlert } from 'lucide-svelte'
   import { untrack } from 'svelte'
   import { api, type SongDetail } from './api'
+  import Player from './Player.svelte'
+  import { player } from './playback.svelte'
   import SheetPreview from './SheetPreview.svelte'
 
   let { song, onSaved }: { song: SongDetail; onSaved: () => void } = $props()
@@ -48,29 +50,59 @@
     }
   }
 
-  // light syntax highlighting, drawn behind a transparent textarea
+  // light syntax highlighting, drawn behind a transparent textarea; the slot being
+  // played is outlined
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-  function highlight(src: string) {
+  const fmt = (s: string) =>
+    esc(s)
+      .replace(/(\|:|:\|x\d+)/g, '<span class="text-sky-300 font-semibold">$1</span>')
+      .replace(/(@\S+)/g, '<span class="text-fuchsia-300">$1</span>')
+      .replace(/(\(\d+\)\/\d)/g, '<span class="text-stone-500">$1</span>')
+  type Cursor = { line: number; start: number; end: number } | null
+  function highlight(src: string, cur: Cursor) {
     return (
       src
         .split('\n')
-        .map((line) => {
+        .map((line, i) => {
           if (line.startsWith('==')) return `<span class="text-amber-300 font-semibold">${esc(line)}</span>`
           const m = line.match(/^(bar\s+\d+:)(.*)$/)
           if (!m) return esc(line)
-          const body = esc(m[2])
-            .replace(/(\|:|:\|x\d+)/g, '<span class="text-sky-300 font-semibold">$1</span>')
-            .replace(/(@\S+)/g, '<span class="text-fuchsia-300">$1</span>')
-            .replace(/(\(\d+\)\/\d)/g, '<span class="text-stone-500">$1</span>')
+          let body = fmt(m[2])
+          if (cur && cur.line === i) {
+            const a = cur.start - m[1].length
+            const b = cur.end - m[1].length
+            if (a >= 0 && b > a && b <= m[2].length)
+              body = `${fmt(m[2].slice(0, a))}<span class="rounded-sm bg-amber-400/30 text-amber-50 ring-1 ring-amber-400/70">${fmt(m[2].slice(a, b))}</span>${fmt(m[2].slice(b))}`
+            return `<span class="bg-amber-400/10"><span class="text-amber-400/80">${m[1]}</span>${body}</span>`
+          }
           return `<span class="text-stone-600">${m[1]}</span>${body}`
         })
         .join('\n') + '\n'
     )
   }
+  const cursor = $derived.by((): Cursor => {
+    const slot = player.current
+    if (!slot) return null
+    const bar = player.score.bars[slot.bar]
+    return bar ? { line: bar.line, start: slot.start, end: slot.end } : null
+  })
+
+  // follow the playing line
+  $effect(() => {
+    const line = cursor?.line
+    if (line == null || !area || !player.playing) return
+    const top = 12 + line * 24 // py-3, leading-6
+    if (top < area.scrollTop || top + 24 > area.scrollTop + area.clientHeight) {
+      area.scrollTop = Math.max(0, top - area.clientHeight / 3)
+      syncScroll()
+    }
+  })
   const syncScroll = () => backdrop && area && ((backdrop.scrollTop = area.scrollTop), (backdrop.scrollLeft = area.scrollLeft))
 </script>
 
 <svelte:window onkeydown={keydown} />
+
+<div class="mb-4"><Player {text} /></div>
 
 <div class="grid gap-4 lg:grid-cols-2">
   <div class="glass flex h-[80vh] flex-col overflow-hidden">
@@ -95,7 +127,7 @@
       </div>
     {/if}
     <div class="relative flex-1 overflow-hidden font-mono text-[13px] leading-6">
-      <pre bind:this={backdrop} aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden px-4 py-3 whitespace-pre text-stone-200">{@html highlight(text)}</pre>
+      <pre bind:this={backdrop} aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden px-4 py-3 whitespace-pre text-stone-200">{@html highlight(text, cursor)}</pre>
       <textarea
         bind:this={area}
         bind:value={text}
