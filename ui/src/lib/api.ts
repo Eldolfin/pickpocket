@@ -21,6 +21,9 @@ export type Song = {
   has_pdf: boolean
   running: boolean
   queued: boolean
+  added: number // Unix seconds
+  favorite: boolean
+  tags: string[]
 }
 
 export type Page = {
@@ -109,6 +112,8 @@ export const api = {
   jobs: () => fetch('/api/jobs').then(json<QueuedJob[]>),
   removeJob: (job: string) => fetch(`/api/jobs/${job}`, { method: 'DELETE' }).then(json<{}>),
   clearJobs: () => fetch('/api/jobs', { method: 'DELETE' }).then(json<{}>),
+  saveLibrary: (id: string, lib: { favorite: boolean; tags: string[] }) =>
+    put(`/api/songs/${id}/library`, lib).then(json<{ favorite: boolean; tags: string[] }>),
   history: (id: string) => fetch(`/api/songs/${id}/history`).then(json<Version[]>),
   version: (id: string, version: string) =>
     fetch(`/api/songs/${id}/history/${version}`).then(json<{ id: string; time: number; kind: VersionKind; text: string }>),
