@@ -63,6 +63,7 @@ class Player {
 
   private ctx: AudioContext | null = null
   private out: AudioNode | null = null
+  private end: number | null = null // stop before this slot (playing one bar), null: to the end
   private next = 0 // next slot to schedule
   private nextTime = 0
   private queue: { time: number; index: number }[] = []
@@ -101,6 +102,26 @@ class Player {
 
   async play() {
     if (this.playing || this.score.order.length === 0) return
+    this.end = null
+    await this.start()
+  }
+
+  /** Bar index (in score.bars) being played on its own by `playBar`, or null. */
+  get soloBar(): number | null {
+    return this.playing && this.end != null ? (this.score.order[this.position]?.bar ?? null) : null
+  }
+
+  /** Play one bar (index in score.bars) once, from its first playing, then stop. */
+  async playBar(bar: number) {
+    const from = this.barPosition(bar)
+    if (from < 0) return
+    this.halt()
+    this.position = from
+    this.end = from + this.score.bars[bar].slots.length
+    await this.start()
+  }
+
+  private async start() {
     const ctx = this.audio()
     if (ctx.state === 'suspended') await ctx.resume()
     if (this.position >= this.score.order.length) this.position = 0
@@ -174,7 +195,8 @@ class Player {
     if (!ctx || !this.out) return
     const order = this.score.order
     const step = 30 / Math.max(30, Math.min(240, this.bpm || 90)) // an eighth note
-    while (this.next < order.length && this.nextTime < ctx.currentTime + LOOKAHEAD) {
+    const end = Math.min(order.length, this.end ?? order.length)
+    while (this.next < end && this.nextTime < ctx.currentTime + LOOKAHEAD) {
       const slot = order[this.next]
       for (const n of slot.notes) {
         if (n.tied) continue // still ringing from before
@@ -193,10 +215,11 @@ class Player {
       this.next++
       this.nextTime += step
     }
-    if (this.next >= order.length && ctx.currentTime >= this.nextTime) {
+    if (this.next >= end && ctx.currentTime >= this.nextTime) {
       // played to the end: let the last notes ring
       this.halt(false)
       this.position = 0
+      this.end = null
     }
   }
 

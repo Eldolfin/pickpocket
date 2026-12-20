@@ -18,6 +18,7 @@
     lineNumbers,
   } from '@codemirror/view'
   import { onMount, untrack } from 'svelte'
+  import { playBar } from './barplay'
   import { api, file, type NoteConfidence, type SongDetail } from './api'
   import { player as synth } from './playback.svelte'
   import { barAt, barStart, type YouTubePlayer } from './player.svelte'
@@ -371,6 +372,7 @@
         doc: text,
         extensions: [
           lineNumbers(),
+          playBar(),
           foldGutter({ openText: '▾', closedText: '▸' }),
           highlightActiveLineGutter(),
           highlightActiveLine(),
@@ -483,6 +485,7 @@
         <code class="text-(--syntax-repeat)">|:</code> … <code class="text-(--syntax-repeat)">:|x2</code> repeat ·
         <code class="underline decoration-accent decoration-wavy underline-offset-4">7/3</code> uncertain read, check it against the video (<kbd class="kbd">⌥N</kbd> reviews them one by one) ·
         click a <code>bar 12:</code> label to play the video from there ·
+        <kbd class="kbd">⌘↵</kbd> or the play button in the gutter plays the bar under the cursor on the synth ·
         type <code class="text-(--syntax-chord)">@</code> to complete chord names · fold sections in the gutter (<kbd class="kbd">⌘⌥[</kbd> / <kbd class="kbd">⌘⌥]</kbd>)
       </div>
     {/if}
