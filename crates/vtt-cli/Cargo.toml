@@ -3,6 +3,7 @@ name = "vtt-cli"
 description = "video-to-tab command line"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [[bin]]
 name = "video-to-tab"

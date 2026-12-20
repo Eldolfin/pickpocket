@@ -413,7 +413,6 @@ pub fn extract_pages(
     };
 
     // Page finishing (worker thread): picks, median strip, label vote, files.
-    let label_ocr = crate::ocr::Cached::new(ocr);
     let finish = |i: usize, seg: Segment| -> Result<Page, PagesError> {
         let n = seg.frames.len() as f64;
         let mut picks: Vec<usize> = linspace(n * 0.1, n * 0.9 - 1.0, 5)
@@ -433,7 +432,7 @@ pub fn extract_pages(
         let t_label = std::time::Instant::now();
         let votes: Vec<String> = frames
             .par_iter()
-            .map(|f| read_label(f, top - crop_top, &label_ocr))
+            .map(|f| read_label(f, top - crop_top, ocr))
             .collect();
         tracing::debug!(
             "page {i}: labels in {:.2}s",

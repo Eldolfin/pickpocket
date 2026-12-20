@@ -50,6 +50,32 @@ yt-dlp for YouTube) on the PATH.
 
     uv run pytest      # ~40 s, offline, data in tests/cases (see its README)
 
-## Plans
+## Rust version
 
-[`docs/rust-rewrite-plan.md`](docs/rust-rewrite-plan.md): rewrite in Rust with feature parity.
+A Rust rewrite with the same usage and outputs lives next to the Python package
+(Cargo workspace at the repo root: `crates/vtt-core` = the pipeline as a library,
+`crates/vtt-cli` = the `video-to-tab` binary). Status, parity results and timings:
+[`docs/rust-status.md`](docs/rust-status.md); plan:
+[`docs/rust-rewrite-plan.md`](docs/rust-rewrite-plan.md).
+
+    cargo build --release
+    ./target/release/video-to-tab https://www.youtube.com/watch?v=K643ZIiG-18   # -o work
+    cargo test --release        # parity gate on tests/cases (+ OpenCV-port and geometry tests)
+
+Requirements: a Rust toolchain (1.92+), `ffmpeg`/`ffprobe` on the PATH, libtesseract
+with its English data (found with pkg-config at build time: `brew install tesseract
+pkg-config` / `apt install libtesseract-dev tesseract-ocr pkg-config`). Typst is
+compiled in-process with a vendored `fretwork` (no typst install, works offline).
+`yt-dlp` is taken from `$VTT_YTDLP` or the PATH, or downloaded on first use into
+`~/.cache/video-to-tab/` (YouTube also needs `deno` for yt-dlp). About 2.5× faster
+than the Python tool on full videos.
+
+Options: `--ocr ocrs` (pure-Rust OCR, build with `--features vtt-core/ocrs`;
+experimental, much less accurate), `RUST_LOG=info` for stage timings. Cargo features
+of `vtt-core`: `tesseract` and `embedded-typst` (default; without the latter the
+`typst` CLI is used). `video-to-tab serve` delegates to the Python web UI.
+
+Developer helpers: `cargo run --release -p vtt-core --example read_strips --
+tests/cases/<id>` (OCR a case's strips), `--example time_cases` (per-stage timings;
+Python: `uv run python scripts/time_cases.py`), `scripts/dump_*.py` +
+`--example dump_*` (diff intermediates of both implementations).

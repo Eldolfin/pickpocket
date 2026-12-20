@@ -3,6 +3,7 @@ name = "vtt-core"
 description = "video-to-tab core: YouTube guitar tutorial video -> tab text -> Typst/PDF"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 ab_glyph = "0.2.33"
