@@ -6,7 +6,9 @@
 
 pub mod bars;
 pub mod cv;
+pub mod download;
 pub mod draw;
+pub mod events;
 pub mod geometry;
 pub mod glyphs;
 pub mod image;
@@ -14,6 +16,7 @@ pub mod ink;
 pub mod model;
 pub mod ocr;
 pub mod pages;
+pub mod pipeline;
 pub mod strip;
 pub mod tabtext;
 pub mod typst;

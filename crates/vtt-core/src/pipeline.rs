@@ -1,0 +1,323 @@
+//! The whole pipeline as one function emitting progress [`Event`]s, shared by the CLI
+//! and (later) a UI. A song lives in `work/<video id>/`; `meta.json` describes it.
+//!
+//! Outputs (same names and formats as the Python tool, so both can be diffed):
+//! `video.mp4`, `info.json`, `meta.json`, `frames/` + `pages.json` + `contact_sheet.jpg`
+//! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
+//! each strip), `tab.txt`, `song.typ`, `song.pdf`, `preview/page-N.svg`.
+
+use crate::bars::{self, Merged};
+use crate::download::{self, DownloadedVideo};
+use crate::draw;
+use crate::events::{Detail, Event, SongMeta, Stage};
+use crate::image::{self, Bgr};
+use crate::model::Page;
+use crate::ocr::Ocr;
+use crate::pages;
+use crate::strip::StripTab;
+use crate::typst;
+use std::path::{Path, PathBuf};
+
+/// Any pipeline failure, as a message.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct PipelineError(pub String);
+
+macro_rules! from_err {
+    ($($t:ty),*) => {$(
+        impl From<$t> for PipelineError {
+            fn from(e: $t) -> Self {
+                PipelineError(e.to_string())
+            }
+        }
+    )*};
+}
+from_err!(
+    std::io::Error,
+    download::DownloadError,
+    pages::PagesError,
+    bars::ReadError,
+    image::ImageError,
+    serde_json::Error
+);
+
+pub type Emit<'a> = &'a mut dyn FnMut(Event);
+
+/// Download + pages + OCR + PDF. Returns the song directory.
+pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, PipelineError> {
+    emit(Event::progress(Stage::Download, 0.0));
+    let video = download::download(url, out, 1080, &mut |f| {
+        emit(Event::progress(Stage::Download, f))
+    })?;
+    let work = video
+        .path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| out.to_path_buf());
+    let (title, music, arranged) = typst::song_meta(&video.title, &video.uploader);
+    let mut meta = SongMeta {
+        id: video.id.clone(),
+        url: format!("https://www.youtube.com/watch?v={}", video.id),
+        video_title: video.title.clone(),
+        uploader: video.uploader.clone(),
+        duration: video.duration,
+        title,
+        music,
+        arranged,
+        status: "processing".into(),
+        ..Default::default()
+    };
+    write_meta(&work, &meta)?;
+    emit(Event::done(
+        Stage::Download,
+        Detail::Meta {
+            meta: Box::new(meta.clone()),
+        },
+    ));
+    match process(&video, &work, &mut meta, ocr, emit) {
+        Ok(()) => Ok(work),
+        Err(e) => {
+            meta.status = "error".into();
+            meta.error = Some(Some(e.to_string()));
+            write_meta(&work, &meta)?;
+            Err(e)
+        }
+    }
+}
+
+fn process(
+    video: &DownloadedVideo,
+    work: &Path,
+    meta: &mut SongMeta,
+    ocr: &dyn Ocr,
+    emit: Emit,
+) -> Result<(), PipelineError> {
+    emit(Event::progress(Stage::Pages, 0.0));
+    let pages = {
+        let emit = std::cell::RefCell::new(&mut *emit);
+        pages::extract_pages(
+            &video.path,
+            work,
+            &pages::Options::default(),
+            ocr,
+            &mut |f| (emit.borrow_mut())(Event::progress(Stage::Pages, f)),
+            &mut |p| {
+                let image = p
+                    .strip
+                    .strip_prefix(work)
+                    .unwrap_or(&p.strip)
+                    .display()
+                    .to_string();
+                (emit.borrow_mut())(Event {
+                    stage: Stage::Pages,
+                    progress: 0.0,
+                    detail: Detail::Page {
+                        page: p.clone(),
+                        image,
+                    },
+                })
+            },
+        )?
+    };
+    let mut warnings = vec![];
+    if !pages.is_empty()
+        && pages.iter().map(|p| p.end - p.start).sum::<f64>() / (pages.len() as f64) < 2.5
+    {
+        warnings.push(
+            "The tab seems to scroll continuously instead of flipping pages: this layout is not supported \
+             yet, expect duplicated or garbled bars."
+                .to_string(),
+        );
+    }
+    if pages.is_empty() {
+        warnings.push("No tab found in this video.".to_string());
+    }
+    emit(Event::done(
+        Stage::Pages,
+        Detail::Pages {
+            count: pages.len(),
+            warnings: warnings.clone(),
+        },
+    ));
+
+    emit(Event::progress(Stage::Ocr, 0.0));
+    let text = if pages.is_empty() {
+        String::new()
+    } else {
+        read_pages(&pages, work, ocr)?
+    };
+    let n_bars = text.lines().filter(|l| l.starts_with("bar")).count();
+    emit(Event::done(Stage::Ocr, Detail::Bars { bars: n_bars }));
+
+    emit(Event::progress(Stage::Pdf, 0.0));
+    let error = build(work, &text)?;
+    meta.status = if error.is_none() { "done" } else { "error" }.into();
+    meta.warnings = Some(warnings);
+    meta.error = Some(error.clone());
+    write_meta(work, meta)?;
+    emit(Event::done(Stage::Pdf, Detail::Pdf { error }));
+    Ok(())
+}
+
+/// OCR all page strips; save overlays and the tab text (`tab.txt`). Returns the text.
+pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<String, PipelineError> {
+    let ocr_dir = out_dir.join("ocr");
+    std::fs::create_dir_all(&ocr_dir)?;
+    let images = pages
+        .iter()
+        .map(|p| image::load_bgr(&p.strip))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut tabs = bars::read_strips(&images, ocr)?;
+    let mut overlays = vec![];
+    for (p, tab) in pages.iter().zip(&tabs) {
+        let ov = debug_overlay(&tab.image, tab);
+        image::save(&ov, &ocr_dir.join(format!("page_{:03}.png", p.index)), 95)?;
+        overlays.push(draw::resize_to_width(&ov, 960));
+    }
+    image::save(&Bgr::vstack(&overlays), &out_dir.join("ocr_sheet.jpg"), 85)?;
+    let (merged, conflicts): (Merged, _) = bars::merge_bars(&mut tabs);
+    for (num, page) in conflicts {
+        tracing::warn!("bar {num} reads differently on page {}", pages[page].index);
+    }
+    let labels: Vec<String> = pages.iter().map(|p| p.label.clone()).collect();
+    let text = bars::format_tab(&merged, &tabs, &labels).to_string();
+    std::fs::write(out_dir.join("tab.txt"), &text)?;
+    Ok(text)
+}
+
+/// The strip with detections drawn on it, above a panel redrawing what was read at the
+/// same positions, for side-by-side checking.
+pub fn debug_overlay(img: &Bgr, tab: &StripTab) -> Bgr {
+    let (w, h) = (img.w as i64, img.h as i64);
+    let (top, bottom) = (tab.lines[0], tab.lines[tab.lines.len() - 1]);
+    let mut out = img.clone();
+    for &y in &tab.lines {
+        draw::hline(&mut out, y as i64, 0, w, 1, [255, 200, 0]);
+    }
+    for &x in &tab.barlines {
+        draw::vline(&mut out, x as i64, 0, h, 2, [0, 160, 255]);
+    }
+    for g in &tab.glyphs {
+        let b = g.bbox;
+        let color = if g.label.is_empty() {
+            [0, 0, 255]
+        } else {
+            [0, 180, 0]
+        };
+        draw::rect(
+            &mut out,
+            b.x as i64 - 2,
+            b.y as i64 - 2,
+            b.right() as i64 + 2,
+            b.bottom() as i64 + 2,
+            color,
+        );
+    }
+    let mut panel = Bgr::filled(img.w, img.h, 3, 255);
+    for &y in &tab.lines {
+        draw::hline(&mut panel, y as i64, 0, w, 1, [190, 190, 190]);
+    }
+    for &x in &tab.barlines {
+        draw::vline(
+            &mut panel,
+            x as i64,
+            top as i64,
+            bottom as i64,
+            2,
+            [0, 0, 0],
+        );
+    }
+    for bar in &tab.bars {
+        let num = bar.number.map_or("None".to_string(), |n| n.to_string());
+        draw::text(
+            &mut panel,
+            &num,
+            bar.x0 as i64 + 4,
+            (top - 8.0) as i64,
+            15.0,
+            [0, 0, 200],
+        );
+        for (cx, name) in &bar.chords {
+            draw::text(
+                &mut panel,
+                name,
+                *cx as i64,
+                (top - 30.0) as i64,
+                24.0,
+                [200, 0, 200],
+            );
+        }
+        for ev in &bar.events {
+            for nt in &ev.notes {
+                let txt = if nt.tied {
+                    format!("({})", nt.fret)
+                } else {
+                    nt.fret.to_string()
+                };
+                let y = tab.lines[nt.string as usize - 1] as i64;
+                let (tw, th) = draw::text_size(&txt, 18.0);
+                let x0 = (nt.x - tw as f64 / 2.0) as i64;
+                draw::fill_rect(
+                    &mut panel,
+                    x0 - 2,
+                    y - th / 2 - 2,
+                    x0 + tw + 2,
+                    y + th / 2 + 2,
+                    [255, 255, 255],
+                );
+                draw::text(&mut panel, &txt, x0, y + th / 2, 18.0, [200, 0, 0]);
+            }
+        }
+    }
+    Bgr::vstack(&[out, panel])
+}
+
+/// (Re)write `tab.txt`, `song.typ` and `song.pdf` (+ SVG previews) from tab text.
+/// Returns the Typst error, if any.
+pub fn build(work: &Path, text: &str) -> Result<Option<String>, PipelineError> {
+    let meta = load_meta(work);
+    std::fs::write(work.join("tab.txt"), text)?;
+    let typ = work.join("song.typ");
+    std::fs::write(
+        &typ,
+        typst::to_typst(text, &meta.title, &meta.music, &meta.arranged),
+    )?;
+    let result =
+        typst::compile_pdf(&typ).and_then(|_| typst::compile_svgs(&typ, &work.join("preview")));
+    Ok(result.err().map(|e| e.to_string()))
+}
+
+/// `meta.json` of a song directory (defaults when missing).
+pub fn load_meta(work: &Path) -> SongMeta {
+    std::fs::read_to_string(work.join("meta.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| {
+            let name = work
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            SongMeta {
+                id: name.clone(),
+                title: name,
+                ..Default::default()
+            }
+        })
+}
+
+pub fn write_meta(work: &Path, meta: &SongMeta) -> Result<(), PipelineError> {
+    std::fs::write(work.join("meta.json"), serde_json::to_string_pretty(meta)?)?;
+    Ok(())
+}
+
+/// File name for the downloadable PDF.
+pub fn pdf_name(meta: &SongMeta) -> String {
+    format!(
+        "{}.pdf",
+        typst::slug(if meta.title.is_empty() {
+            "tab"
+        } else {
+            &meta.title
+        })
+    )
+}
