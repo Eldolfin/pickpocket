@@ -21,6 +21,7 @@
   import { registerActions } from './actions.svelte'
   import { playBar, playBarAtCursor } from './barplay'
   import { api, file, type NoteConfidence, type SongDetail } from './api'
+  import Fretboard from './Fretboard.svelte'
   import { player as synth } from './playback.svelte'
   import { barAt, barStart, type YouTubePlayer } from './player.svelte'
   import ReviewPanel from './ReviewPanel.svelte'
@@ -553,6 +554,7 @@
 
   <div class="flex flex-col gap-4 lg:h-[80vh]">
     <div class="shrink-0"><VideoPlayer id={song.id} {player} /></div>
+    <div class="shrink-0"><Fretboard {timings} video={player} tuning={song.tuning} capo={song.capo} /></div>
     <div class="min-h-0 flex-1 overflow-y-auto rounded-2xl pr-1 transition-opacity duration-300 ease-out {status === 'rendering' ? 'opacity-60' : ''}">
       <SheetPreview song={song.id} pages={preview} {version} compact />
     </div>

@@ -25,7 +25,9 @@ Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
 next to the YouTube player to compare. Video and bars are synced: click a bar (in the
 bar list beside the sheet, or a `bar N:` label in the editor) to play the video from
-there, and the bar being played is highlighted. The title form also edits the sheet
+there, and the bar being played is highlighted. A fretboard under the video shows
+where the notes being played are on the neck (tuning and capo included), following the
+video or the tab synth. The title form also edits the sheet
 header: tempo, time signature, tuning and capo (`meta.json`). Notes the OCR was unsure
 about are underlined in the editor; *N to check* (or <kbd>⌥N</kbd>) opens the review
 mode, which steps through them least sure first, showing each one boxed on its strip
