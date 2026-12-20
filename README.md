@@ -18,8 +18,10 @@ compiled in-process with a vendored `fretwork` (no typst install, works offline)
 
 Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
-next to the YouTube player to compare. The title form also edits the sheet header: tempo,
-time signature, tuning and capo (`meta.json`). Songs are kept in `work/`.
+next to the YouTube player to compare. Video and bars are synced: click a bar (in the
+bar list beside the sheet, or a `bar N:` label in the editor) to play the video from
+there, and the bar being played is highlighted. The title form also edits the sheet
+header: tempo, time signature, tuning and capo (`meta.json`). Songs are kept in `work/`.
 
 Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
 `crates/vtt-server/web/` (committed and embedded in the binary, so Node is only
@@ -32,7 +34,8 @@ progress over server-sent events.
     video-to-tab https://www.youtube.com/watch?v=K643ZIiG-18     # -o work
 
 Output in `work/<video id>/`: `song.pdf` and `song.typ`, plus `tab.txt` (the tab
-as text), `contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read,
+as text), `timings.json` (when each bar is played: page start/end + the playhead
+position tracked during page detection), `contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read,
 drawn under each original strip) for checking.
 
 Options: `--ocr ocrs` (pure-Rust OCR, build with `--features vtt-core/ocrs`;
