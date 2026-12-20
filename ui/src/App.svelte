@@ -1,14 +1,23 @@
 <script lang="ts">
-  import { Activity, Library, Monitor, Moon, Sun } from 'lucide-svelte'
+  import { Activity, Keyboard, Library, Monitor, Moon, Sun } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import About from './lib/About.svelte'
+  import { handleShortcut, registerActions, shortcutHint } from './lib/actions.svelte'
   import Home from './lib/Home.svelte'
+  import Shortcuts from './lib/Shortcuts.svelte'
   import SongView from './lib/SongView.svelte'
   import { go, job, queue, refreshHealth, refreshQueue, route, system } from './lib/state.svelte'
   import { cycleTheme, theme } from './lib/theme.svelte'
 
   const themeLabel = $derived({ system: 'Theme: system', light: 'Theme: light', dark: 'Theme: dark' }[theme.pref])
   const waiting = $derived(queue.jobs.filter((j) => j.status === 'queued').length)
+
+  let showShortcuts = $state(false)
+  $effect(() =>
+    registerActions([
+      { id: 'app.shortcuts', group: 'General', label: 'Show the keyboard shortcuts', keys: ['?'], run: () => (showShortcuts = !showShortcuts) },
+    ]),
+  )
 
   onMount(() => {
     // once at start, for the warning dot (the System page re-checks)
@@ -19,6 +28,9 @@
     return () => clearInterval(t)
   })
 </script>
+
+<svelte:window onkeydown={handleShortcut} />
+<Shortcuts bind:open={showShortcuts} />
 
 <div class="mx-auto flex min-h-screen max-w-7xl flex-col px-4 pb-16 sm:px-6">
   <header class="flex h-16 items-center justify-between gap-2">
@@ -44,6 +56,7 @@
           <span class="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-negative" title="Something required is missing"></span>
         {/if}
       </button>
+      <button class="btn-ghost px-2.5 pointer-coarse:hidden" onclick={() => (showShortcuts = true)} title={`Keyboard shortcuts${shortcutHint('app.shortcuts')}`} aria-label="Keyboard shortcuts"><Keyboard size={16} class="text-fg-2" /></button>
       <button class="btn-ghost px-2.5" onclick={cycleTheme} title={themeLabel} aria-label={themeLabel}>
         {#if theme.pref === 'light'}<Sun size={16} class="text-fg-2" />{:else if theme.pref === 'dark'}<Moon size={16} class="text-fg-2" />{:else}<Monitor size={16} class="text-fg-2" />{/if}
       </button>

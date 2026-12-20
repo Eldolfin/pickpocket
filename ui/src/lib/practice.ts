@@ -76,3 +76,58 @@ export function toggleLoop(player: YouTubePlayer, timings: BarTiming[]): boolean
 /** Whether `bar` is in the loop. */
 export const inLoop = (player: YouTubePlayer, bar: number) =>
   player.loop != null && bar >= player.loop.from && bar <= player.loop.to
+
+/**
+ * Which section each bar of the tab text is in (`== Name` headings). Without headings, the
+ * tab lines (bars between blank lines) stand in for sections.
+ */
+export function barSections(text: string): Map<number, number> {
+  const lines = text.split('\n')
+  const headings = lines.some((l) => /^==/.test(l))
+  const out = new Map<number, number>()
+  let section = 0
+  let fresh = true // nothing in the current section yet
+  for (const line of lines) {
+    const b = line.match(/^bar\s+(\d+):/)
+    if (b) {
+      out.set(Number(b[1]), section)
+      fresh = false
+    } else if ((headings ? /^==/.test(line) : !line.trim()) && !fresh) {
+      section++
+      fresh = true
+    }
+  }
+  return out
+}
+
+/** When each playing of a section starts in the video (a repeated section starts again). */
+export function sectionStarts(text: string, timings: BarTiming[]): number[] {
+  const sections = barSections(text)
+  const out: number[] = []
+  let prev: number | undefined
+  for (const t of timings) {
+    const s = sections.get(t.bar)
+    if (s === undefined) continue
+    if (s !== prev) out.push(t.start)
+    prev = s
+  }
+  return out
+}
+
+/** Play from the start of the next section. False if there's none. */
+export function nextSection(player: YouTubePlayer, starts: number[]): boolean {
+  const t = starts.find((s) => s > player.time + 0.25)
+  if (t !== undefined) player.seek(t)
+  return t !== undefined
+}
+
+/**
+ * Play from the start of the section being played or, right after its start (like a
+ * "previous track" button), of the one before. False if there's none.
+ */
+export function previousSection(player: YouTubePlayer, starts: number[]): boolean {
+  const before = starts.filter((s) => s < player.time - 1.5)
+  const t = before.length ? before[before.length - 1] : starts[0]
+  if (t !== undefined) player.seek(t)
+  return t !== undefined
+}

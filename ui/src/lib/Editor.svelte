@@ -18,6 +18,7 @@
     lineNumbers,
   } from '@codemirror/view'
   import { onMount, untrack } from 'svelte'
+  import { registerActions } from './actions.svelte'
   import { api, file, type NoteConfidence, type SongDetail } from './api'
   import { player as synth } from './playback.svelte'
   import { barAt, barStart, type YouTubePlayer } from './player.svelte'
@@ -70,19 +71,29 @@
     if (!res.error) onSaved()
   }
 
-  function keydown(e: KeyboardEvent) {
-    if ((e.metaKey || e.ctrlKey) && e.key === 's') {
-      e.preventDefault()
-      clearTimeout(timer)
-      render()
-    }
-    // next uncertain note (review mode)
-    if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyN') {
-      e.preventDefault()
-      if (reviewing) moveReview(1)
-      else openReview()
-    }
-  }
+  $effect(() =>
+    registerActions([
+      {
+        id: 'editor.render',
+        group: 'Editor',
+        label: 'Render the sheet now',
+        keys: ['Mod+s'],
+        inInputs: true,
+        run: () => {
+          clearTimeout(timer)
+          render()
+        },
+      },
+      {
+        id: 'editor.review',
+        group: 'Editor',
+        label: 'Next uncertain note',
+        keys: ['Alt+n'],
+        inInputs: true,
+        run: () => (reviewing ? moveReview(1) : openReview()),
+      },
+    ]),
+  )
 
   // video sync: the bar being played is highlighted, a click on a `bar N:` label plays it
   const timings = $derived(song.timings ?? [])
@@ -445,8 +456,6 @@
     { dark: true },
   )
 </script>
-
-<svelte:window onkeydown={keydown} />
 
 <div class="mb-4"><TabPlayer {text} /></div>
 

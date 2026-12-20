@@ -110,6 +110,13 @@ export class YouTubePlayer {
     this.#reported = { ...this.#reported, time: t, at: performance.now() }
   }
 
+  /** Pause, or play from where it is. */
+  togglePlay() {
+    this.#reported = { ...this.#reported, time: this.#now(), at: performance.now() }
+    this.playing = !this.playing
+    this.#command(this.playing ? 'playVideo' : 'pauseVideo')
+  }
+
   /** Change the playback speed (YouTube supports 0.25 to 2). */
   setRate(rate: number) {
     this.#reported = { ...this.#reported, time: this.#now(), at: performance.now(), rate }

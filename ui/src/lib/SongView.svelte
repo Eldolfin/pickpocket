@@ -2,6 +2,7 @@
   import { Archive, Download, ExternalLink, FileText, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Star, Trash2, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
+  import { registerActions } from './actions.svelte'
   import { api, exportUrl, TUNINGS, type SongDetail, type SongMeta } from './api'
   import BarNav from './BarNav.svelte'
   import ChannelAvatar from './ChannelAvatar.svelte'
@@ -9,6 +10,7 @@
   import History from './History.svelte'
   import PagesView from './PagesView.svelte'
   import { YouTubePlayer } from './player.svelte'
+  import { faster, nextSection, previousSection, sectionStarts, slower, toggleLoop } from './practice'
   import SheetPreview from './SheetPreview.svelte'
   import TagEditor from './TagEditor.svelte'
   import TabPlayer from './TabPlayer.svelte'
@@ -79,6 +81,22 @@
     await startJob(song.url, true)
     go('#/')
   }
+
+  // practice shortcuts, on the tabs with the video (bluetooth page turners send arrow or page keys)
+  const timings = $derived(song?.timings ?? [])
+  const starts = $derived(song ? sectionStarts(song.tab, timings) : [])
+  $effect(() => {
+    const video = () => song != null && tab !== 'history'
+    const practice = 'Practice'
+    return registerActions([
+      { id: 'video.toggle', group: practice, label: 'Play / pause the video', keys: ['Space'], enabled: video, run: () => player.togglePlay() },
+      { id: 'video.prevSection', group: practice, label: 'Previous section', keys: ['ArrowLeft', 'PageUp'], enabled: () => video() && starts.length > 0, run: () => previousSection(player, starts) },
+      { id: 'video.nextSection', group: practice, label: 'Next section', keys: ['ArrowRight', 'PageDown'], enabled: () => video() && starts.length > 0, run: () => nextSection(player, starts) },
+      { id: 'video.loop', group: practice, label: 'Loop the current bar / stop looping', keys: ['l'], enabled: () => video() && (player.loop != null || timings.length > 0), run: () => toggleLoop(player, timings) },
+      { id: 'video.slower', group: practice, label: 'Slower', keys: ['-'], enabled: video, run: () => slower(player) },
+      { id: 'video.faster', group: practice, label: 'Faster', keys: ['+', '='], enabled: video, run: () => faster(player) },
+    ])
+  })
 
   const channel = $derived(song ? song.channel || song.uploader : '')
 
