@@ -29,6 +29,11 @@ edits, restores, and the current tab before a re-run overwrites it): the History
 lists them with a diff against the current tab or the previous version, and restores
 one.
 
+Backup: *Export* on a song or *Export all* on the home page downloads a zip of the
+song folders (`<id>/...`, without the video, which can be downloaded again); *Import*
+adds the songs of such a zip to the library (asking before replacing existing ones),
+e.g. to move them to another machine or work directory.
+
 Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
 `crates/vtt-server/web/` (committed and embedded in the binary, so Node is only
 needed to change the UI: `cd ui && npm install && npm run dev` with `video-to-tab
