@@ -36,6 +36,19 @@ export type JobEvent =
   | { stage: 'done' }
   | { stage: 'error'; error: string }
 
+export type Dependency = {
+  name: string
+  purpose: string
+  ok: boolean
+  required: boolean // otherwise optional or fetched on demand
+  version: string | null
+  path: string | null
+  detail: string | null
+  hint: string | null
+}
+
+export type Health = { status: 'ok' | 'degraded'; version: string; ocr: string; dependencies: Dependency[] }
+
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let detail = res.statusText
@@ -57,6 +70,7 @@ export const api = {
     put(`/api/songs/${id}/tab`, { text }).then(json<{ error: string | null; preview: string[] }>),
   saveMeta: (id: string, meta: { title: string; music: string; arranged: string }) =>
     put(`/api/songs/${id}/meta`, meta).then(json<{ error: string | null }>),
+  health: () => fetch('/api/health').then(json<Health>),
   active: () => fetch('/api/jobs').then(json<{ job: string; song: string; url: string }[]>),
   remove: (id: string) => fetch(`/api/songs/${id}`, { method: 'DELETE' }).then(json<{}>),
   start: (url: string, force = false) =>

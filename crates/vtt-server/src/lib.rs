@@ -8,6 +8,8 @@
 //! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
 //! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
 //!   `GET /api/jobs/{job}/events` (SSE, replayed from the start)
+//! - `GET /api/health`: status and versions of the external dependencies (ffmpeg,
+//!   ffprobe, yt-dlp, deno, tesseract + its English data), with install hints
 //!
 //! Errors are `{"detail": "..."}` with an HTTP status.
 
@@ -27,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
-use vtt_core::{download, ocr, pipeline};
+use vtt_core::{download, health, ocr, pipeline};
 
 static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web");
 
@@ -109,6 +111,7 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .route("/files/{id}/{*path}", get(files))
         .route("/api/jobs", get(active).post(start))
         .route("/api/jobs/{id}/events", get(events))
+        .route("/api/health", get(health_check))
         .fallback(static_file)
         .with_state(state))
 }
@@ -490,6 +493,17 @@ async fn events(
         }
     });
     Ok(Sse::new(stream))
+}
+
+// ---------------------------------------------------------------- health
+
+/// Always 200: the overall state is in `status` ("ok" / "degraded").
+async fn health_check(State(s): State<Shared>) -> ApiResult<Json<health::Health>> {
+    let ocr = s.ocr.clone();
+    let report = tokio::task::spawn_blocking(move || health::check(&ocr))
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(report))
 }
 
 // ---------------------------------------------------------------- front-end

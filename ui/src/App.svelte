@@ -1,8 +1,15 @@
 <script lang="ts">
-  import { Guitar, Library } from 'lucide-svelte'
+  import { Activity, Guitar, Library } from 'lucide-svelte'
+  import { onMount } from 'svelte'
+  import About from './lib/About.svelte'
   import Home from './lib/Home.svelte'
   import SongView from './lib/SongView.svelte'
-  import { go, job, route } from './lib/state.svelte'
+  import { go, job, refreshHealth, route, system } from './lib/state.svelte'
+
+  // once at start, for the warning dot (the System page re-checks)
+  onMount(() => {
+    if (route.current.name !== 'about') refreshHealth()
+  })
 </script>
 
 <div class="mx-auto flex min-h-screen max-w-7xl flex-col px-5 pb-16">
@@ -21,6 +28,12 @@
         </button>
       {/if}
       <button class="btn-ghost" onclick={() => go('#/')}><Library size={16} /> Library</button>
+      <button class="btn-ghost relative" onclick={() => go('#/about')} title="Dependencies and versions">
+        <Activity size={16} /> System
+        {#if system.health?.status === 'degraded'}
+          <span class="absolute -top-1 -right-1 size-2.5 rounded-full bg-rose-500" title="Something required is missing"></span>
+        {/if}
+      </button>
     </nav>
   </header>
 
@@ -29,6 +42,8 @@
       {#key route.current.id}
         <SongView id={route.current.id} tab={route.current.tab} />
       {/key}
+    {:else if route.current.name === 'about'}
+      <About />
     {:else}
       <Home />
     {/if}
