@@ -20,12 +20,23 @@ Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
 next to the YouTube player to compare. Video and bars are synced: click a bar (in the
 bar list beside the sheet, or a `bar N:` label in the editor) to play the video from
-there, and the bar being played is highlighted. Songs are kept in `work/`.
+there, and the bar being played is highlighted. The title form also edits the sheet
+header: tempo, time signature, tuning and capo (`meta.json`). Songs are kept in `work/`.
+
+Each stage shows an estimate of its remaining time (guessed from the video's duration,
+then measured), and common failures (no tab in the video, YouTube blocking or an
+outdated yt-dlp, missing ffmpeg/tesseract) come with a hint on what to do
+(`crates/vtt-core/src/errors.rs`).
 
 Every version of the tab text is kept in `work/<id>/history/` (the OCR output, saved
 edits, restores, and the current tab before a re-run overwrites it): the History tab
 lists them with a diff against the current tab or the previous version, and restores
 one.
+
+Backup: *Export* on a song or *Export all* on the home page downloads a zip of the
+song folders (`<id>/...`, without the video, which can be downloaded again); *Import*
+adds the songs of such a zip to the library (asking before replacing existing ones),
+e.g. to move them to another machine or work directory.
 
 Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
 `crates/vtt-server/web/` (committed and embedded in the binary, so Node is only
@@ -63,7 +74,8 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
    barlines, repeat signs, glyph candidates, bar numbers, chord names; digits of the
    whole video classified together (tesseract seeds + nearest-neighbour vote); bars
    merged across pages by number, with playing-order checks. Writes `tab.txt`.
-4. `typst.rs`: `tab.txt` → Typst (sections, repeats, ties, chords; eighth notes) → PDF
+4. `typst.rs`: `tab.txt` → Typst (sections as boxed rehearsal marks, repeats, ties,
+   chords; eighth notes; tempo, time signature, tuning and capo in the header) → PDF
    and SVG previews.
 
 `cv.rs` holds ports of the few OpenCV primitives used, following OpenCV's arithmetic
