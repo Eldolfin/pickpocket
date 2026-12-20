@@ -4,14 +4,18 @@
 //! Outputs:
 //! `video.mp4`, `info.json`, `meta.json`, `frames/` + `pages.json` + `contact_sheet.jpg`
 //! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
-//! each strip), `tab.txt`, `timings.json` (when each bar is played), `song.typ`,
-//! `song.pdf`, `preview/page-N.svg`, and `history/` (versions of `tab.txt`, see
-//! [`crate::history`]).
+//! each strip), `ocr/bars.json` (bar numbers shown on each page), `tab.txt` +
+//! `confidence.json` (per-note OCR confidence), `timings.json` (when each bar is
+//! played), `song.typ`, `song.pdf`, `preview/page-N.svg`, and `history/` (versions of
+//! `tab.txt`, see [`crate::history`]).
 
 use crate::bars::{self, Merged};
 use crate::download::{self, DownloadedVideo};
 use crate::draw;
+use crate::errors;
+use crate::eta::{self, StageEta};
 use crate::events::{Detail, Event, PageFound, SongMeta, Stage};
+use crate::glyphs::UNCERTAIN_BELOW;
 use crate::history;
 use crate::image::{self, Bgr};
 use crate::model::Page;
@@ -50,8 +54,9 @@ pub type Emit<'a> = &'a mut dyn FnMut(Event);
 /// Download + pages + OCR + PDF. Returns the song directory.
 pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, PipelineError> {
     emit(Event::progress(Stage::Download, 0.0));
+    let eta = StageEta::start(None);
     let video = download::download(url, out, 1080, &mut |f| {
-        emit(Event::progress(Stage::Download, f))
+        emit(Event::progress(Stage::Download, f).with_eta(eta.at(f)))
     })?;
     let work = video
         .path
@@ -59,16 +64,33 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
         .map(Path::to_path_buf)
         .unwrap_or_else(|| out.to_path_buf());
     let (title, music, arranged) = typst::song_meta(&video.title, &video.uploader);
+    // re-runs keep what the user set in the library
+    let previous = if work.join("meta.json").exists() {
+        load_meta(&work)
+    } else {
+        SongMeta::default()
+    };
+    let added = if previous.added > 0 {
+        previous.added
+    } else {
+        unix_now()
+    };
     let mut meta = SongMeta {
         id: video.id.clone(),
         url: format!("https://www.youtube.com/watch?v={}", video.id),
         video_title: video.title.clone(),
         uploader: video.uploader.clone(),
+        channel: video.channel.clone(),
+        channel_url: video.channel_url.clone(),
+        avatar: video.avatar.clone(),
         duration: video.duration,
         title,
         music,
         arranged,
         status: "processing".into(),
+        added,
+        favorite: previous.favorite,
+        tags: previous.tags,
         ..Default::default()
     };
     write_meta(&work, &meta)?;
@@ -82,7 +104,7 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
         Ok(()) => Ok(work),
         Err(e) => {
             meta.status = "error".into();
-            meta.error = Some(Some(e.to_string()));
+            meta.error = Some(Some(errors::explain(&e.to_string()).to_string()));
             write_meta(&work, &meta)?;
             Err(e)
         }
@@ -96,7 +118,8 @@ fn process(
     ocr: &dyn Ocr,
     emit: Emit,
 ) -> Result<(), PipelineError> {
-    emit(Event::progress(Stage::Pages, 0.0));
+    let pages_eta = StageEta::start(Some(video.duration * eta::PAGES_PER_VIDEO_SECOND));
+    emit(Event::progress(Stage::Pages, 0.0).with_eta(pages_eta.at(0.0)));
     let pages = {
         let emit = std::cell::RefCell::new(&mut *emit);
         pages::extract_pages(
@@ -104,7 +127,9 @@ fn process(
             work,
             &pages::Options::default(),
             ocr,
-            &mut |f| (emit.borrow_mut())(Event::progress(Stage::Pages, f)),
+            &mut |f| {
+                (emit.borrow_mut())(Event::progress(Stage::Pages, f).with_eta(pages_eta.at(f)))
+            },
             &mut |p| {
                 let image = p
                     .strip
@@ -115,6 +140,7 @@ fn process(
                 (emit.borrow_mut())(Event {
                     stage: Stage::Pages,
                     progress: 0.0,
+                    eta: None,
                     detail: Detail::Page {
                         page: PageFound {
                             page: p.clone(),
@@ -129,15 +155,13 @@ fn process(
     if !pages.is_empty()
         && pages.iter().map(|p| p.end - p.start).sum::<f64>() / (pages.len() as f64) < 2.5
     {
-        warnings.push(
-            "The tab seems to scroll continuously instead of flipping pages: this layout is not supported \
-             yet, expect duplicated or garbled bars."
-                .to_string(),
-        );
+        warnings.push(errors::SCROLLING_TAB.to_string());
     }
     if pages.is_empty() {
-        warnings.push("No tab found in this video.".to_string());
+        warnings.push(format!("{} {}", errors::NO_TAB, errors::NO_TAB_HINT));
     }
+    // later stages' guesses, scaled by how fast this machine did page detection
+    let speed = pages_eta.speed_factor().unwrap_or(1.0);
     emit(Event::done(
         Stage::Pages,
         Detail::Pages {
@@ -146,7 +170,12 @@ fn process(
         },
     ));
 
-    emit(Event::progress(Stage::Ocr, 0.0));
+    let ocr_prior = if pages.is_empty() {
+        0.0
+    } else {
+        (eta::OCR_BASE + eta::OCR_PER_PAGE * pages.len() as f64) * speed
+    };
+    emit(Event::progress(Stage::Ocr, 0.0).with_eta(Some(ocr_prior)));
     // a re-run overwrites tab.txt: keep the current one (and its manual edits) first
     history::backup(work)?;
     let text = if pages.is_empty() {
@@ -158,7 +187,7 @@ fn process(
     let n_bars = text.lines().filter(|l| l.starts_with("bar")).count();
     emit(Event::done(Stage::Ocr, Detail::Bars { bars: n_bars }));
 
-    emit(Event::progress(Stage::Pdf, 0.0));
+    emit(Event::progress(Stage::Pdf, 0.0).with_eta(Some(eta::PDF_SECONDS * speed)));
     let error = build(work, &text)?;
     meta.status = if error.is_none() { "done" } else { "error" }.into();
     meta.warnings = Some(warnings);
@@ -190,8 +219,27 @@ pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<Strin
     for (num, page) in conflicts {
         tracing::warn!("bar {num} reads differently on page {}", pages[page].index);
     }
+    // which bars each page shows (after renumbering), to jump from a strip to its bars
+    let page_bars: Vec<serde_json::Value> = pages
+        .iter()
+        .zip(&tabs)
+        .map(|(p, t)| {
+            let nums: Vec<i64> = t.bars.iter().filter_map(|b| b.number).collect();
+            serde_json::json!({ "index": p.index, "bars": nums })
+        })
+        .collect();
+    std::fs::write(
+        ocr_dir.join("bars.json"),
+        serde_json::to_string_pretty(&page_bars)?,
+    )?;
     let labels: Vec<String> = pages.iter().map(|p| p.label.clone()).collect();
-    let text = bars::format_tab(&merged, &tabs, &labels).to_string();
+    let tab = bars::format_tab(&merged, &tabs, &labels);
+    let confidence = bars::note_confidences(&merged, &tab);
+    std::fs::write(
+        out_dir.join("confidence.json"),
+        serde_json::to_string(&confidence)?,
+    )?;
+    let text = tab.to_string();
     std::fs::write(out_dir.join("tab.txt"), &text)?;
     let timings = timing::timings(pages, &tabs, &merged);
     std::fs::write(
@@ -282,7 +330,13 @@ pub fn debug_overlay(img: &Bgr, tab: &StripTab) -> Bgr {
                     y + th / 2 + 2,
                     [255, 255, 255],
                 );
-                draw::text(&mut panel, &txt, x0, y + th / 2, 18.0, [200, 0, 0]);
+                if nt.confidence < UNCERTAIN_BELOW {
+                    // uncertain read: orange and underlined, to check first
+                    draw::text(&mut panel, &txt, x0, y + th / 2, 18.0, [0, 120, 255]);
+                    draw::hline(&mut panel, y + th / 2 + 3, x0, x0 + tw, 2, [0, 120, 255]);
+                } else {
+                    draw::text(&mut panel, &txt, x0, y + th / 2, 18.0, [200, 0, 0]);
+                }
             }
         }
     }
@@ -295,15 +349,25 @@ pub fn build(work: &Path, text: &str) -> Result<Option<String>, PipelineError> {
     let meta = load_meta(work);
     std::fs::write(work.join("tab.txt"), text)?;
     let typ = work.join("song.typ");
-    std::fs::write(
-        &typ,
-        typst::to_typst(text, &meta.title, &meta.music, &meta.arranged),
-    )?;
+    std::fs::write(&typ, typst::to_typst_sheet(text, &sheet(&meta)))?;
     let t0 = std::time::Instant::now();
     let result =
         typst::compile_pdf(&typ).and_then(|_| typst::compile_svgs(&typ, &work.join("preview")));
     tracing::info!("typst in {:.2}s", t0.elapsed().as_secs_f64());
     Ok(result.err().map(|e| e.to_string()))
+}
+
+/// The sheet header of a song.
+pub fn sheet(meta: &SongMeta) -> typst::Sheet {
+    typst::Sheet {
+        title: meta.title.clone(),
+        music: meta.music.clone(),
+        arranged: meta.arranged.clone(),
+        tempo: meta.tempo,
+        time: meta.time.clone(),
+        tuning: meta.tuning.clone(),
+        capo: meta.capo,
+    }
 }
 
 /// `meta.json` of a song directory (defaults when missing).
@@ -322,6 +386,13 @@ pub fn load_meta(work: &Path) -> SongMeta {
                 ..Default::default()
             }
         })
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
 }
 
 pub fn write_meta(work: &Path, meta: &SongMeta) -> Result<(), PipelineError> {

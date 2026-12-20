@@ -18,7 +18,70 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 const HEADER: &str = "#import \"@preview/fretwork:0.2.0\": *\n";
-const TAB_ARGS: &str = "  tuning: tunings.standard,\n  theme: theme(staff-space: 2.5mm),\n  warn: false,  // rhythm is approximated (all eighths)";
+/// Helpers defined at the top of every sheet: boxed rehearsal marks for the sections
+/// and the time signature / tuning / capo line under the title.
+const PREAMBLE: &str = r#"// section labels as boxed rehearsal marks
+#let rehearsal(name) = block(above: 6mm, below: 3mm, sticky: true, box(stroke: 0.8pt, inset: (x: 4pt, y: 3pt), text(size: 10pt, weight: 700, name)))
+// time signature, tuning and capo under the title
+#let sheet-info(info, capo: none) = block(below: 4mm, {
+  text(size: 9pt, fill: luma(90), info)
+  if capo != none {
+    linebreak()
+    text(size: 10pt, weight: 700, capo)
+  }
+})
+"#;
+const TAB_ARGS: &str =
+    "  theme: theme(staff-space: 2.5mm),\n  warn: false,  // rhythm is approximated (all eighths)";
+
+/// Tunings offered for the sheet: (fretwork `tunings.<key>`, name, notes from the
+/// lowest string). The first one is the default.
+pub const TUNINGS: &[(&str, &str, &str)] = &[
+    ("standard", "Standard", "E A D G B E"),
+    ("drop-d", "Drop D", "D A D G B E"),
+    ("half-step-down", "Eb Standard", "Eb Ab Db Gb Bb Eb"),
+    ("full-step-down", "D Standard", "D G C F A D"),
+    ("open-g", "Open G", "D G D G B D"),
+    ("open-d", "Open D", "D A D F# A D"),
+    ("dadgad", "DADGAD", "D A D G A D"),
+];
+
+/// Everything printed in the sheet's header.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Sheet {
+    pub title: String,
+    pub music: String,
+    pub arranged: String,
+    /// Quarter notes per minute, printed as `♩ = N`.
+    pub tempo: Option<u32>,
+    /// `"3/4"`; empty or invalid: 4/4.
+    pub time: String,
+    /// A [`TUNINGS`] key (or name); empty or unknown: standard.
+    pub tuning: String,
+    /// Capo fret, 0 for none.
+    pub capo: u32,
+}
+
+/// The [`TUNINGS`] entry for a key or name (case-insensitive), standard otherwise.
+pub fn tuning(key: &str) -> (&'static str, &'static str, &'static str) {
+    let key = key.trim();
+    TUNINGS
+        .iter()
+        .find(|(k, name, _)| k.eq_ignore_ascii_case(key) || name.eq_ignore_ascii_case(key))
+        .copied()
+        .unwrap_or(TUNINGS[0])
+}
+
+/// `"3/4"` -> `(3, 4)`; empty or invalid: `(4, 4)`.
+pub fn time_signature(s: &str) -> (u32, u32) {
+    let parsed = s
+        .split_once('/')
+        .and_then(|(n, d)| Some((n.trim().parse::<u32>().ok()?, d.trim().parse::<u32>().ok()?)));
+    match parsed {
+        Some((n, d)) if (1..=32).contains(&n) && matches!(d, 1 | 2 | 4 | 8 | 16 | 32) => (n, d),
+        _ => (4, 4),
+    }
+}
 
 macro_rules! re {
     ($name:ident, $pat:expr) => {
@@ -159,24 +222,61 @@ fn tab_line(bars: &[String]) -> String {
     out
 }
 
-/// Typst source for a tab text and song metadata.
+/// Typst source for a tab text and song metadata (other header fields at their
+/// defaults).
 pub fn to_typst(text: &str, title: &str, music: &str, arranged: &str) -> String {
+    to_typst_sheet(
+        text,
+        &Sheet {
+            title: title.into(),
+            music: music.into(),
+            arranged: arranged.into(),
+            ..Default::default()
+        },
+    )
+}
+
+/// Typst source for a tab text and the sheet's header.
+pub fn to_typst_sheet(text: &str, sheet: &Sheet) -> String {
     let mut sections = parse_tab_text(text);
     resolve_ties(&mut sections);
-    let mut out: Vec<String> = vec![HEADER.into(), "#show: song.with(".into()];
-    out.push(format!("  title: {},", typst_str(title)));
-    if !music.is_empty() {
-        out.push(format!("  music: {},", typst_str(music)));
+    let (tuning_key, tuning_name, tuning_notes) = tuning(&sheet.tuning);
+    let (beats, unit) = time_signature(&sheet.time);
+    let mut out: Vec<String> = vec![HEADER.into(), PREAMBLE.into(), "#show: song.with(".into()];
+    out.push(format!("  title: {},", typst_str(&sheet.title)));
+    if !sheet.music.is_empty() {
+        out.push(format!("  music: {},", typst_str(&sheet.music)));
     }
-    if !arranged.is_empty() {
-        out.push(format!("  arranged: {},", typst_str(arranged)));
+    if !sheet.arranged.is_empty() {
+        out.push(format!("  arranged: {},", typst_str(&sheet.arranged)));
+    }
+    if let Some(tempo) = sheet.tempo.filter(|t| (1..=999).contains(t)) {
+        out.push(format!("  tempo: {tempo},"));
     }
     out.extend([")".into(), String::new()]);
-    for sec in &sections {
+    let info = typst_str(&format!(
+        "Time: {beats}/{unit}  ·  Tuning: {tuning_name} ({tuning_notes})"
+    ));
+    out.push(if (1..=24).contains(&sheet.capo) {
+        format!("#sheet-info({info}, capo: \"Capo {}\")", sheet.capo)
+    } else {
+        format!("#sheet-info({info})")
+    });
+    out.push(String::new());
+    for (i, sec) in sections.iter().enumerate() {
         if !sec.name.is_empty() {
-            out.extend([format!("== {}", sec.name), String::new()]);
+            out.extend([
+                format!("#rehearsal({})", typst_str(&sec.name)),
+                String::new(),
+            ]);
         }
-        out.extend(["#tab(".into(), TAB_ARGS.into(), "  ```".into()]);
+        out.push("#tab(".into());
+        out.push(format!("  tuning: tunings.{tuning_key},"));
+        out.push(format!("  time: ({beats}, {unit}),"));
+        if i > 0 {
+            out.push("  show-time: false,  // printed on the first section only".into());
+        }
+        out.extend([TAB_ARGS.into(), "  ```".into()]);
         let mut lines: Vec<String> = sec.lines.iter().map(|l| tab_line(l)).collect();
         if let Some(first) = lines.first_mut() {
             // note values are sticky: eighths unless written otherwise
@@ -601,6 +701,57 @@ mod tests {
     }
 
     #[test]
+    fn header() {
+        let text = "== Intro\nbar 1: 5/4\n== Verse \"1\"\nbar 2: 7/3\n";
+        let typ = to_typst(text, "t", "", "");
+        assert!(
+            typ.contains("#sheet-info(\"Time: 4/4  ·  Tuning: Standard (E A D G B E)\")\n"),
+            "{typ}"
+        );
+        assert!(!typ.contains("tempo:") && !typ.contains("Capo"), "{typ}");
+        assert!(typ.contains("#rehearsal(\"Intro\")"), "{typ}");
+        assert!(typ.contains("#rehearsal(\"Verse \\\"1\\\"\")"), "{typ}");
+        assert_eq!(typ.matches("show-time: false").count(), 1, "{typ}");
+        let sheet = Sheet {
+            title: "t".into(),
+            tempo: Some(96),
+            time: " 3 / 4".into(),
+            tuning: "Drop D".into(),
+            capo: 2,
+            ..Default::default()
+        };
+        let typ = to_typst_sheet(text, &sheet);
+        assert!(typ.contains("  tempo: 96,\n"), "{typ}");
+        assert!(
+            typ.contains("Time: 3/4  ·  Tuning: Drop D (D A D G B E)\", capo: \"Capo 2\")"),
+            "{typ}"
+        );
+        assert!(
+            typ.contains("  tuning: tunings.drop-d,\n  time: (3, 4),\n"),
+            "{typ}"
+        );
+    }
+
+    #[test]
+    fn header_fallbacks() {
+        assert_eq!(time_signature(""), (4, 4));
+        assert_eq!(time_signature("6/8"), (6, 8));
+        assert_eq!(time_signature("3/5"), (4, 4));
+        assert_eq!(time_signature("0/4"), (4, 4));
+        assert_eq!(tuning("dadgad").0, "dadgad");
+        assert_eq!(tuning("nonsense").0, "standard");
+        let typ = to_typst_sheet(
+            "bar 1: 5/4\n",
+            &Sheet {
+                tempo: Some(0),
+                capo: 0,
+                ..Default::default()
+            },
+        );
+        assert!(!typ.contains("tempo:") && !typ.contains("Capo"), "{typ}");
+    }
+
+    #[test]
     fn slugs() {
         assert_eq!(slug("The Winner Takes It All"), "the-winner-takes-it-all");
         assert_eq!(slug("!!"), "tab");
@@ -609,6 +760,22 @@ mod tests {
 
 #[cfg(all(test, feature = "embedded-typst"))]
 mod compile_tests {
+    #[test]
+    fn full_header_compiles() {
+        let sheet = super::Sheet {
+            title: "t".into(),
+            music: "m".into(),
+            tempo: Some(120),
+            time: "3/4".into(),
+            tuning: "open-g".into(),
+            capo: 3,
+            ..Default::default()
+        };
+        let typ = super::to_typst_sheet("== A\nbar 1: 5/4 0/3 2/1\n== B\nbar 2: 7/3\n", &sheet);
+        let pdf = super::compile::pdf(&typ).unwrap_or_else(|e| panic!("{e}\n{typ}"));
+        assert!(pdf.starts_with(b"%PDF"));
+    }
+
     #[test]
     fn reports_dsl_errors() {
         let typ = super::to_typst("bar 1: 5/4 ))\n", "t", "", "");

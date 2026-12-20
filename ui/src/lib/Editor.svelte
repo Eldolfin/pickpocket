@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, CircleHelp, Loader2, TriangleAlert } from 'lucide-svelte'
+  import { Check, ChevronLeft, ChevronRight, CircleHelp, Eye, Image, Loader2, ScanSearch, TriangleAlert, X } from 'lucide-svelte'
   import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
   import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
   import { bracketMatching, foldGutter, foldKeymap } from '@codemirror/language'
@@ -18,13 +18,21 @@
     lineNumbers,
   } from '@codemirror/view'
   import { onMount, untrack } from 'svelte'
-  import { api, type SongDetail } from './api'
+  import { api, file, type NoteConfidence, type SongDetail } from './api'
+  import { player as synth } from './playback.svelte'
   import { barAt, barStart, type YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
+  import { go } from './state.svelte'
+  import TabPlayer from './TabPlayer.svelte'
   import { chordCompletions, lintTab, tabFolding, tabHighlight, tabLanguage } from './tablang'
   import VideoPlayer from './VideoPlayer.svelte'
 
-  let { song, player, onSaved }: { song: SongDetail; player: YouTubePlayer; onSaved: () => void } = $props()
+  let {
+    song,
+    page = null,
+    player,
+    onSaved,
+  }: { song: SongDetail; page?: number | null; player: YouTubePlayer; onSaved: () => void } = $props()
 
   // the editor owns the text from here on (the parent reloads `song` after each render)
   let text = $state(untrack(() => song.tab))
@@ -105,12 +113,217 @@
     },
   })
 
+  // notes the OCR was unsure about (and not edited since): wavy underline
+  const uncertain = $derived.by(() => {
+    const c = song.confidence
+    const m = new Map<string, NoteConfidence>()
+    for (const n of c?.notes ?? []) if (n.confidence < c!.threshold) m.set(`${n.bar}:${n.event}:${n.note}`, n)
+    return m
+  })
+  let uncertainNow = untrack(() => uncertain) // read by the CodeMirror field
+
+  // bar content tokens, like `Tokens` in crates/vtt-core/src/tabtext.rs
+  const isTiedNote = (s: string) => {
+    const word = s.split(' ')[0]
+    const i = word.indexOf(')')
+    return i >= 0 && word.slice(i + 1).startsWith('/') && /^\d*$/.test(word.slice(1, i))
+  }
+  function tokens(body: string) {
+    const out: { start: number; text: string }[] = []
+    let i = 0
+    while (i < body.length) {
+      if (body[i] === ' ') {
+        i++
+        continue
+      }
+      let end: number
+      if (body[i] === '(' && !isTiedNote(body.slice(i))) {
+        let depth = 0
+        end = body.length
+        for (let j = i; j < body.length; j++) {
+          if (body[j] === '(') depth++
+          else if (body[j] === ')' && --depth === 0) {
+            end = j + 1
+            break
+          }
+        }
+      } else {
+        end = body.indexOf(' ', i)
+        if (end < 0) end = body.length
+      }
+      out.push({ start: i, text: body.slice(i, end) })
+      i = end
+    }
+    return out
+  }
+
+  type Mark = { from: number; to: number; confidence: number }
+  /** Uncertain notes of the text (document order) whose fret/string are still the ones read. */
+  function findMarks(doc: string, map: Map<string, NoteConfidence>): Mark[] {
+    const marks: Mark[] = []
+    if (!map.size) return marks
+    let offset = 0
+    for (const line of doc.split('\n')) {
+      const lineStart = offset
+      offset += line.length + 1
+      const m = line.match(/^(bar\s+(\d+):)(.*)$/)
+      if (!m) continue
+      const bar = Number(m[2])
+      const bodyStart = lineStart + m[1].length
+      const note = (text: string, start: number, ev: number, k: number) => {
+        const nm = text.match(/^\(?(\d+)\)?\/(\d+)$/)
+        const c = map.get(`${bar}:${ev}:${k}`)
+        if (nm && c && c.fret === Number(nm[1]) && c.string === Number(nm[2]))
+          marks.push({ from: bodyStart + start, to: bodyStart + start + text.length, confidence: c.confidence })
+      }
+      let ev = 0
+      for (const t of tokens(m[3])) {
+        if (t.text === '|:' || t.text.startsWith(':|') || t.text.startsWith('@')) continue
+        if (t.text.startsWith('(') && t.text.endsWith(')') && t.text.includes(' ')) {
+          let p = t.start + 1
+          t.text
+            .slice(1, -1)
+            .split(' ')
+            .forEach((n, k) => {
+              note(n, p, ev, k)
+              p += n.length + 1
+            })
+        } else note(t.text, t.start, ev, 0)
+        ev++
+      }
+    }
+    return marks
+  }
+  const refreshUncertain = StateEffect.define<null>()
+  function uncertainDecorations(doc: Text): DecorationSet {
+    const b = new RangeSetBuilder<Decoration>()
+    for (const m of findMarks(doc.toString(), uncertainNow))
+      b.add(
+        m.from,
+        m.to,
+        Decoration.mark({ class: 'cm-uncertain', attributes: { title: `OCR confidence ${Math.round(m.confidence * 100)}%: check this note` } }),
+      )
+    return b.finish()
+  }
+  const uncertainField = StateField.define<DecorationSet>({
+    create: (state) => uncertainDecorations(state.doc),
+    update(deco, tr) {
+      if (tr.docChanged || tr.effects.some((e) => e.is(refreshUncertain))) return uncertainDecorations(tr.state.doc)
+      return deco
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+  const toCheck = $derived(findMarks(text, uncertain).sort((a, b) => a.confidence - b.confidence || a.from - b.from))
+
+  // select the uncertain notes one by one, least confident first
+  let checkIndex = 0
+  function nextToCheck() {
+    if (!view || !toCheck.length) return
+    const m = toCheck[checkIndex % toCheck.length]
+    checkIndex = (checkIndex + 1) % toCheck.length
+    view.dispatch({ selection: { anchor: m.from, head: m.to }, scrollIntoView: true })
+    view.focus()
+  }
+
+  // a page strip pinned above the text (opened from the Pages view), its bars highlighted
+  const pos = $derived(page == null ? -1 : song.page_list.findIndex((p) => p.index === page))
+  const pinned = $derived(pos >= 0 ? song.page_list[pos] : null)
+  let showRead = $state(true)
+  const openPage = (index: number | null) => go(`#/song/${song.id}/edit${index == null ? '' : `/${index}`}`)
+  const setPinned = StateEffect.define<number[]>()
+  const pinnedLine = Decoration.line({ class: 'cm-pinned-bar' })
+  function pinnedDecorations(doc: Text, bars: Set<number>): DecorationSet {
+    const b = new RangeSetBuilder<Decoration>()
+    if (bars.size)
+      for (let i = 1; i <= doc.lines; i++) {
+        const line = doc.line(i)
+        const m = line.text.match(BAR_LABEL)
+        if (m && bars.has(Number(m[1]))) b.add(line.from, line.from, pinnedLine)
+      }
+    return b.finish()
+  }
+  const pinnedField = StateField.define<{ bars: Set<number>; deco: DecorationSet }>({
+    create: () => ({ bars: new Set(), deco: Decoration.none }),
+    update(value, tr) {
+      let bars = value.bars
+      for (const e of tr.effects) if (e.is(setPinned)) bars = new Set(e.value)
+      if (bars === value.bars && !tr.docChanged) return value
+      return { bars, deco: pinnedDecorations(tr.state.doc, bars) }
+    },
+    provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+  })
+  // highlight the page's bars and put the caret on the first one (only when the page changes)
+  function showPinned() {
+    if (!view) return
+    const bars = pinned?.bars ?? []
+    const want = new Set(bars)
+    const doc = view.state.doc
+    let first: number | null = null
+    for (let i = 1; i <= doc.lines && first == null; i++) {
+      const line = doc.line(i)
+      const m = line.text.match(BAR_LABEL)
+      if (m && want.has(Number(m[1]))) first = line.from
+    }
+    view.dispatch({
+      effects: [setPinned.of(bars), ...(first != null ? [EditorView.scrollIntoView(first, { y: 'start', yMargin: 48 })] : [])],
+      ...(first != null ? { selection: { anchor: first } } : {}),
+    })
+    if (first != null) view.focus()
+  }
+
+  // tab playback (synth): the line and the slot being played are outlined
+  type SynthCursor = { line: number; start: number; end: number } | null
+  const setSynth = StateEffect.define<SynthCursor>()
+  const synthLine = Decoration.line({ class: 'cm-synth-line' })
+  const synthNote = Decoration.mark({ class: 'cm-synth-note' })
+  const synthField = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(deco, tr) {
+      for (const e of tr.effects) {
+        if (!e.is(setSynth)) continue
+        const c = e.value
+        if (!c || c.line + 1 > tr.state.doc.lines) return Decoration.none
+        const line = tr.state.doc.line(c.line + 1)
+        const ranges = [synthLine.range(line.from)]
+        if (c.start >= 0 && c.end > c.start && c.end <= line.length) ranges.push(synthNote.range(line.from + c.start, line.from + c.end))
+        return Decoration.set(ranges, true)
+      }
+      return deco.map(tr.changes)
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+  const synthCursor = $derived.by((): SynthCursor => {
+    const slot = synth.current
+    const bar = slot ? synth.score.bars[slot.bar] : null
+    return slot && bar ? { line: bar.line, start: slot.start, end: slot.end } : null
+  })
+
   // CodeMirror, created once; it reports edits back into `text`
   let host: HTMLDivElement | undefined = $state()
   let view: EditorView | undefined
   $effect(() => {
     const bar = current
     view?.dispatch({ effects: setPlaying.of(bar) })
+  })
+  $effect(() => {
+    uncertainNow = uncertain
+    untrack(() => view?.dispatch({ effects: refreshUncertain.of(null) }))
+  })
+  $effect(() => {
+    const c = synthCursor
+    const follow = synth.playing
+    if (!view) return
+    const effects: StateEffect<unknown>[] = [setSynth.of(c)]
+    if (c && follow && c.line + 1 <= view.state.doc.lines)
+      effects.push(EditorView.scrollIntoView(view.state.doc.line(c.line + 1).from, { y: 'nearest', yMargin: 48 }))
+    view.dispatch({ effects })
+  })
+  let shownPage: number | null | undefined
+  $effect(() => {
+    // after the first run (done in onMount), re-run when navigating between pinned pages
+    const p = page
+    if (view && shownPage !== undefined && p !== shownPage) untrack(showPinned)
+    shownPage = p
   })
   onMount(() => {
     view = new EditorView({
@@ -138,7 +351,10 @@
           EditorView.contentAttributes.of({ spellcheck: 'false', 'aria-label': 'tab.txt' }),
           theme,
           playing,
+          uncertainField,
+          pinnedField,
           seekOnLabel,
+          synthField,
           EditorView.updateListener.of((u) => {
             if (u.docChanged) text = u.state.doc.toString()
           }),
@@ -146,6 +362,7 @@
       }),
     })
     view.dispatch({ effects: setPlaying.of(untrack(() => current)) })
+    untrack(showPinned)
     return () => {
       view?.destroy()
       view = undefined
@@ -163,6 +380,10 @@
         { backgroundColor: 'rgb(242 181 68 / 0.3)' },
       '.cm-activeLine': { backgroundColor: 'rgb(239 233 222 / 0.03)' },
       '.cm-line.cm-playing-bar': { backgroundColor: 'rgb(242 181 68 / 0.12)', boxShadow: 'inset 2px 0 0 #f2b544' },
+      '.cm-uncertain': { textDecoration: 'underline wavy #f2b544', textUnderlineOffset: '4px' },
+      '.cm-line.cm-pinned-bar': { backgroundColor: 'rgb(239 233 222 / 0.06)' },
+      '.cm-line.cm-synth-line': { backgroundColor: 'rgb(242 181 68 / 0.06)' },
+      '.cm-synth-note': { backgroundColor: 'rgb(242 181 68 / 0.25)', outline: '1px solid rgb(242 181 68 / 0.6)', borderRadius: '2px', color: '#efe9de' },
       '.cm-selectionMatch': { backgroundColor: 'rgb(239 233 222 / 0.08)' },
       '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgb(125 211 252 / 0.2)', color: 'inherit' },
       '.cm-gutters': { backgroundColor: 'transparent', color: '#6f6a62', border: 'none' },
@@ -188,6 +409,8 @@
 
 <svelte:window onkeydown={keydown} />
 
+<div class="mb-4"><TabPlayer {text} /></div>
+
 <div class="grid gap-4 lg:grid-cols-2">
   <div class="panel flex h-[80vh] flex-col overflow-hidden">
     <div class="flex h-10 items-center gap-3 border-b border-fg/8 px-4 text-xs text-fg-3">
@@ -197,6 +420,16 @@
       {:else if status === 'ok'}<span class="inline-flex items-center gap-1.5"><Check size={12} class="text-positive" /> Rendered</span>
       {:else if status === 'error'}<span class="inline-flex items-center gap-1.5 text-negative"><TriangleAlert size={12} /> Error</span>{/if}
       <span class="ml-auto hidden items-center gap-1.5 sm:inline-flex"><kbd class="kbd">⌘S</kbd> render now</span>
+      {#if toCheck.length}
+        <button
+          class="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-accent transition-colors duration-150 ease-out hover:bg-raised hover:text-accent-hover"
+          onclick={nextToCheck}
+          title="Notes the OCR was unsure about (wavy underline): click to select them, least sure first"
+        >
+          <ScanSearch size={14} />
+          {toCheck.length} to check
+        </button>
+      {/if}
       <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg {help ? 'text-fg' : ''}" onclick={() => (help = !help)} aria-label="Syntax help" aria-expanded={help}><CircleHelp size={16} /></button>
     </div>
     {#if help}
@@ -208,8 +441,29 @@
         <code class="text-fg-3">(7)/3</code> tied ·
         <code class="text-rose-300">@Am</code> chord name ·
         <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat ·
+        <code class="underline decoration-accent decoration-wavy underline-offset-4">7/3</code> uncertain read, check it against the video ·
         click a <code>bar 12:</code> label to play the video from there ·
         type <code class="text-rose-300">@</code> to complete chord names · fold sections in the gutter (<kbd class="kbd">⌘⌥[</kbd> / <kbd class="kbd">⌘⌥]</kbd>)
+      </div>
+    {/if}
+    {#if pinned}
+      <div class="border-b border-fg/8">
+        <div class="flex h-10 items-center gap-3 px-4 text-xs text-fg-3">
+          <span class="text-fg-2">Page {pinned.index + 1}</span>
+          {#if pinned.bars?.length}
+            <span class="font-mono tabular-nums">bars {pinned.bars[0]}–{pinned.bars[pinned.bars.length - 1]}</span>
+          {:else}
+            <span>Bar numbers unknown, re-run the video to jump to them</span>
+          {/if}
+          <div class="ml-auto flex items-center gap-1">
+            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40 {showRead ? 'bg-raised text-fg' : ''}" aria-pressed={showRead} onclick={() => (showRead = true)} title="What was read" aria-label="What was read"><Eye size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40 {!showRead ? 'bg-raised text-fg' : ''}" aria-pressed={!showRead} onclick={() => (showRead = false)} title="Video frame" aria-label="Video frame"><Image size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" disabled={pos <= 0} onclick={() => openPage(song.page_list[pos - 1].index)} title="Previous page" aria-label="Previous page"><ChevronLeft size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" disabled={pos >= song.page_list.length - 1} onclick={() => openPage(song.page_list[pos + 1].index)} title="Next page" aria-label="Next page"><ChevronRight size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" onclick={() => openPage(null)} title="Unpin the page" aria-label="Unpin the page"><X size={16} /></button>
+          </div>
+        </div>
+        <img src={file(song.id, showRead ? pinned.ocr : pinned.image)} alt={`page ${pinned.index + 1}`} class="max-h-[30vh] w-full bg-white object-contain" />
       </div>
     {/if}
     <div bind:this={host} class="min-h-0 flex-1 overflow-hidden bg-ink"></div>

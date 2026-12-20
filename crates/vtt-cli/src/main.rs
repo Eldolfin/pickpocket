@@ -6,7 +6,7 @@ use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
 use vtt_core::events::{Detail, Event, Stage};
-use vtt_core::{ocr, pipeline};
+use vtt_core::{errors, ocr, pipeline};
 
 #[derive(Parser)]
 #[command(
@@ -56,7 +56,8 @@ fn main() -> Result<()> {
         let args = ServeArgs::parse_from(
             std::iter::once("video-to-tab serve".to_string()).chain(std::env::args().skip(2)),
         );
-        ocr::engine(&args.ocr)?; // fail early on a bad engine name
+        // fail early on a bad engine name
+        ocr::engine(&args.ocr).unwrap_or_else(|e| fail(&e.to_string()));
         vtt_server::serve(
             &args.out,
             &args.host,
@@ -67,7 +68,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let args = Args::parse();
-    let engine = ocr::engine(&args.ocr)?;
+    let engine = ocr::engine(&args.ocr).unwrap_or_else(|e| fail(&e.to_string()));
     let mut last: Option<Stage> = None;
     let mut emit = |e: Event| {
         match &e.detail {
@@ -99,8 +100,12 @@ fn main() -> Result<()> {
             },
             Detail::None {} => {
                 if last != Some(e.stage) {
+                    let eta = match e.eta {
+                        Some(s) if s >= 1.0 => format!("  (about {})", fmt_duration(s)),
+                        _ => String::new(),
+                    };
                     println!(
-                        "[{}]",
+                        "[{}]{eta}",
                         serde_json::to_value(e.stage)
                             .unwrap()
                             .as_str()
@@ -111,7 +116,8 @@ fn main() -> Result<()> {
         }
         last = Some(e.stage);
     };
-    let work = pipeline::run(&args.url, &args.out, engine.as_ref(), &mut emit)?;
+    let work = pipeline::run(&args.url, &args.out, engine.as_ref(), &mut emit)
+        .unwrap_or_else(|e| fail(&e.to_string()));
     drop(engine);
     println!(
         "-> {}  (tab text: {}, checks: contact_sheet.jpg, ocr_sheet.jpg)",
@@ -119,6 +125,22 @@ fn main() -> Result<()> {
         work.join("tab.txt").display()
     );
     Ok(())
+}
+
+/// Print an error explained (message, hint, details) and exit.
+fn fail(raw: &str) -> ! {
+    eprintln!("Error: {}", errors::explain(raw));
+    std::process::exit(1)
+}
+
+/// `42s`, `3m05s`.
+fn fmt_duration(s: f64) -> String {
+    let s = s.round() as u64;
+    if s < 60 {
+        format!("{s}s")
+    } else {
+        format!("{}m{:02}s", s / 60, s % 60)
+    }
 }
 
 /// A string quoted like Python's `repr` (how titles have always been printed).

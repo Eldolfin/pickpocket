@@ -99,6 +99,12 @@ impl Client {
 #[tokio::test]
 async fn library_and_song() {
     let c = client("library");
+    // channel info missing from meta.json is read from yt-dlp's cached info.json
+    std::fs::write(
+        c._tmp.0.join(CASE).join("info.json"),
+        json!({"channel": "Some Channel", "avatar": "https://example.com/a.jpg"}).to_string(),
+    )
+    .unwrap();
     let songs = c.json("GET", "/api/songs", None).await;
     let [song] = songs.as_array().unwrap().as_slice() else {
         panic!("one song expected: {songs}")
@@ -106,9 +112,12 @@ async fn library_and_song() {
     assert_eq!(song["title"], "The Winner Takes It All");
     assert_eq!(song["has_pdf"], true);
     assert_eq!(song["running"], false);
+    assert_eq!(song["channel"], "Some Channel");
+    assert_eq!(song["avatar"], "https://example.com/a.jpg");
     let id = song["id"].as_str().unwrap();
     let detail = c.json("GET", &format!("/api/songs/{id}"), None).await;
     assert!(detail["tab"].as_str().unwrap().starts_with("== Intro"));
+    assert!(detail["confidence"].is_null()); // no confidence.json: not OCR'd here
     let preview = detail["preview"].as_array().unwrap();
     assert!(!preview.is_empty());
     let (status, _, headers) = c
@@ -152,7 +161,14 @@ async fn edit_tab_and_meta() {
         .json(
             "PUT",
             &format!("/api/songs/{CASE}/meta"),
-            Some(json!({"title": "Renamed", "music": "ABBA"})),
+            Some(json!({
+                "title": "Renamed",
+                "music": "ABBA",
+                "tempo": 100,
+                "time": "3/4",
+                "tuning": "drop-d",
+                "capo": 2
+            })),
         )
         .await;
     assert_eq!(ok["error"], Value::Null);
@@ -160,7 +176,15 @@ async fn edit_tab_and_meta() {
     assert_eq!(detail["title"], "Renamed");
     assert_eq!(detail["music"], "ABBA");
     assert_eq!(detail["arranged"], "");
-    assert!(detail["typst"].as_str().unwrap().contains("Renamed"));
+    assert_eq!(detail["tempo"], 100);
+    assert_eq!(detail["time"], "3/4");
+    assert_eq!(detail["tuning"], "drop-d");
+    assert_eq!(detail["capo"], 2);
+    let typ = detail["typst"].as_str().unwrap();
+    assert!(typ.contains("Renamed"));
+    assert!(typ.contains("tempo: 100,"), "{typ}");
+    assert!(typ.contains("Tuning: Drop D"), "{typ}");
+    assert!(typ.contains("Capo 2"), "{typ}");
 
     let bad = c
         .json(
@@ -176,6 +200,42 @@ async fn edit_tab_and_meta() {
             .contains("unexpected character"),
         "{bad}"
     );
+}
+
+#[tokio::test]
+async fn favorite_and_tags() {
+    let c = client("tags");
+    let songs = c.json("GET", "/api/songs", None).await;
+    let song = &songs[0];
+    assert_eq!(song["favorite"], false);
+    assert_eq!(song["tags"], json!([]));
+    assert!(song["added"].as_u64().unwrap() > 0, "{song}");
+    let ok = c
+        .json(
+            "PUT",
+            &format!("/api/songs/{CASE}/library"),
+            Some(json!({"favorite": true, "tags": [" learning ", "", "Learning", "fingerstyle"]})),
+        )
+        .await;
+    assert_eq!(
+        ok,
+        json!({"favorite": true, "tags": ["learning", "fingerstyle"]})
+    );
+    let detail = c.json("GET", &format!("/api/songs/{CASE}"), None).await;
+    assert_eq!(detail["favorite"], true);
+    assert_eq!(detail["tags"], json!(["learning", "fingerstyle"]));
+    // editing the credits keeps them
+    c.json(
+        "PUT",
+        &format!("/api/songs/{CASE}/meta"),
+        Some(json!({"title": "Renamed"})),
+    )
+    .await;
+    let songs = c.json("GET", "/api/songs", None).await;
+    let song = &songs[0];
+    assert_eq!(song["title"], "Renamed");
+    assert_eq!(song["tags"], json!(["learning", "fingerstyle"]));
+    assert_eq!(song["favorite"], true);
 }
 
 #[tokio::test]
@@ -319,7 +379,7 @@ async fn existing_song_is_not_redone_and_ui_is_served() {
             Some(json!({"url": format!("https://youtu.be/{CASE}")})),
         )
         .await;
-    assert_eq!(res, json!({"job": null, "song": CASE}));
+    assert_eq!(res, json!({"jobs": [{"job": null, "song": CASE}]}));
     assert_eq!(c.json("GET", "/api/jobs", None).await, json!([]));
     assert_eq!(
         c.send("GET", "/api/jobs/nope/events", None).await.0,
@@ -351,4 +411,109 @@ async fn existing_song_is_not_redone_and_ui_is_served() {
     let (status, _, _) = c.send("DELETE", &format!("/api/songs/{CASE}"), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(c.json("GET", "/api/songs", None).await, json!([]));
+}
+
+#[tokio::test]
+async fn health_lists_dependencies() {
+    let c = client("health");
+    let h = c.json("GET", "/api/health", None).await;
+    assert!(
+        ["ok", "degraded"].contains(&h["status"].as_str().unwrap()),
+        "{h}"
+    );
+    assert_eq!(h["ocr"], "tesseract");
+    let deps = h["dependencies"].as_array().unwrap();
+    let names: Vec<&str> = deps.iter().map(|d| d["name"].as_str().unwrap()).collect();
+    for name in [
+        "ffmpeg",
+        "ffprobe",
+        "yt-dlp",
+        "deno",
+        "tesseract",
+        "tesseract eng data",
+    ] {
+        assert!(names.contains(&name), "{name} missing: {h}");
+    }
+    for d in deps {
+        // a hint whenever something's wrong
+        assert!(d["ok"].as_bool().unwrap() || d["hint"].is_string(), "{d}");
+    }
+    // CI and dev machines have ffmpeg and tesseract (the tests above need them)
+    for name in ["ffmpeg", "ffprobe", "tesseract", "tesseract eng data"] {
+        let d = deps.iter().find(|d| d["name"] == name).unwrap();
+        assert_eq!(d["ok"], true, "{d}");
+        assert!(d["required"].as_bool().unwrap());
+    }
+    assert_eq!(h["status"], "ok", "{h}");
+}
+
+impl Client {
+    async fn send_bytes(&self, uri: &str, body: Vec<u8>) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/zip")
+            .body(Body::from(body))
+            .unwrap();
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+}
+
+#[tokio::test]
+async fn export_and_import() {
+    let c = client("backup");
+    let song = c._tmp.0.join(CASE);
+    std::fs::write(song.join("video.mp4"), b"not really a video").unwrap();
+    let tab = c.json("GET", &format!("/api/songs/{CASE}"), None).await["tab"].clone();
+
+    let (status, one, headers) = c
+        .send("GET", &format!("/api/songs/{CASE}/export"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/zip");
+    assert!(one.starts_with(b"PK"));
+    let (status, all, _) = c.send("GET", "/api/export", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(all.starts_with(b"PK"));
+    // the video is left out
+    let has = |zip: &[u8], name: &[u8]| zip.windows(name.len()).any(|w| w == name);
+    let video = format!("{CASE}/video.mp4");
+    let meta = format!("{CASE}/meta.json");
+    for zip in [&one, &all] {
+        assert!(has(zip, meta.as_bytes()));
+        assert!(!has(zip, video.as_bytes()));
+    }
+
+    // already there: skipped unless replacing
+    let (status, res) = c.send_bytes("/api/import", one.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res, json!({"imported": [], "skipped": [CASE]}));
+    let (status, res) = c.send_bytes("/api/import?replace=true", one).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res, json!({"imported": [CASE], "skipped": []}));
+
+    // gone, then back from the library archive
+    c.json("DELETE", &format!("/api/songs/{CASE}"), None).await;
+    assert_eq!(c.json("GET", "/api/songs", None).await, json!([]));
+    let (status, res) = c.send_bytes("/api/import", all).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res, json!({"imported": [CASE], "skipped": []}));
+    let detail = c.json("GET", &format!("/api/songs/{CASE}"), None).await;
+    assert_eq!(detail["tab"], tab);
+    assert_eq!(detail["title"], "The Winner Takes It All");
+    assert_eq!(detail["has_pdf"], true);
+    assert!(!song.join("video.mp4").exists());
+    // no staging folder left behind
+    let names: Vec<_> = std::fs::read_dir(&c._tmp.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [CASE]);
+
+    let (status, res) = c.send_bytes("/api/import", b"not a zip".to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(res["detail"].as_str().unwrap().contains("zip"), "{res}");
 }

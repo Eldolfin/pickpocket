@@ -25,12 +25,31 @@ Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
 next to the YouTube player to compare. Video and bars are synced: click a bar (in the
 bar list beside the sheet, or a `bar N:` label in the editor) to play the video from
-there, and the bar being played is highlighted. Songs are kept in `work/`.
+there, and the bar being played is highlighted. The title form also edits the sheet
+header: tempo, time signature, tuning and capo (`meta.json`). Songs are kept in `work/`.
+The library can be searched (title, artist, uploader, tags) and sorted by date added,
+title or artist; favorites and tags (e.g. `learning`, `mastered`) are saved in each
+song's `meta.json` and kept when a song is re-run. The *System* page
+(`GET /api/health`) shows which dependencies are found, their versions, and how to
+install what's missing.
+Several links (one per line) or a playlist link can be queued at once: videos are
+processed one after another, the running one is followed and the queue shows each
+job's status (queued jobs can be cancelled).
+
+Each stage shows an estimate of its remaining time (guessed from the video's duration,
+then measured), and common failures (no tab in the video, YouTube blocking or an
+outdated yt-dlp, missing ffmpeg/tesseract) come with a hint on what to do
+(`crates/vtt-core/src/errors.rs`).
 
 Every version of the tab text is kept in `work/<id>/history/` (the OCR output, saved
 edits, restores, and the current tab before a re-run overwrites it): the History tab
 lists them with a diff against the current tab or the previous version, and restores
 one.
+
+Backup: *Export* on a song or *Export all* on the home page downloads a zip of the
+song folders (`<id>/...`, without the video, which can be downloaded again); *Import*
+adds the songs of such a zip to the library (asking before replacing existing ones),
+e.g. to move them to another machine or work directory.
 
 Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
 `crates/vtt-server/web/` (committed and embedded in the binary, so Node is only
@@ -43,9 +62,10 @@ progress over server-sent events.
     video-to-tab https://www.youtube.com/watch?v=K643ZIiG-18     # -o work
 
 Output in `work/<video id>/`: `song.pdf` and `song.typ`, plus `tab.txt` (the tab
-as text), `timings.json` (when each bar is played: page start/end + the playhead
-position tracked during page detection), `contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read,
-drawn under each original strip) for checking.
+as text), `confidence.json` (per-note OCR confidence), `timings.json` (when each bar
+is played: page start/end + the playhead position tracked during page detection),
+`contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read, drawn under
+each original strip, uncertain notes underlined in orange) for checking.
 
 Options: `--ocr ocrs` (pure-Rust OCR, build with `--features vtt-core/ocrs`;
 experimental, much less accurate), `RUST_LOG=info` for stage timings. Cargo features
@@ -58,7 +78,8 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
 (web UI back-end), `crates/vtt-cli` (the `video-to-tab` binary).
 
 1. `download.rs`: yt-dlp, video only, ≤1080p; `info.json` cached so re-runs don't
-   touch the network.
+   touch the network. Also records the channel (name, URL, avatar from a metadata-only
+   yt-dlp call on the channel page), shown in the library.
 2. `pages.rs` (+ `video.rs`: ffmpeg): find the tab strip, split the video into
    distinct tab pages in one decoding pass (per-band ink comparison of consecutive
    frames, ignoring the moving playhead and highlight), one median strip image per
@@ -66,8 +87,11 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
 3. `strip.rs`, `geometry.rs`, `glyphs.rs`, `bars.rs`: per strip: staff lines,
    barlines, repeat signs, glyph candidates, bar numbers, chord names; digits of the
    whole video classified together (tesseract seeds + nearest-neighbour vote); bars
-   merged across pages by number, with playing-order checks. Writes `tab.txt`.
-4. `typst.rs`: `tab.txt` → Typst (sections, repeats, ties, chords; eighth notes) → PDF
+   merged across pages by number, with playing-order checks. Writes `tab.txt`, and
+   `confidence.json`: each note's confidence (share of the kNN vote, lowered when
+   tesseract's own reads disagree); the editor underlines notes below 0.7.
+4. `typst.rs`: `tab.txt` → Typst (sections as boxed rehearsal marks, repeats, ties,
+   chords; eighth notes; tempo, time signature, tuning and capo in the header) → PDF
    and SVG previews.
 
 `cv.rs` holds ports of the few OpenCV primitives used, following OpenCV's arithmetic

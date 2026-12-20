@@ -6,60 +6,149 @@
 //! - `GET /api/songs`, `GET|DELETE /api/songs/{id}` (the song with its pages, tab text,
 //!   previews and `timings`: when each bar is played, see `vtt_core::timing`),
 //!   `PUT /api/songs/{id}/tab` (`{text}`), `PUT /api/songs/{id}/meta`
-//!   (`{title, music, arranged}`), `GET /api/songs/{id}/download`
+//!   (`{title, music, arranged, tempo, time, tuning, capo}`), `GET /api/songs/{id}/download`,
+//!   `PUT /api/songs/{id}/library` (`{favorite, tags}`, no rebuild)
+//! - backup (zip of `<id>/...` song folders, without the video): `GET /api/songs/{id}/export`,
+//!   `GET /api/export` (whole library), `POST /api/import?replace=<bool>` (the zip as the
+//!   body; `{imported, skipped}`: songs already there are skipped unless `replace`)
 //! - `GET /api/songs/{id}/history` (versions of `tab.txt`, newest first),
 //!   `GET /api/songs/{id}/history/{version}` (`{id, time, kind, text}`),
 //!   `POST /api/songs/{id}/history/{version}/restore`
 //! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
-//! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
-//!   `GET /api/jobs/{job}/events` (SSE, replayed from the start)
+//! - `POST /api/jobs` (`{url | urls, force, playlist}` -> `{jobs: [{job, song}]}`): queue
+//!   videos (several URLs, separated by whitespace or as a list, and playlists); they
+//!   run one after another. `job` is null for songs already done (unless `force`).
+//! - `GET /api/jobs` (the queue: every job of this session with its status),
+//!   `DELETE /api/jobs` (forget finished jobs), `DELETE /api/jobs/{job}` (cancel a queued
+//!   job / forget a finished one), `GET /api/jobs/{job}/events` (SSE, replayed from the
+//!   start): pipeline events (`{stage, progress, eta?, ...}`), then `{"stage": "done"}`,
+//!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`) or
+//!   `{"stage": "cancelled"}`
+//! - `GET /api/health`: status and versions of the external dependencies (ffmpeg,
+//!   ffprobe, yt-dlp, deno, tesseract + its English data), with install hints
 //!
 //! Errors are `{"detail": "..."}` with an HTTP status.
 
-use axum::extract::{Path as UrlPath, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use futures_util::stream::{self, Stream};
 use include_dir::{Dir, include_dir};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::watch;
-use vtt_core::{download, history, ocr, pipeline, timing};
+use vtt_core::{download, errors, health, history, ocr, pipeline, timing};
+
+mod backup;
 
 static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web");
 
-/// A pipeline run started from the UI. Its events are kept so that late subscribers
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    Queued,
+    Running,
+    Done,
+    Error,
+    Cancelled,
+}
+
+/// A pipeline run requested from the UI. Its events are kept so that late subscribers
 /// (page reloads, other tabs) get the whole story.
 struct Job {
     id: String,
     url: String,
     song_id: String,
+    /// From the playlist, then from the video's metadata once downloaded.
+    title: Mutex<String>,
+    status: Mutex<Status>,
+    error: Mutex<Option<String>>,
     events: Mutex<Vec<Value>>,
-    done: AtomicBool,
     changed: watch::Sender<()>,
 }
 
 impl Job {
+    fn new(url: String, song_id: String, title: String) -> Arc<Self> {
+        Arc::new(Job {
+            id: new_job_id(),
+            url,
+            song_id,
+            title: Mutex::new(title),
+            status: Mutex::new(Status::Queued),
+            error: Mutex::default(),
+            events: Mutex::default(),
+            changed: watch::Sender::new(()),
+        })
+    }
+
     fn emit(&self, event: Value) {
+        if let Some(title) = event["meta"]["title"].as_str() {
+            *self.title.lock().unwrap() = title.to_string();
+        }
         self.events.lock().unwrap().push(event);
         self.changed.send_replace(());
     }
 
-    fn finish(&self) {
-        self.done.store(true, Ordering::SeqCst);
+    fn status(&self) -> Status {
+        *self.status.lock().unwrap()
+    }
+
+    /// Queued or running.
+    fn active(&self) -> bool {
+        matches!(self.status(), Status::Queued | Status::Running)
+    }
+
+    /// Queued -> running; false if it was cancelled meanwhile.
+    fn begin(&self) -> bool {
+        let mut status = self.status.lock().unwrap();
+        if *status != Status::Queued {
+            return false;
+        }
+        *status = Status::Running;
+        drop(status);
+        self.changed.send_replace(());
+        true
+    }
+
+    /// Queued -> cancelled; false if it already started.
+    fn cancel(&self) -> bool {
+        let mut status = self.status.lock().unwrap();
+        if *status != Status::Queued {
+            return false;
+        }
+        // the event goes in before the status changes: subscribers see it
+        self.events
+            .lock()
+            .unwrap()
+            .push(json!({ "stage": "cancelled" }));
+        *status = Status::Cancelled;
+        drop(status);
+        self.changed.send_replace(());
+        true
+    }
+
+    /// Call after the last event was emitted.
+    fn finish(&self, status: Status) {
+        *self.status.lock().unwrap() = status;
         self.changed.send_replace(());
     }
 
-    fn running(&self) -> bool {
-        !self.done.load(Ordering::SeqCst)
+    fn summary(&self) -> Value {
+        json!({
+            "job": self.id,
+            "song": self.song_id,
+            "url": self.url,
+            "title": self.title.lock().unwrap().clone(),
+            "status": self.status(),
+            "error": self.error.lock().unwrap().clone(),
+        })
     }
 }
 
@@ -67,9 +156,10 @@ struct AppState {
     work: PathBuf,
     /// OCR engine name for jobs ("" = default).
     ocr: String,
-    jobs: Mutex<HashMap<String, Arc<Job>>>,
-    /// One pipeline at a time: it's CPU heavy.
-    run_lock: Arc<Mutex<()>>,
+    /// Every job of this session, in submission order.
+    jobs: Mutex<Vec<Arc<Job>>>,
+    /// To the worker thread, which runs jobs one at a time (they're CPU heavy).
+    queue: mpsc::Sender<Arc<Job>>,
 }
 
 type Shared = Arc<AppState>;
@@ -99,18 +189,34 @@ type ApiResult<T> = Result<T, ApiError>;
 /// ("" = default).
 pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
     std::fs::create_dir_all(work)?;
+    let work = work.canonicalize()?;
+    let (queue, rx) = mpsc::channel();
+    {
+        let (work, ocr) = (work.clone(), ocr.to_string());
+        // ends when the router (and so the sender) is dropped
+        std::thread::Builder::new()
+            .name("vtt-jobs".into())
+            .spawn(move || worker(rx, &work, &ocr))?;
+    }
     let state = Arc::new(AppState {
-        work: work.canonicalize()?,
+        work,
         ocr: ocr.to_string(),
         jobs: Mutex::default(),
-        run_lock: Arc::default(),
+        queue,
     });
     Ok(Router::new()
         .route("/api/songs", get(songs))
         .route("/api/songs/{id}", get(song).delete(delete_song))
         .route("/api/songs/{id}/tab", put(save_tab))
         .route("/api/songs/{id}/meta", put(save_meta))
+        .route("/api/songs/{id}/library", put(save_library))
         .route("/api/songs/{id}/download", get(download_pdf))
+        .route("/api/songs/{id}/export", get(export_song))
+        .route("/api/export", get(export_library))
+        .route(
+            "/api/import",
+            post(import).layer(DefaultBodyLimit::max(IMPORT_LIMIT)),
+        )
         .route("/api/songs/{id}/history", get(versions))
         .route("/api/songs/{id}/history/{version}", get(get_version))
         .route(
@@ -118,8 +224,10 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
             post(restore_version),
         )
         .route("/files/{id}/{*path}", get(files))
-        .route("/api/jobs", get(active).post(start))
+        .route("/api/jobs", get(list_jobs).post(start).delete(clear_jobs))
+        .route("/api/jobs/{id}", delete(remove_job))
         .route("/api/jobs/{id}/events", get(events))
+        .route("/api/health", get(health_check))
         .fallback(static_file)
         .with_state(state))
 }
@@ -194,27 +302,78 @@ impl AppState {
         Ok(d)
     }
 
-    fn running(&self, song_id: &str) -> bool {
+    fn song_status(&self, song_id: &str, status: Status) -> bool {
         self.jobs
             .lock()
             .unwrap()
-            .values()
-            .any(|j| j.song_id == song_id && j.running())
+            .iter()
+            .any(|j| j.song_id == song_id && j.status() == status)
+    }
+
+    fn job(&self, id: &str) -> ApiResult<Arc<Job>> {
+        self.jobs
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|j| j.id == id)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found("Not Found"))
     }
 
     fn summary(&self, d: &Path) -> Value {
         let id = name(d);
-        let mut v = serde_json::to_value(pipeline::load_meta(d)).unwrap_or_else(|_| json!({}));
+        let mut meta = pipeline::load_meta(d);
+        fill_channel(d, &mut meta);
+        if meta.added == 0 {
+            meta.added = added_fallback(d);
+        }
+        let mut v = serde_json::to_value(meta).unwrap_or_else(|_| json!({}));
         let extra = json!({
             "id": id,
             "pages": read_pages(d).len(),
             "thumbnail": format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"),
             "has_pdf": d.join("song.pdf").exists(),
-            "running": self.running(&id),
+            "running": self.song_status(&id, Status::Running),
+            "queued": self.song_status(&id, Status::Queued),
         });
         merge(&mut v, extra);
         v
     }
+}
+
+/// Channel fields missing from `meta.json` (songs made before they were recorded), from
+/// `info.json` when it has them, the uploader's name otherwise.
+fn fill_channel(d: &Path, meta: &mut vtt_core::events::SongMeta) {
+    if meta.channel.is_empty() || meta.avatar.is_empty() {
+        let info: Value = std::fs::read_to_string(d.join("info.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        let field = |k: &str| info[k].as_str().unwrap_or_default().to_string();
+        for (have, k) in [
+            (&mut meta.channel, "channel"),
+            (&mut meta.channel_url, "channel_url"),
+            (&mut meta.avatar, "avatar"),
+        ] {
+            if have.is_empty() {
+                *have = field(k);
+            }
+        }
+    }
+    if meta.channel.is_empty() {
+        meta.channel = meta.uploader.clone();
+    }
+}
+
+/// "Date added" of songs made before it was recorded in `meta.json`: when the video's
+/// metadata was first written (`info.json` is never rewritten), else `meta.json`.
+fn added_fallback(d: &Path) -> u64 {
+    ["info.json", "meta.json"]
+        .iter()
+        .find_map(|f| d.join(f).metadata().ok()?.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|t| t.as_secs())
+        .unwrap_or_default()
 }
 
 fn name(d: &Path) -> String {
@@ -236,6 +395,21 @@ fn read_pages(d: &Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// Bar numbers shown on each page (`ocr/bars.json`), by page index. Empty for songs
+/// processed before it existed.
+fn read_page_bars(d: &Path) -> HashMap<u64, Value> {
+    let list: Vec<Value> = std::fs::read_to_string(d.join("ocr").join("bars.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    list.into_iter()
+        .filter_map(|mut e| {
+            let index = e.get("index")?.as_u64()?;
+            Some((index, e.get_mut("bars")?.take()))
+        })
+        .collect()
+}
+
 /// When each bar is played (`timings.json`, empty when missing).
 fn read_timings(d: &Path) -> timing::Timings {
     std::fs::read_to_string(d.join("timings.json"))
@@ -246,6 +420,14 @@ fn read_timings(d: &Path) -> timing::Timings {
 
 fn read_text(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
+}
+
+/// A JSON file, `null` when missing or invalid.
+fn read_json(path: &Path) -> Value {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null)
 }
 
 /// SVG previews (relative to the song dir), in page order.
@@ -269,23 +451,22 @@ fn preview(d: &Path) -> Vec<String> {
 }
 
 async fn songs(State(s): State<Shared>) -> ApiResult<Json<Vec<Value>>> {
-    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&s.work)
+    let mut songs: Vec<Value> = std::fs::read_dir(&s.work)
         .map_err(ApiError::internal)?
         .flatten()
         .map(|e| e.path())
-        .filter(|d| d.is_dir())
-        .filter_map(|d| {
-            let mtime = d.join("meta.json").metadata().ok()?.modified().ok()?;
-            Some((mtime, d))
-        })
+        .filter(|d| d.is_dir() && d.join("meta.json").is_file())
+        .map(|d| s.summary(&d))
         .collect();
-    dirs.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
-    Ok(Json(dirs.iter().map(|(_, d)| s.summary(d)).collect()))
+    // most recently added first (the UI can re-sort)
+    songs.sort_by_key(|v| std::cmp::Reverse(v["added"].as_u64().unwrap_or(0)));
+    Ok(Json(songs))
 }
 
 async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     let d = s.song_dir(&id)?;
     let mut pages = read_pages(&d);
+    let bars = read_page_bars(&d);
     for p in &mut pages {
         if let Value::Object(o) = p {
             o.remove("playhead"); // raw track, only used for the timings
@@ -299,6 +480,9 @@ async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResul
                 "ocr": format!("ocr/page_{index:03}.png"),
             }),
         );
+        if let Some(b) = bars.get(&index) {
+            merge(p, json!({ "bars": b }));
+        }
     }
     let mut v = s.summary(&d);
     merge(
@@ -306,6 +490,7 @@ async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResul
         json!({
             "page_list": pages,
             "tab": read_text(&d.join("tab.txt")),
+            "confidence": read_json(&d.join("confidence.json")),
             "typst": read_text(&d.join("song.typ")),
             "preview": preview(&d),
             "timings": read_timings(&d).bars,
@@ -383,7 +568,7 @@ async fn restore_version(
     UrlPath((id, version)): UrlPath<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let d = s.song_dir(&id)?;
-    if s.running(&id) {
+    if s.song_status(&id, Status::Running) {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "The video is being processed, try again when it's done".into(),
@@ -405,6 +590,14 @@ struct MetaIn {
     music: String,
     #[serde(default)]
     arranged: String,
+    #[serde(default)]
+    tempo: Option<u32>,
+    #[serde(default)]
+    time: String,
+    #[serde(default)]
+    tuning: String,
+    #[serde(default)]
+    capo: u32,
 }
 
 async fn save_meta(
@@ -417,10 +610,57 @@ async fn save_meta(
     meta.title = body.title;
     meta.music = body.music;
     meta.arranged = body.arranged;
+    meta.tempo = body.tempo.filter(|&t| t > 0);
+    meta.time = body.time.trim().to_string();
+    meta.tuning = body.tuning.trim().to_string();
+    meta.capo = body.capo;
+    if meta.added == 0 {
+        meta.added = added_fallback(&d);
+    }
     pipeline::write_meta(&d, &meta).map_err(ApiError::internal)?;
     let text = read_text(&d.join("tab.txt"));
     let error = build(d, text).await?;
     Ok(Json(json!({ "error": error })))
+}
+
+#[derive(Deserialize)]
+struct LibraryIn {
+    #[serde(default)]
+    favorite: bool,
+    #[serde(default)]
+    tags: Vec<String>,
+}
+
+/// Tags as stored: trimmed, inner whitespace collapsed, no empty ones, no duplicates
+/// (case-insensitive, first spelling kept), in the given order.
+fn clean_tags(tags: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tags {
+        let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !t.is_empty() && !out.iter().any(|o| o.to_lowercase() == t.to_lowercase()) {
+            out.push(t);
+        }
+    }
+    out
+}
+
+/// Favorite and tags: library-only, the sheet isn't rebuilt.
+async fn save_library(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+    Json(body): Json<LibraryIn>,
+) -> ApiResult<Json<Value>> {
+    let d = s.song_dir(&id)?;
+    let mut meta = pipeline::load_meta(&d);
+    meta.favorite = body.favorite;
+    meta.tags = clean_tags(body.tags);
+    if meta.added == 0 {
+        meta.added = added_fallback(&d);
+    }
+    pipeline::write_meta(&d, &meta).map_err(ApiError::internal)?;
+    Ok(Json(
+        json!({ "favorite": meta.favorite, "tags": meta.tags }),
+    ))
 }
 
 async fn delete_song(
@@ -478,13 +718,76 @@ async fn files(
     file_response(&f, &[(header::CACHE_CONTROL, "no-cache".into())])
 }
 
+// ---------------------------------------------------------------- backup
+
+/// Largest archive accepted by `/api/import`.
+const IMPORT_LIMIT: usize = 1 << 30;
+
+async fn zip_response(dirs: Vec<PathBuf>, filename: &str) -> ApiResult<Response> {
+    let bytes = tokio::task::spawn_blocking(move || backup::export(&dirs))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::internal)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}\"", filename.replace('"', "")),
+            ),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+async fn export_song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult<Response> {
+    let d = s.song_dir(&id)?;
+    zip_response(vec![d], &format!("{id}.zip")).await
+}
+
+async fn export_library(State(s): State<Shared>) -> ApiResult<Response> {
+    let dirs = backup::library(&s.work).map_err(ApiError::internal)?;
+    zip_response(dirs, "video-to-tab-library.zip").await
+}
+
+#[derive(Deserialize)]
+struct ImportQuery {
+    #[serde(default)]
+    replace: bool,
+}
+
+async fn import(
+    State(s): State<Shared>,
+    Query(q): Query<ImportQuery>,
+    body: Bytes,
+) -> ApiResult<Json<Value>> {
+    let done = tokio::task::spawn_blocking(move || {
+        backup::import(&s.work, &body, q.replace, |id| {
+            s.song_status(id, Status::Running) || s.song_status(id, Status::Queued)
+        })
+    })
+    .await
+    .map_err(ApiError::internal)??;
+    Ok(Json(
+        json!({ "imported": done.imported, "skipped": done.skipped }),
+    ))
+}
+
 // ---------------------------------------------------------------- jobs
 
 #[derive(Deserialize)]
 struct JobIn {
+    #[serde(default)]
     url: String,
     #[serde(default)]
+    urls: Vec<String>,
+    #[serde(default)]
     force: bool,
+    /// For a video URL that is also in a playlist (`watch?v=...&list=...`): queue the
+    /// whole playlist rather than the video. Playlist-only URLs are always expanded.
+    #[serde(default)]
+    playlist: bool,
 }
 
 fn new_job_id() -> String {
@@ -499,78 +802,155 @@ fn new_job_id() -> String {
     format!("{:08x}", h.finish() as u32)
 }
 
-async fn start(State(s): State<Shared>, Json(body): Json<JobIn>) -> ApiResult<Json<Value>> {
-    let Some(song_id) = download::video_id(&body.url) else {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "That doesn't look like a YouTube video URL".into(),
-        ));
-    };
-    let mut jobs = s.jobs.lock().unwrap();
-    if let Some(j) = jobs.values().find(|j| j.song_id == song_id && j.running()) {
-        return Ok(Json(json!({ "job": j.id, "song": song_id })));
-    }
-    if !body.force && s.work.join(&song_id).join("song.pdf").exists() {
-        return Ok(Json(json!({ "job": null, "song": song_id })));
-    }
-    let job = Arc::new(Job {
-        id: new_job_id(),
-        url: body.url,
-        song_id: song_id.clone(),
-        events: Mutex::default(),
-        done: AtomicBool::new(false),
-        changed: watch::Sender::new(()),
-    });
-    jobs.insert(job.id.clone(), job.clone());
-    drop(jobs);
+/// A video to queue: `(url, id, title)`.
+type Wanted = (String, String, String);
 
-    let (work, engine, lock) = (s.work.clone(), s.ocr.clone(), s.run_lock.clone());
-    let id = job.id.clone();
-    std::thread::spawn(move || {
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let result = ocr::engine(&engine)
-            .map_err(|e| e.to_string())
-            .and_then(|ocr| {
-                let mut emit = |e: vtt_core::events::Event| {
-                    job.emit(serde_json::to_value(e).unwrap_or(Value::Null))
-                };
-                pipeline::run(&job.url, &work, ocr.as_ref(), &mut emit).map_err(|e| e.to_string())
-            });
-        match result {
-            Ok(_) => job.emit(json!({ "stage": "done" })),
-            Err(e) => {
-                tracing::error!("job for {}: {e}", job.url);
-                job.emit(json!({ "stage": "error", "error": e }));
-            }
+/// The videos behind the submitted URLs, playlists expanded (blocking: asks yt-dlp).
+fn resolve(inputs: &[String], expand: bool) -> ApiResult<Vec<Wanted>> {
+    let bad = |u: &str| {
+        ApiError(
+            StatusCode::BAD_REQUEST,
+            format!("That doesn't look like a YouTube video or playlist URL: {u}"),
+        )
+    };
+    // check them all before the slow part
+    for u in inputs {
+        if download::video_id(u).is_none() && download::playlist_id(u).is_none() {
+            return Err(bad(u.as_str()));
         }
-        job.finish();
-    });
-    Ok(Json(json!({ "job": id, "song": song_id })))
+    }
+    let mut out = Vec::new();
+    for u in inputs {
+        let id = download::video_id(u);
+        if download::playlist_id(u).is_some() && (expand || id.is_none()) {
+            let entries = download::playlist(u).map_err(|e| {
+                ApiError(
+                    StatusCode::BAD_GATEWAY,
+                    format!("Could not read the playlist: {e}"),
+                )
+            })?;
+            if entries.is_empty() {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    format!("No videos in that playlist: {u}"),
+                ));
+            }
+            out.extend(entries.into_iter().map(|e| {
+                let url = format!("https://www.youtube.com/watch?v={}", e.id);
+                (url, e.id, e.title)
+            }));
+        } else if let Some(id) = id {
+            out.push((u.clone(), id, String::new()));
+        } else {
+            return Err(bad(u.as_str()));
+        }
+    }
+    Ok(out)
 }
 
-async fn active(State(s): State<Shared>) -> Json<Vec<Value>> {
-    Json(
-        s.jobs
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|j| j.running())
-            .map(|j| json!({ "job": j.id, "song": j.song_id, "url": j.url }))
-            .collect(),
-    )
+async fn start(State(s): State<Shared>, Json(body): Json<JobIn>) -> ApiResult<Json<Value>> {
+    let (force, expand) = (body.force, body.playlist);
+    let inputs: Vec<String> = std::iter::once(body.url)
+        .chain(body.urls)
+        .flat_map(|u| u.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    if inputs.is_empty() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "No URL given".into()));
+    }
+    let wanted = tokio::task::spawn_blocking(move || resolve(&inputs, expand))
+        .await
+        .map_err(ApiError::internal)??;
+
+    let mut jobs = s.jobs.lock().unwrap();
+    let mut out = Vec::new();
+    for (url, song_id, title) in wanted {
+        if let Some(j) = jobs.iter().find(|j| j.song_id == song_id && j.active()) {
+            out.push(json!({ "job": j.id, "song": song_id }));
+            continue;
+        }
+        if !force && s.work.join(&song_id).join("song.pdf").exists() {
+            out.push(json!({ "job": null, "song": song_id }));
+            continue;
+        }
+        let job = Job::new(url, song_id.clone(), title);
+        jobs.push(job.clone());
+        s.queue.send(job.clone()).map_err(ApiError::internal)?;
+        out.push(json!({ "job": job.id, "song": song_id }));
+    }
+    Ok(Json(json!({ "jobs": out })))
+}
+
+/// Runs the queued jobs, one at a time, in order.
+fn worker(rx: mpsc::Receiver<Arc<Job>>, work: &Path, engine: &str) {
+    for job in rx {
+        if !job.begin() {
+            continue; // cancelled
+        }
+        let run = || -> Result<PathBuf, String> {
+            let ocr = ocr::engine(engine).map_err(|e| e.to_string())?;
+            let mut emit = |e: vtt_core::events::Event| {
+                job.emit(serde_json::to_value(e).unwrap_or(Value::Null))
+            };
+            pipeline::run(&job.url, work, ocr.as_ref(), &mut emit).map_err(|e| e.to_string())
+        };
+        // a panic must not stop the queue
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+            .unwrap_or_else(|_| Err("internal error (panic), see the server log".into()));
+        match result {
+            Ok(_) => {
+                job.emit(json!({ "stage": "done" }));
+                job.finish(Status::Done);
+            }
+            Err(e) => {
+                tracing::error!("job for {}: {e}", job.url);
+                let explained = errors::explain(&e);
+                *job.error.lock().unwrap() = Some(explained.message.clone());
+                job.emit(json!({
+                    "stage": "error",
+                    "error": explained.message,
+                    "hint": explained.hint,
+                    "details": explained.details,
+                }));
+                job.finish(Status::Error);
+            }
+        }
+    }
+}
+
+async fn list_jobs(State(s): State<Shared>) -> Json<Vec<Value>> {
+    Json(s.jobs.lock().unwrap().iter().map(|j| j.summary()).collect())
+}
+
+/// Cancel a queued job, or forget a finished one.
+async fn remove_job(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+) -> ApiResult<Json<Value>> {
+    let job = s.job(&id)?;
+    if job.cancel() {
+        return Ok(Json(json!({})));
+    }
+    if job.status() == Status::Running {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "That job is running; it can't be stopped".into(),
+        ));
+    }
+    s.jobs.lock().unwrap().retain(|j| j.id != id);
+    Ok(Json(json!({})))
+}
+
+/// Forget the finished jobs.
+async fn clear_jobs(State(s): State<Shared>) -> Json<Value> {
+    s.jobs.lock().unwrap().retain(|j| j.active());
+    Json(json!({}))
 }
 
 async fn events(
     State(s): State<Shared>,
     UrlPath(id): UrlPath<String>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
-    let job = s
-        .jobs
-        .lock()
-        .unwrap()
-        .get(&id)
-        .cloned()
-        .ok_or_else(|| ApiError::not_found("Not Found"))?;
+    let job = s.job(&id)?;
     // subscribed before reading the events: no wake-up can be missed
     let rx = job.changed.subscribe();
     let stream = stream::unfold((job, rx, 0usize), |(job, mut rx, sent)| async move {
@@ -580,7 +960,7 @@ async fn events(
                 let event = SseEvent::default().data(e.to_string());
                 return Some((Ok(event), (job, rx, sent + 1)));
             }
-            if !job.running() {
+            if !job.active() {
                 // events are pushed before `done` is set: re-check once
                 if job.events.lock().unwrap().len() <= sent {
                     return None;
@@ -593,6 +973,17 @@ async fn events(
         }
     });
     Ok(Sse::new(stream))
+}
+
+// ---------------------------------------------------------------- health
+
+/// Always 200: the overall state is in `status` ("ok" / "degraded").
+async fn health_check(State(s): State<Shared>) -> ApiResult<Json<health::Health>> {
+    let ocr = s.ocr.clone();
+    let report = tokio::task::spawn_blocking(move || health::check(&ocr))
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(report))
 }
 
 // ---------------------------------------------------------------- front-end
@@ -611,7 +1002,7 @@ async fn static_file(uri: Uri) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::local_url;
+    use super::{clean_tags, local_url};
 
     #[test]
     fn local_urls() {
@@ -620,5 +1011,21 @@ mod tests {
         assert_eq!(local_url("::", 8737), "http://localhost:8737");
         assert_eq!(local_url("100.64.0.2", 8737), "http://100.64.0.2:8737");
         assert_eq!(local_url("fd7a::1", 8737), "http://[fd7a::1]:8737");
+    }
+
+    #[test]
+    fn tags_are_cleaned() {
+        let tags = [
+            "  learning ",
+            "",
+            "Mastered",
+            "mastered",
+            "to   learn",
+            "Learning",
+        ];
+        assert_eq!(
+            clean_tags(tags.iter().map(|t| t.to_string()).collect()),
+            ["learning", "Mastered", "to learn"]
+        );
     }
 }

@@ -6,7 +6,14 @@ export type Song = {
   title: string
   music: string
   arranged: string
+  tempo?: number | null
+  time?: string
+  tuning?: string
+  capo?: number
   uploader: string
+  channel: string
+  channel_url: string
+  avatar: string // channel avatar image URL, '' if unknown
   video_title: string
   duration: number
   status: 'processing' | 'done' | 'error'
@@ -16,6 +23,10 @@ export type Song = {
   thumbnail: string
   has_pdf: boolean
   running: boolean
+  queued: boolean
+  added: number // Unix seconds
+  favorite: boolean
+  tags: string[]
 }
 
 export type Page = {
@@ -25,12 +36,46 @@ export type Page = {
   label: string
   image: string // relative to the song's files
   ocr: string
+  bars?: number[] // bar numbers shown on this page (missing for songs processed before)
 }
+
+/** OCR confidence of one note of tab.txt: bar number, event and note indices (0-based). */
+export type NoteConfidence = { bar: number; event: number; note: number; fret: number; string: number; confidence: number }
+export type Confidence = { threshold: number; notes: NoteConfidence[] }
+
+/** Sheet header fields, editable with the title/artist form. */
+export type SongMeta = {
+  title: string
+  music: string
+  arranged: string
+  tempo: number | null
+  time: string
+  tuning: string
+  capo: number
+}
+
+/** Tunings known to the sheet generator (crates/vtt-core/src/typst.rs `TUNINGS`). */
+export const TUNINGS = [
+  { key: 'standard', label: 'Standard (E A D G B E)' },
+  { key: 'drop-d', label: 'Drop D (D A D G B E)' },
+  { key: 'half-step-down', label: 'Eb Standard (Eb Ab Db Gb Bb Eb)' },
+  { key: 'full-step-down', label: 'D Standard (D G C F A D)' },
+  { key: 'open-g', label: 'Open G (D G D G B D)' },
+  { key: 'open-d', label: 'Open D (D A D F# A D)' },
+  { key: 'dadgad', label: 'DADGAD (D A D G A D)' },
+]
 
 /** One playing of a bar in the video (seconds). */
 export type BarTiming = { bar: number; start: number; end: number; page: number }
 
-export type SongDetail = Song & { page_list: Page[]; tab: string; typst: string; preview: string[]; timings: BarTiming[] }
+export type SongDetail = Song & {
+  page_list: Page[]
+  tab: string
+  typst: string
+  preview: string[]
+  timings: BarTiming[]
+  confidence: Confidence | null
+}
 
 export type VersionKind = 'ocr' | 'edit' | 'restore' | 'backup'
 export type Version = { id: string; time: number; kind: VersionKind; bars: number; current: boolean }
@@ -38,9 +83,37 @@ export type Version = { id: string; time: number; kind: VersionKind; bars: numbe
 export type Stage = 'download' | 'pages' | 'ocr' | 'pdf'
 
 export type JobEvent =
-  | { stage: Stage; progress: number; meta?: Song; page?: Page; count?: number; warnings?: string[]; bars?: number; error?: string | null }
+  | {
+      stage: Stage
+      progress: number
+      eta?: number // estimated seconds left in this stage
+      meta?: Song
+      page?: Page
+      count?: number
+      warnings?: string[]
+      bars?: number
+      error?: string | null
+    }
   | { stage: 'done' }
-  | { stage: 'error'; error: string }
+  | { stage: 'error'; error: string; hint?: string | null; details?: string | null }
+  | { stage: 'cancelled' }
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
+
+export type QueuedJob = { job: string; song: string; url: string; title: string; status: JobStatus; error: string | null }
+
+export type Dependency = {
+  name: string
+  purpose: string
+  ok: boolean
+  required: boolean // otherwise optional or fetched on demand
+  version: string | null
+  path: string | null
+  detail: string | null
+  hint: string | null
+}
+
+export type Health = { status: 'ok' | 'degraded'; version: string; ocr: string; dependencies: Dependency[] }
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -61,8 +134,14 @@ export const api = {
   song: (id: string) => fetch(`/api/songs/${id}`).then(json<SongDetail>),
   saveTab: (id: string, text: string) =>
     put(`/api/songs/${id}/tab`, { text }).then(json<{ error: string | null; preview: string[] }>),
-  saveMeta: (id: string, meta: { title: string; music: string; arranged: string }) =>
+  saveMeta: (id: string, meta: SongMeta) =>
     put(`/api/songs/${id}/meta`, meta).then(json<{ error: string | null }>),
+  jobs: () => fetch('/api/jobs').then(json<QueuedJob[]>),
+  removeJob: (job: string) => fetch(`/api/jobs/${job}`, { method: 'DELETE' }).then(json<{}>),
+  clearJobs: () => fetch('/api/jobs', { method: 'DELETE' }).then(json<{}>),
+  health: () => fetch('/api/health').then(json<Health>),
+  saveLibrary: (id: string, lib: { favorite: boolean; tags: string[] }) =>
+    put(`/api/songs/${id}/library`, lib).then(json<{ favorite: boolean; tags: string[] }>),
   history: (id: string) => fetch(`/api/songs/${id}/history`).then(json<Version[]>),
   version: (id: string, version: string) =>
     fetch(`/api/songs/${id}/history/${version}`).then(json<{ id: string; time: number; kind: VersionKind; text: string }>),
@@ -70,14 +149,19 @@ export const api = {
     fetch(`/api/songs/${id}/history/${version}/restore`, { method: 'POST' }).then(
       json<{ error: string | null; preview: string[]; tab: string }>,
     ),
-  active: () => fetch('/api/jobs').then(json<{ job: string; song: string; url: string }[]>),
+  /** Unpack a backup zip (from `exportUrl`); songs already there are skipped unless `replace`. */
+  import: (zip: Blob, replace = false) =>
+    fetch(`/api/import?replace=${replace}`, { method: 'POST', headers: { 'content-type': 'application/zip' }, body: zip }).then(
+      json<{ imported: string[]; skipped: string[] }>,
+    ),
   remove: (id: string) => fetch(`/api/songs/${id}`, { method: 'DELETE' }).then(json<{}>),
-  start: (url: string, force = false) =>
+  /** Queue videos (playlists expanded); `job` is null for songs already done. */
+  start: (urls: string[], force = false, playlist = false) =>
     fetch('/api/jobs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url, force }),
-    }).then(json<{ job: string | null; song: string }>),
+      body: JSON.stringify({ urls, force, playlist }),
+    }).then(json<{ jobs: { job: string | null; song: string }[] }>),
   events: (job: string, onEvent: (e: JobEvent) => void, onEnd: () => void) => {
     const es = new EventSource(`/api/jobs/${job}/events`)
     es.onmessage = (m) => onEvent(JSON.parse(m.data))
@@ -89,7 +173,14 @@ export const api = {
   },
 }
 
+/** Backup zip of one song, or of the whole library (without the videos). */
+export const exportUrl = (song?: string) => (song ? `/api/songs/${song}/export` : '/api/export')
+
 export const file = (song: string, path: string, bust?: number) =>
   `/files/${song}/${path}${bust ? `?v=${bust}` : ''}`
+
+/** A remaining time, rounded: `5s`, `40s`, `2 min`. */
+export const fmtEta = (s: number) =>
+  s < 10 ? `${Math.max(1, Math.ceil(s))}s` : s < 60 ? `${Math.ceil(s / 5) * 5}s` : `${Math.ceil(s / 60)} min`
 
 export const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
