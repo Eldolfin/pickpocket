@@ -1,10 +1,30 @@
 <script lang="ts">
   import { Check, CircleHelp, Loader2, TriangleAlert } from 'lucide-svelte'
-  import { untrack } from 'svelte'
+  import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
+  import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+  import { bracketMatching, foldGutter, foldKeymap } from '@codemirror/language'
+  import { lintGutter, linter, lintKeymap } from '@codemirror/lint'
+  import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
+  import { EditorState, RangeSetBuilder, StateEffect, StateField, type Text } from '@codemirror/state'
+  import {
+    Decoration,
+    type DecorationSet,
+    drawSelection,
+    EditorView,
+    highlightActiveLine,
+    highlightActiveLineGutter,
+    highlightSpecialChars,
+    keymap,
+    lineNumbers,
+  } from '@codemirror/view'
+  import { onMount, untrack } from 'svelte'
   import { api, type SongDetail } from './api'
+  import { barAt, barStart, type YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
+  import { chordCompletions, lintTab, tabFolding, tabHighlight, tabLanguage } from './tablang'
+  import VideoPlayer from './VideoPlayer.svelte'
 
-  let { song, onSaved }: { song: SongDetail; onSaved: () => void } = $props()
+  let { song, player, onSaved }: { song: SongDetail; player: YouTubePlayer; onSaved: () => void } = $props()
 
   // the editor owns the text from here on (the parent reloads `song` after each render)
   let text = $state(untrack(() => song.tab))
@@ -14,8 +34,6 @@
   let version = $state(Date.now())
   let preview = $state(untrack(() => song.preview))
   let help = $state(false)
-  let area: HTMLTextAreaElement | undefined = $state()
-  let backdrop: HTMLPreElement | undefined = $state()
   const dirty = $derived(text !== saved)
 
   // re-render shortly after typing stops
@@ -48,26 +66,124 @@
     }
   }
 
-  // light syntax highlighting, drawn behind a transparent textarea
-  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-  function highlight(src: string) {
-    return (
-      src
-        .split('\n')
-        .map((line) => {
-          if (line.startsWith('==')) return `<span class="text-accent">${esc(line)}</span>`
-          const m = line.match(/^(bar\s+\d+:)(.*)$/)
-          if (!m) return esc(line)
-          const body = esc(m[2])
-            .replace(/(\|:|:\|x\d+)/g, '<span class="text-sky-300">$1</span>')
-            .replace(/(@\S+)/g, '<span class="text-rose-300">$1</span>')
-            .replace(/(\(\d+\)\/\d)/g, '<span class="text-fg-3">$1</span>')
-          return `<span class="text-fg-3">${m[1]}</span>${body}`
-        })
-        .join('\n') + '\n'
-    )
+  // video sync: the bar being played is highlighted, a click on a `bar N:` label plays it
+  const timings = $derived(song.timings ?? [])
+  const current = $derived(barAt(timings, player.time))
+  const BAR_LABEL = /^bar\s+(\d+):/
+  const setPlaying = StateEffect.define<number | null>()
+  const playingLine = Decoration.line({ class: 'cm-playing-bar' })
+  function playingDecorations(doc: Text, bar: number | null): DecorationSet {
+    const b = new RangeSetBuilder<Decoration>()
+    if (bar != null)
+      for (let i = 1; i <= doc.lines; i++) {
+        const line = doc.line(i)
+        const m = line.text.match(BAR_LABEL)
+        if (m && Number(m[1]) === bar) b.add(line.from, line.from, playingLine)
+      }
+    return b.finish()
   }
-  const syncScroll = () => backdrop && area && ((backdrop.scrollTop = area.scrollTop), (backdrop.scrollLeft = area.scrollLeft))
+  const playing = StateField.define<{ bar: number | null; deco: DecorationSet }>({
+    create: () => ({ bar: null, deco: Decoration.none }),
+    update(value, tr) {
+      let bar = value.bar
+      for (const e of tr.effects) if (e.is(setPlaying)) bar = e.value
+      if (bar === value.bar && !tr.docChanged) return value
+      return { bar, deco: playingDecorations(tr.state.doc, bar) }
+    },
+    provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+  })
+  const seekOnLabel = EditorView.domEventHandlers({
+    click(e, view) {
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY })
+      if (pos == null || !view.state.selection.main.empty) return false
+      const line = view.state.doc.lineAt(pos)
+      const m = line.text.match(BAR_LABEL)
+      if (!m || pos - line.from > m[0].length) return false
+      const t = barStart(timings, Number(m[1]))
+      if (t != null) player.seek(t)
+      return false
+    },
+  })
+
+  // CodeMirror, created once; it reports edits back into `text`
+  let host: HTMLDivElement | undefined = $state()
+  let view: EditorView | undefined
+  $effect(() => {
+    const bar = current
+    view?.dispatch({ effects: setPlaying.of(bar) })
+  })
+  onMount(() => {
+    view = new EditorView({
+      parent: host!,
+      state: EditorState.create({
+        doc: text,
+        extensions: [
+          lineNumbers(),
+          foldGutter({ openText: '▾', closedText: '▸' }),
+          highlightActiveLineGutter(),
+          highlightActiveLine(),
+          highlightSpecialChars(),
+          drawSelection(),
+          history(),
+          closeBrackets(),
+          bracketMatching(),
+          highlightSelectionMatches(),
+          tabLanguage,
+          tabHighlight,
+          tabFolding,
+          linter((v) => lintTab(v.state.doc), { delay: 300 }),
+          lintGutter(),
+          autocompletion({ override: [chordCompletions] }),
+          keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap]),
+          EditorView.contentAttributes.of({ spellcheck: 'false', 'aria-label': 'tab.txt' }),
+          theme,
+          playing,
+          seekOnLabel,
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged) text = u.state.doc.toString()
+          }),
+        ],
+      }),
+    })
+    view.dispatch({ effects: setPlaying.of(untrack(() => current)) })
+    return () => {
+      view?.destroy()
+      view = undefined
+    }
+  })
+
+  const theme = EditorView.theme(
+    {
+      '&': { height: '100%', color: '#efe9de', backgroundColor: 'transparent', fontSize: '13px' },
+      '&.cm-focused': { outline: 'none' },
+      '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5rem' },
+      '.cm-content': { padding: '0.75rem 0', caretColor: '#f2b544' },
+      '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#f2b544' },
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
+        { backgroundColor: 'rgb(242 181 68 / 0.3)' },
+      '.cm-activeLine': { backgroundColor: 'rgb(239 233 222 / 0.03)' },
+      '.cm-line.cm-playing-bar': { backgroundColor: 'rgb(242 181 68 / 0.12)', boxShadow: 'inset 2px 0 0 #f2b544' },
+      '.cm-selectionMatch': { backgroundColor: 'rgb(239 233 222 / 0.08)' },
+      '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgb(125 211 252 / 0.2)', color: 'inherit' },
+      '.cm-gutters': { backgroundColor: 'transparent', color: '#6f6a62', border: 'none' },
+      '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#aaa398' },
+      '.cm-foldGutter .cm-gutterElement': { cursor: 'pointer', padding: '0 4px' },
+      '.cm-foldPlaceholder': { backgroundColor: 'rgb(239 233 222 / 0.08)', border: 'none', color: '#aaa398', padding: '0 6px' },
+      '.cm-tooltip': { backgroundColor: '#262421', border: '1px solid rgb(239 233 222 / 0.08)', borderRadius: '0.5rem', color: '#efe9de' },
+      '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'rgb(239 233 222 / 0.08)', color: '#efe9de' },
+      '.cm-completionDetail': { color: '#8a847a', marginLeft: '0.5em' },
+      '.cm-diagnostic': { padding: '4px 8px' },
+      '.cm-diagnostic-error': { borderLeftColor: '#e5484d' },
+      '.cm-diagnostic-warning': { borderLeftColor: '#f2b544' },
+      '.cm-panels': { backgroundColor: '#1c1a18', color: '#efe9de' },
+      '.cm-panels.cm-panels-bottom': { borderTop: '1px solid rgb(239 233 222 / 0.08)' },
+      '.cm-textfield': { backgroundColor: '#12110f', border: '1px solid rgb(239 233 222 / 0.08)', borderRadius: '0.375rem' },
+      '.cm-button': { backgroundImage: 'none', backgroundColor: '#262421', border: '1px solid rgb(239 233 222 / 0.08)', borderRadius: '0.375rem', color: 'inherit' },
+      '.cm-searchMatch': { backgroundColor: 'rgb(242 181 68 / 0.2)' },
+      '.cm-searchMatch-selected': { backgroundColor: 'rgb(242 181 68 / 0.4)' },
+    },
+    { dark: true },
+  )
 </script>
 
 <svelte:window onkeydown={keydown} />
@@ -91,25 +207,21 @@
         <code>(0/5 2/4)</code> played together ·
         <code class="text-fg-3">(7)/3</code> tied ·
         <code class="text-rose-300">@Am</code> chord name ·
-        <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat
+        <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat ·
+        click a <code>bar 12:</code> label to play the video from there ·
+        type <code class="text-rose-300">@</code> to complete chord names · fold sections in the gutter (<kbd class="kbd">⌘⌥[</kbd> / <kbd class="kbd">⌘⌥]</kbd>)
       </div>
     {/if}
-    <div class="relative flex-1 overflow-hidden bg-ink font-mono text-[13px] leading-6">
-      <pre bind:this={backdrop} aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden px-4 py-3 whitespace-pre text-fg">{@html highlight(text)}</pre>
-      <textarea
-        bind:this={area}
-        bind:value={text}
-        onscroll={syncScroll}
-        spellcheck="false"
-        class="absolute inset-0 size-full resize-none overflow-auto bg-transparent px-4 py-3 whitespace-pre text-transparent caret-accent outline-none selection:bg-accent/30 focus-visible:outline-none"
-      ></textarea>
-    </div>
+    <div bind:this={host} class="min-h-0 flex-1 overflow-hidden bg-ink"></div>
     {#if error}
       <pre class="max-h-40 overflow-auto border-t border-negative/30 bg-negative/10 px-4 py-2 text-xs whitespace-pre-wrap text-fg">{error}</pre>
     {/if}
   </div>
 
-  <div class="h-[80vh] overflow-y-auto rounded-2xl pr-1 transition-opacity duration-300 ease-out {status === 'rendering' ? 'opacity-60' : ''}">
-    <SheetPreview song={song.id} pages={preview} {version} compact />
+  <div class="flex h-[80vh] flex-col gap-4">
+    <div class="shrink-0"><VideoPlayer id={song.id} {player} /></div>
+    <div class="min-h-0 flex-1 overflow-y-auto rounded-2xl pr-1 transition-opacity duration-300 ease-out {status === 'rendering' ? 'opacity-60' : ''}">
+      <SheetPreview song={song.id} pages={preview} {version} compact />
+    </div>
   </div>
 </div>
