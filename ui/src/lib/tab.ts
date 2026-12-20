@@ -2,7 +2,16 @@
 // slots, plus the playing order with repeats expanded. Lenient like the Rust side:
 // tokens it doesn't know are ignored.
 
-export type Note = { fret: number; string: number; tied: boolean } // string 1 = high e
+export type Note = {
+  fret: number
+  string: number // 1 = high e
+  tied: boolean
+  technique?: Technique // `5/3h`: links to the next note on that string
+  into?: Technique // the link arriving from the previous note on that string
+}
+
+/** `s` slide, `S` shift slide, `h` hammer-on, `p` pull-off (fretwork's suffixes). */
+export type Technique = 's' | 'S' | 'h' | 'p'
 
 export type Slot = {
   notes: Note[] // empty: rest
@@ -30,7 +39,7 @@ export type Score = {
 }
 
 const BAR_LINE = /^(\s*bar\s+(\d+):)(.*)$/
-const TOKEN = /\|:|:\|x(\d+)|@(\S+)|\((\d+)\)\/(\d+)|(\d+)\/(\d+)|\(|\)/g
+const TOKEN = /\|:|:\|x(\d+)|@(\S+)|\((\d+)\)\/(\d+)([sShp]?)|(\d+)\/(\d+)([sShp]?)|\(|\)/g
 
 function parseBar(body: string, offset: number, bar: Omit<Bar, 'slots' | 'chords' | 'repeatStart' | 'repeatEnd'>, index: number): Bar {
   const out: Bar = { ...bar, repeatStart: false, repeatEnd: 0, chords: [], slots: [] }
@@ -50,7 +59,9 @@ function parseBar(body: string, offset: number, bar: Omit<Bar, 'slots' | 'chords
       group = null
     } else {
       const tied = m[3] !== undefined
-      const note = { fret: parseInt(tied ? m[3] : m[5]), string: parseInt(tied ? m[4] : m[6]), tied }
+      const note: Note = { fret: parseInt(tied ? m[3] : m[6]), string: parseInt(tied ? m[4] : m[7]), tied }
+      const technique = (tied ? m[5] : m[8]) as Technique | ''
+      if (technique) note.technique = technique
       if (note.string < 1 || note.string > 6) continue
       if (group) {
         group.notes.push(note)
@@ -95,6 +106,16 @@ export function parseTab(text: string): Score {
     sectionStart = false
     lineStart = false
   })
+
+  // links (`1/3s 4/3`) run to the next note on the string, in reading order like fretwork
+  const pending: (Technique | undefined)[] = []
+  for (const b of bars)
+    for (const s of b.slots)
+      for (const n of s.notes) {
+        const into = pending[n.string]
+        if (into) n.into = into
+        pending[n.string] = n.technique
+      }
 
   // playing order: `:|xN` plays back from the last `|:` (or the previous repeat end)
   const order: Slot[] = []

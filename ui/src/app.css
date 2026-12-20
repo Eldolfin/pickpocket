@@ -37,6 +37,7 @@
     --syntax-dim: #6f6a62;
     --syntax-repeat: #7dd3fc;
     --syntax-chord: #fda4af;
+    --syntax-technique: #c4b5fd;
   }
   html:not(.dark) {
     color-scheme: light;
@@ -55,6 +56,7 @@
     --syntax-dim: #a39b8f;
     --syntax-repeat: #0369a1;
     --syntax-chord: #be123c;
+    --syntax-technique: #6d28d9;
   }
 }
 

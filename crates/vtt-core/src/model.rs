@@ -164,6 +164,7 @@ impl Bar {
                             fret: n.fret,
                             string: n.string,
                             tied: n.tied,
+                            technique: None,
                         })
                         .collect(),
                 }
@@ -214,6 +215,47 @@ pub struct TabNote {
     pub fret: u32,
     pub string: u8,
     pub tied: bool,
+    /// Written `5/3h`: a link to the next note played on that string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technique: Option<Technique>,
+}
+
+/// How a note runs into the next note on its string, written as a suffix after the
+/// string number like fretwork does (`1/3s 4/3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Technique {
+    /// `s`: legato slide (the second note is not picked).
+    Slide,
+    /// `S`: shift slide (the second note is picked).
+    ShiftSlide,
+    /// `h`: hammer-on.
+    Hammer,
+    /// `p`: pull-off.
+    Pull,
+}
+
+impl Technique {
+    pub const ALL: [Technique; 4] = [
+        Technique::Slide,
+        Technique::ShiftSlide,
+        Technique::Hammer,
+        Technique::Pull,
+    ];
+
+    /// The suffix in `tab.txt` (and fretwork's DSL).
+    pub const fn suffix(self) -> &'static str {
+        match self {
+            Technique::Slide => "s",
+            Technique::ShiftSlide => "S",
+            Technique::Hammer => "h",
+            Technique::Pull => "p",
+        }
+    }
+
+    pub fn from_suffix(s: &str) -> Option<Technique> {
+        Technique::ALL.into_iter().find(|t| t.suffix() == s)
+    }
 }
 
 /// Confidence of one note of `tab.txt` (`confidence.json`), located by bar number,

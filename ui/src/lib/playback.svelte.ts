@@ -69,6 +69,8 @@ class Player {
   private queue: { time: number; index: number }[] = []
   private ringing: (AudioBufferSourceNode | null)[] = [null, null, null, null, null, null] // per string
   private gains: (GainNode | null)[] = [null, null, null, null, null, null]
+  private base = [0, 0, 0, 0, 0, 0] // MIDI note each ringing source was plucked at
+  private rate = [1, 1, 1, 1, 1, 1] // its playback rate (moved by slides, hammer-ons, pull-offs)
   private timer: ReturnType<typeof setInterval> | null = null
   private raf = 0
 
@@ -201,6 +203,7 @@ class Player {
       for (const n of slot.notes) {
         if (n.tied) continue // still ringing from before
         const s = n.string - 1
+        if (n.into && this.ringing[s] && this.link(s, n.into, TUNING[s] + n.fret, step)) continue
         this.damp(s, this.nextTime)
         const src = ctx.createBufferSource()
         src.buffer = pluck(ctx, TUNING[s] + n.fret)
@@ -210,6 +213,8 @@ class Player {
         src.start(this.nextTime)
         this.ringing[s] = src
         this.gains[s] = g
+        this.base[s] = TUNING[s] + n.fret
+        this.rate[s] = 1
       }
       this.queue.push({ time: this.nextTime, index: this.next })
       this.next++
@@ -221,6 +226,23 @@ class Player {
       this.position = 0
       this.end = null
     }
+  }
+
+  /** A note reached from the ringing one on string `s` by a technique: move the ringing
+   * string's pitch (a glide for slides, a step for hammer-ons and pull-offs). Returns
+   * whether that was all (true), or whether the note is still picked (shift slide). */
+  private link(s: number, technique: string, midi: number, step: number): boolean {
+    const src = this.ringing[s]!
+    const at = this.nextTime
+    const rate = 2 ** ((midi - this.base[s]) / 12)
+    const p = src.playbackRate
+    if (technique === 's' || technique === 'S') {
+      const glide = Math.min(0.12, step * 0.5)
+      p.setValueAtTime(this.rate[s], at - glide)
+      p.exponentialRampToValueAtTime(rate, at)
+    } else p.setValueAtTime(rate, at)
+    this.rate[s] = rate
+    return technique !== 'S'
   }
 
   private cursor() {

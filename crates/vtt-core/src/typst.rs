@@ -701,6 +701,21 @@ mod tests {
     }
 
     #[test]
+    fn techniques() {
+        // fretwork reads the same suffixes: they go through unchanged, ties included
+        let typ = to_typst(
+            "bar 1: 1/3s 4/3 (1/3h 0/1) 4/3p\nbar 2: 1/3S 7/3 (7)/3\n",
+            "t",
+            "",
+            "",
+        );
+        assert!(
+            typ.contains("| e 1/3s 4/3 (1/3h 0/1) 4/3p | 1/3S 7/3~ 7/3"),
+            "{typ}"
+        );
+    }
+
+    #[test]
     fn header() {
         let text = "== Intro\nbar 1: 5/4\n== Verse \"1\"\nbar 2: 7/3\n";
         let typ = to_typst(text, "t", "", "");
@@ -774,6 +789,24 @@ mod compile_tests {
         let typ = super::to_typst_sheet("== A\nbar 1: 5/4 0/3 2/1\n== B\nbar 2: 7/3\n", &sheet);
         let pdf = super::compile::pdf(&typ).unwrap_or_else(|e| panic!("{e}\n{typ}"));
         assert!(pdf.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn techniques_compile() {
+        // slides, hammer-ons and pull-offs, within a bar and across a barline
+        let text =
+            "bar 1: 1/3s 4/3 (5/2h 0/1) 7/2p 5/2\nbar 2: 4/3S 2/3 7/3h\nbar 3: 9/3 9/3p 7/3\n";
+        let typ = super::to_typst(text, "t", "", "");
+        let svg = super::compile::svgs(&typ).unwrap_or_else(|e| panic!("{e}\n{typ}"));
+        let plain = super::compile::svgs(&super::to_typst(
+            &text.replace(['s', 'S', 'h', 'p'], ""),
+            "t",
+            "",
+            "",
+        ))
+        .unwrap();
+        // the slide slashes and arcs are drawn: more paths than without them
+        assert!(svg[0].len() > plain[0].len(), "techniques not drawn");
     }
 
     #[test]

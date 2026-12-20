@@ -501,6 +501,7 @@
         <code>3/2</code> fret 3 on string 2 (1 = high e) ·
         <code>(0/5 2/4)</code> played together ·
         <code class="text-fg-3">(7)/3</code> tied ·
+        <code>1/3<span class="text-(--syntax-technique)">s</span> 4/3</code> slide (<code class="text-(--syntax-technique)">S</code> shift slide, <code class="text-(--syntax-technique)">h</code> hammer-on, <code class="text-(--syntax-technique)">p</code> pull-off) to the next note on the string ·
         <code class="text-(--syntax-chord)">@Am</code> chord name ·
         <code class="text-(--syntax-repeat)">|:</code> … <code class="text-(--syntax-repeat)">:|x2</code> repeat ·
         <code class="underline decoration-accent decoration-wavy underline-offset-4">7/3</code> uncertain read, check it against the video (<kbd class="kbd">⌥N</kbd> reviews them one by one) ·
