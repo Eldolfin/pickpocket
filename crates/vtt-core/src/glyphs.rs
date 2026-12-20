@@ -126,10 +126,24 @@ pub fn find_glyphs(
             unglued.push(b);
         }
     }
-    // tall blobs: cut between the staff lines
+    // tall blobs: cut between the staff lines, if they're no wider than digits (stacked
+    // digits touching); a wider one is a time signature or clef: left whole, then dropped
+    let digit_like = |b: &Blob| 0.45 * s < b.h as f64 && (b.h as f64) < 1.3 * s;
+    let med_w = {
+        let ws: Vec<f64> = unglued
+            .iter()
+            .filter(|b| digit_like(b))
+            .map(|b| b.w as f64)
+            .collect();
+        if ws.is_empty() { 0.6 * s } else { cv::median(&ws) }
+    };
     let mut pieces = vec![];
     for b in unglued {
-        if 1.3 * s <= b.h as f64 && (b.h as f64) < n_lines * s && (b.w as f64) < 1.2 * s {
+        if 1.3 * s <= b.h as f64
+            && (b.h as f64) < n_lines * s
+            && (b.w as f64) < 1.2 * s
+            && (b.w as f64) <= 1.6 * med_w
+        {
             let mut cuts = vec![b.y];
             for pair in lines.windows(2) {
                 let mid = (pair[0] + pair[1]) / 2.0;
@@ -171,12 +185,14 @@ pub fn find_glyphs(
     } else {
         cv::median(&comps.iter().map(|c| c.0.h as f64).collect::<Vec<_>>())
     };
-    comps
+    let found: Vec<(Rect, u8, GlyphKind, f64, f64)> = comps
         .into_iter()
         .filter_map(|(b, cx, cy)| {
             let (w, h) = (b.w as f64, b.h as f64);
             let kind = if h > 1.15 * digit_h && w < 0.4 * s {
                 GlyphKind::Paren // taller than digits and thin
+            } else if h < 0.65 * digit_h {
+                return None; // slide arrow, tie end, line speck (grace digits are ~0.7)
             } else if h < 1.15 * digit_h {
                 GlyphKind::Digit
             } else {
@@ -184,14 +200,33 @@ pub fn find_glyphs(
             };
             let string = nearest_line(lines, cy);
             let bbox = Rect::new(b.x as i32, b.y as i32, b.w as i32, b.h as i32);
-            Some(Glyph {
+            Some((bbox, string, kind, cx, cy))
+        })
+        .collect();
+    // glyphs on other strings close enough to show in a glyph's feature window or crop
+    let reach = s as i32;
+    found
+        .iter()
+        .map(|&(bbox, string, kind, cx, cy)| {
+            let others: Vec<Rect> = found
+                .iter()
+                .filter(|o| {
+                    o.1 != string
+                        && o.0.x < bbox.right() + reach
+                        && bbox.x < o.0.right() + reach
+                        && o.0.y < bbox.bottom() + reach
+                        && bbox.y < o.0.bottom() + reach
+                })
+                .map(|o| o.0)
+                .collect();
+            Glyph {
                 bbox,
                 string,
-                feat: feature(gray, cx, cy, s),
-                crop: crop(gray, bbox, 4),
+                feat: feature(gray, bbox, &others, cx, cy, s),
+                crop: isolated_crop(gray, bbox, &others, 4),
                 kind,
                 label: String::new(),
-            })
+            }
         })
         .collect()
 }
@@ -214,9 +249,23 @@ pub fn crop(gray: &Gray, b: Rect, pad: i32) -> Gray {
     gray.py_crop(0.max(x - pad), 0.max(y - pad), x + w + pad, y + h + pad)
 }
 
+/// Whether `(x, y)` is within `b` grown by `m`.
+fn in_box(b: Rect, m: i64, x: i64, y: i64) -> bool {
+    b.x as i64 - m <= x && x < b.right() as i64 + m && b.y as i64 - m <= y && y < b.bottom() as i64 + m
+}
+
+/// Whether a pixel belongs to a neighbouring glyph (on another string) rather than to
+/// glyph `b`: inside a neighbour's box (grown by 1 px for antialiasing), not in `b`'s.
+fn neighbour_pixel(b: Rect, others: &[Rect], x: i64, y: i64) -> bool {
+    !in_box(b, 0, x, y) && others.iter().any(|&o| in_box(o, 1, x, y))
+}
+
 /// Fixed-scale window around a glyph centre (keeps the aspect: '1' stays narrow),
-/// resized to FEAT_W x FEAT_H, ink = high, background removed, L2-normalised.
-pub fn feature(gray: &Gray, cx: f64, cy: f64, s: f64) -> Vec<f32> {
+/// resized to FEAT_W x FEAT_H, ink = high, background removed, L2-normalised. Glyphs on
+/// other strings (`others`) are blanked to the background: with big fonts, a digit on
+/// the next string reaches into the window and changes the shape (a 0 with the bottom
+/// of another 0 above it looks like a 6).
+pub fn feature(gray: &Gray, b: Rect, others: &[Rect], cx: f64, cy: f64, s: f64) -> Vec<f32> {
     let (hw, hh) = ((0.45 * s) as i64, (0.55 * s) as i64);
     let (x0, y0) = (cx as i64 - hw, cy as i64 - hh);
     // replicated border (the window may stick out of the strip)
@@ -227,16 +276,17 @@ pub fn feature(gray: &Gray, cx: f64, cy: f64, s: f64) -> Vec<f32> {
             win.set(x as usize, y as usize, 0, v as f32);
         }
     }
+    let bg = median_f32(&win.data);
+    for y in 0..2 * hh {
+        for x in 0..2 * hw {
+            if neighbour_pixel(b, others, x0 + x, y0 + y) {
+                win.set(x as usize, y as usize, 0, bg);
+            }
+        }
+    }
     let win = cv::resize_area_up_f32(&win, FEAT_W, FEAT_H);
     let mut v: Vec<f32> = win.data.iter().map(|p| 255.0 - p).collect();
-    let mut sorted = v.clone();
-    sorted.sort_by(f32::total_cmp);
-    let n = sorted.len();
-    let med = if n % 2 == 1 {
-        sorted[n / 2]
-    } else {
-        (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
-    };
+    let med = median_f32(&v);
     for p in &mut v {
         *p = (*p - med).max(0.0); // remove background (white or highlight yellow)
     }
@@ -245,6 +295,35 @@ pub fn feature(gray: &Gray, cx: f64, cy: f64, s: f64) -> Vec<f32> {
         v.iter_mut().for_each(|p| *p /= norm);
     }
     v
+}
+
+fn median_f32(v: &[f32]) -> f32 {
+    let mut sorted = v.to_vec();
+    sorted.sort_by(f32::total_cmp);
+    let n = sorted.len();
+    if n == 0 {
+        0.0
+    } else if n % 2 == 1 {
+        sorted[n / 2]
+    } else {
+        (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+    }
+}
+
+/// [`crop`] with glyphs on other strings set to the background (median of the crop),
+/// for OCR.
+pub fn isolated_crop(gray: &Gray, b: Rect, others: &[Rect], pad: i32) -> Gray {
+    let mut c = crop(gray, b, pad);
+    let (ox, oy) = (0.max(b.x - pad) as i64, 0.max(b.y - pad) as i64);
+    let bg = cv::median_u8(c.data.iter().copied()) as u8;
+    for y in 0..c.h {
+        for x in 0..c.w {
+            if neighbour_pixel(b, others, ox + x as i64, oy + y as i64) {
+                c.set(x, y, 0, bg);
+            }
+        }
+    }
+    c
 }
 
 /// OCR of a small crop: upscale (cubic), Otsu binarisation, white margin.
