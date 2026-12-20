@@ -25,25 +25,25 @@
 <div class="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
   <div class="lg:sticky lg:top-5 lg:self-start">
     <VideoPlayer id={song.id} {player} />
-    <p class="mt-3 text-sm text-stone-500">Click a page to play the video from there and compare with the tab. In “What was read”, click a page to fix its bars in the editor.</p>
-    <div class="mt-3 inline-flex rounded-xl border border-white/10 bg-white/5 p-1 text-sm">
-      <button class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition {!showRead ? 'bg-white/10 text-stone-100' : 'text-stone-500'}" onclick={() => (showRead = false)}><Image size={14} /> Video frame</button>
-      <button class="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition {showRead ? 'bg-white/10 text-stone-100' : 'text-stone-500'}" onclick={() => (showRead = true)}><Eye size={14} /> What was read</button>
+    <p class="mt-3 text-sm text-fg-3">Click a page to play the video from there and compare it with the tab. In “What was read”, click a page to fix its bars in the editor</p>
+    <div class="mt-4 inline-flex rounded-xl border border-fg/8 bg-surface p-1 text-sm">
+      <button class="inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors duration-150 ease-out {!showRead ? 'bg-raised text-fg' : 'text-fg-3 hover:text-fg-2'}" aria-pressed={!showRead} onclick={() => (showRead = false)}><Image size={16} /> Video frame</button>
+      <button class="inline-flex h-8 items-center gap-2 rounded-lg px-3 transition-colors duration-150 ease-out {showRead ? 'bg-raised text-fg' : 'text-fg-3 hover:text-fg-2'}" aria-pressed={showRead} onclick={() => (showRead = true)}><Eye size={16} /> What was read</button>
     </div>
   </div>
 
   <div class="space-y-3">
     {#each song.page_list as p, i (p.index)}
       {#if p.label && p.label !== song.page_list[i - 1]?.label}
-        <h3 class="pt-3 text-sm font-semibold tracking-wide text-amber-300 uppercase">{p.label}</h3>
+        <h3 class="pt-4 text-sm font-medium text-fg">{p.label}</h3>
       {/if}
-      <div class="overflow-hidden rounded-xl border transition {active === p.index ? 'border-amber-400/60 ring-2 ring-amber-400/20' : 'border-white/10 hover:border-white/25'}">
-        <div class="flex items-center gap-3 bg-stone-900/80 px-3 py-1.5 text-xs text-stone-400">
+      <div class="overflow-hidden rounded-xl border transition-colors duration-150 ease-out {active === p.index ? 'border-accent/70' : 'border-fg/8 hover:border-fg/20'}">
+        <div class="flex items-center gap-3 bg-surface px-3 py-1.5 text-xs text-fg-3">
           <span>Page {p.index + 1}</span>
-          <button class="inline-flex items-center gap-1 hover:text-amber-300" onclick={() => edit(p.index)} title="Edit the bars of this page">
+          <button class="inline-flex items-center gap-1.5 font-mono tabular-nums transition-colors duration-150 ease-out hover:text-fg" onclick={() => edit(p.index)} title="Edit the bars of this page">
             <Pencil size={12} /> {barRange(p.bars) ?? 'Edit'}
           </button>
-          <button class="ml-auto inline-flex items-center gap-1 hover:text-amber-300" onclick={() => seek(p.start, p.index)} title="Play the video from this page">
+          <button class="ml-auto inline-flex items-center gap-1.5 font-mono tabular-nums transition-colors duration-150 ease-out hover:text-fg {active === p.index ? 'text-accent' : ''}" onclick={() => seek(p.start, p.index)} title="Play the video from this page">
             <Play size={12} /> {fmtTime(p.start)} – {fmtTime(p.end)}
           </button>
         </div>
