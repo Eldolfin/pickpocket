@@ -1,5 +1,5 @@
-// The app's actions, in one registry: keyboard shortcuts and the shortcuts overlay (and
-// later the command palette) read from it. Components register the actions that make sense
+// The app's actions, in one registry: keyboard shortcuts, the shortcuts overlay and the
+// command palette (⌘K) read from it. Components register the actions that make sense
 // while they're shown and unregister them when they go away:
 //
 //   $effect(() => registerActions([{ id: 'video.toggle', label: 'Play / pause', keys: ['Space'], run }]))
@@ -9,6 +9,17 @@
 // (`?`, `+`) Shift is part of the key, so it's ignored.
 
 import { untrack } from 'svelte'
+
+/** One of the things an action picks from in the palette (a song, a section…). */
+export type Choice = {
+  id: string
+  label: string
+  /** Shown next to the label, also searched. */
+  hint?: string
+  /** More words it's found by. */
+  keywords?: string
+  run: () => void
+}
 
 export type Action = {
   id: string
@@ -22,6 +33,15 @@ export type Action = {
   enabled?: () => boolean
   /** Also works while typing in a text field (for Mod/Alt shortcuts). */
   inInputs?: boolean
+  /** More words the palette finds it by. */
+  keywords?: string
+  /**
+   * What it picks from, given what's typed: the palette lists these (picking the action opens
+   * them, and they're also found from the top level). `run` should then `openPalette(id)`.
+   */
+  choices?: (query: string) => Choice[]
+  /** Palette input placeholder while picking one of its choices. */
+  placeholder?: string
 }
 
 let registered = $state.raw<Action[]>([])
@@ -41,6 +61,14 @@ export function registerActions(list: Action[]): () => void {
   return () => {
     registered = registered.filter((a) => !list.includes(a))
   }
+}
+
+/** The command palette: open, and the action whose choices it shows (null: all actions). */
+export const palette = $state({ open: false, action: null as string | null })
+
+export function openPalette(action: string | null = null) {
+  palette.action = action
+  palette.open = true
 }
 
 export function runAction(id: string): boolean {

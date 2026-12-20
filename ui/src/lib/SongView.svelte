@@ -2,8 +2,8 @@
   import { Archive, Download, ExternalLink, FileText, Fullscreen, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Star, Trash2, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
-  import { registerActions, shortcutHint } from './actions.svelte'
-  import { api, exportUrl, TUNINGS, type SongDetail, type SongMeta } from './api'
+  import { openPalette, registerActions, shortcutHint } from './actions.svelte'
+  import { api, exportUrl, fmtTime, TUNINGS, type SongDetail, type SongMeta } from './api'
   import BarNav from './BarNav.svelte'
   import ChannelAvatar from './ChannelAvatar.svelte'
   import Editor from './Editor.svelte'
@@ -11,7 +11,7 @@
   import History from './History.svelte'
   import PagesView from './PagesView.svelte'
   import { YouTubePlayer } from './player.svelte'
-  import { faster, nextSection, previousSection, sectionStarts, slower, toggleLoop } from './practice'
+  import { faster, nextSection, previousSection, sectionPlayings, sectionStarts, slower, toggleLoop } from './practice'
   import SheetPreview from './SheetPreview.svelte'
   import TagEditor from './TagEditor.svelte'
   import Teleprompter from './Teleprompter.svelte'
@@ -98,8 +98,36 @@
       { id: 'video.loop', group: practice, label: 'Loop the current bar / stop looping', keys: ['l'], enabled: () => video() && (player.loop != null || timings.length > 0), run: () => toggleLoop(player, timings) },
       { id: 'video.slower', group: practice, label: 'Slower', keys: ['-'], enabled: video, run: () => slower(player) },
       { id: 'video.faster', group: practice, label: 'Faster', keys: ['+', '='], enabled: video, run: () => faster(player) },
+      {
+        id: 'video.section',
+        group: practice,
+        label: 'Jump to a section…',
+        keywords: 'go to part seek',
+        keys: [],
+        placeholder: 'Search the sections of this song',
+        enabled: () => video() && starts.length > 0,
+        run: () => openPalette('video.section'),
+        choices: () =>
+          song
+            ? sectionPlayings(song.tab, timings).map((s, i) => ({
+                id: String(i),
+                label: s.time > 1 ? `${s.name} (${ordinal(s.time)} time)` : s.name,
+                hint: `bar ${s.bar} · ${fmtTime(s.start)}`,
+                run: () => player.seek(s.start),
+              }))
+            : [],
+      },
     ])
   })
+  const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th'}`
+
+  $effect(() =>
+    registerActions([
+      { id: 'song.pdf', group: 'Song', label: 'Download the PDF', keys: [], keywords: 'sheet print export', enabled: () => !!song?.has_pdf, run: () => location.assign(`/api/songs/${id}/download`) },
+      { id: 'song.rerun', group: 'Song', label: 'Re-run: process the video again', keys: [], keywords: 'rerun redo retry ocr', enabled: () => song != null, run: rerun },
+      ...tabs.map((t) => ({ id: `song.tab.${t.key}`, group: 'Song', label: `Show the ${t.label.toLowerCase()} tab`, keys: [], enabled: () => song != null && tab !== t.key, run: () => go(`#/song/${id}/${t.key}`) })),
+    ]),
+  )
 
   function openPrompter() {
     // it follows the video player of the tab below it (the history tab has none)

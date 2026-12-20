@@ -6,14 +6,12 @@
   import JobProgress from './JobProgress.svelte'
   import Queue from './Queue.svelte'
   import TabSample from './TabSample.svelte'
-  import { allTags, go, job, library, queue, refreshLibrary, setLibrary, submit } from './state.svelte'
+  import { allTags, go, isPlaylist, isVideo, job, library, queue, refreshLibrary, setLibrary, submit } from './state.svelte'
 
   let url = $state('')
   let wholePlaylist = $state(true)
   // several links, one per line (or separated by spaces)
   const urls = $derived(url.split(/\s+/).filter(Boolean))
-  const isVideo = (u: string) => /(youtube\.com\/(watch\?(.*&)?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{11}/.test(u) || /^[\w-]{11}$/.test(u)
-  const isPlaylist = (u: string) => /youtube\.com\/.*[?&]list=[\w-]+/.test(u)
   const valid = $derived(urls.length > 0 && urls.every((u) => isVideo(u) || isPlaylist(u)))
   // a video link that is also in a playlist: ask which one is meant
   const mixed = $derived(urls.some((u) => isVideo(u) && isPlaylist(u)))
