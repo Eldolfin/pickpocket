@@ -1,0 +1,30 @@
+{
+  "url": "https://www.youtube.com/watch?v=AA1j5TaqRYs",
+  "title": "The Unforgiven - Metallica - Fingerstyle Guitar Tutorial + TAB & Lyrics",
+  "uploader": "yunus guitarist",
+  "time_tolerance": 1.0,
+  "pages": [
+    [0.0, 21.5, "Intro"],
+    [21.75, 32.5, "Intro"],
+    [33.0, 43.75, "Intro"],
+    [44.0, 54.75, "Intro"],
+    [55.0, 65.75, "Verse 1"],
+    [66.25, 77.0, "Verse 1"],
+    [77.25, 88.0, "Verse 1"],
+    [88.25, 99.0, "Verse 1"],
+    [99.25, 110.25, "Chorus"],
+    [110.5, 121.25, "Chorus"],
+    [121.5, 132.25, "Chorus"],
+    [132.5, 143.5, "Verse 2"],
+    [143.75, 154.5, "Verse 2"],
+    [154.75, 165.5, "Verse 2"],
+    [165.75, 176.75, "Verse 2"],
+    [177.0, 187.75, "Chorus"],
+    [188.0, 198.75, "Chorus"],
+    [199.0, 209.75, "Chorus"],
+    [210.25, 221.0, "Chorus"],
+    [221.25, 232.0, "Outro"],
+    [232.25, 243.0, "Outro"],
+    [243.5, 260.5, "Outro"]
+  ]
+}
