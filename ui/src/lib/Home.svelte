@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { Archive, ArrowRight, Clock, FileMusic, Layers, Loader2, TriangleAlert, Upload } from 'lucide-svelte'
+  import { Archive, ArrowRight, Clock, FileMusic, Layers, Loader2, Search, Star, TriangleAlert, Upload, X } from 'lucide-svelte'
   import { onMount } from 'svelte'
-  import { api, exportUrl, fmtTime } from './api'
+  import { api, exportUrl, fmtTime, type Song } from './api'
   import ChannelAvatar from './ChannelAvatar.svelte'
   import JobProgress from './JobProgress.svelte'
   import TabSample from './TabSample.svelte'
-  import { go, job, library, refreshLibrary, resumeJob, startJob } from './state.svelte'
+  import { allTags, go, job, library, refreshLibrary, resumeJob, setLibrary, startJob } from './state.svelte'
 
   let url = $state('')
   const valid = $derived(/(youtube\.com\/(watch\?v=|shorts\/)|youtu\.be\/)[\w-]{11}/.test(url) || /^[\w-]{11}$/.test(url.trim()))
@@ -24,6 +24,58 @@
   function submit(e: Event) {
     e.preventDefault()
     if (valid && !busy) startJob(url.trim())
+  }
+
+  // ------------------------------------------------ library: search, sort, filters
+
+  type Sort = 'added' | 'title' | 'artist'
+  const SORTS: { key: Sort; label: string }[] = [
+    { key: 'added', label: 'Date added' },
+    { key: 'title', label: 'Title' },
+    { key: 'artist', label: 'Artist' },
+  ]
+  const savedSort = localStorage.getItem('vtt.sort')
+  let sort = $state<Sort>(SORTS.some((s) => s.key === savedSort) ? (savedSort as Sort) : 'added')
+  $effect(() => localStorage.setItem('vtt.sort', sort))
+  let query = $state('')
+  let favoritesOnly = $state(false)
+  let tagFilter = $state<string | null>(null)
+
+  const tags = $derived(allTags(library.songs))
+  // a tag removed from every song can't stay selected
+  $effect(() => {
+    if (tagFilter && library.loaded && !tags.includes(tagFilter)) tagFilter = null
+  })
+
+  const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const artist = (s: Song) => s.music || s.uploader || ''
+  const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+
+  const shown = $derived.by(() => {
+    const words = fold(query).split(/\s+/).filter(Boolean)
+    const list = library.songs.filter((s) => {
+      if (favoritesOnly && !s.favorite) return false
+      if (tagFilter && !(s.tags ?? []).includes(tagFilter)) return false
+      if (!words.length) return true
+      const hay = fold([s.title, s.music, s.arranged, s.uploader, s.video_title, ...(s.tags ?? [])].join(' '))
+      return words.every((w) => hay.includes(w))
+    })
+    const byTitle = (a: Song, b: Song) => collator.compare(a.title, b.title)
+    if (sort === 'title') list.sort(byTitle)
+    else if (sort === 'artist') list.sort((a, b) => collator.compare(artist(a), artist(b)) || byTitle(a, b))
+    else list.sort((a, b) => (b.added ?? 0) - (a.added ?? 0))
+    return list
+  })
+  const filtering = $derived(!!query.trim() || favoritesOnly || !!tagFilter)
+
+  function clearFilters() {
+    query = ''
+    favoritesOnly = false
+    tagFilter = null
+  }
+
+  async function toggleFavorite(s: Song) {
+    await setLibrary(s.id, { favorite: !s.favorite, tags: s.tags ?? [] })
   }
 
   let importInput: HTMLInputElement
@@ -116,7 +168,7 @@
       {#if importNote}
         <span class="text-xs {importNote.ok ? 'text-fg-2' : 'text-negative'}" role="status">{importNote.text}</span>
       {/if}
-      <span class="mr-2 font-mono text-xs text-fg-3 tabular-nums">{library.songs.length} songs</span>
+      <span class="mr-2 font-mono text-xs text-fg-3 tabular-nums">{#if filtering}{shown.length} of {/if}{library.songs.length} songs</span>
       <input bind:this={importInput} type="file" accept=".zip,application/zip" class="hidden" onchange={importZip} />
       <button class="btn-ghost h-8 px-3 text-xs" onclick={() => importInput.click()} disabled={importing} title="Add songs from a backup zip">
         {#if importing}<Loader2 size={14} class="animate-spin text-fg-2" />{:else}<Upload size={14} class="text-fg-2" />{/if} Import
@@ -126,41 +178,106 @@
       {/if}
     </div>
   </div>
+  {#if library.songs.length > 0}
+    <div class="mb-4 flex flex-col gap-3">
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-fg/8 bg-surface px-3 transition-colors duration-150 ease-out focus-within:border-accent/40">
+          <Search size={16} class="shrink-0 text-fg-3" />
+          <input
+            bind:value={query}
+            type="search"
+            aria-label="Search the library"
+            placeholder="Search title, artist, uploader, tag"
+            class="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-fg-3 focus-visible:outline-none"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        <button
+          class="btn-ghost {favoritesOnly ? 'text-accent' : ''}"
+          aria-pressed={favoritesOnly}
+          onclick={() => (favoritesOnly = !favoritesOnly)}
+          title="Show favorites only"
+        >
+          <Star size={16} fill={favoritesOnly ? 'currentColor' : 'none'} /> Favorites
+        </button>
+        <label class="btn-ghost">
+          <span class="font-normal text-fg-3">Sort</span>
+          <select bind:value={sort} aria-label="Sort by" class="bg-transparent outline-none focus-visible:outline-none [&>option]:bg-raised">
+            {#each SORTS as o}<option value={o.key}>{o.label}</option>{/each}
+          </select>
+        </label>
+      </div>
+      {#if tags.length > 0}
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          {#each tags as t}
+            <button
+              class="inline-flex h-6 items-center rounded-md border px-2 transition-colors duration-150 ease-out {tagFilter === t ? 'border-accent/40 bg-accent/10 text-accent' : 'border-fg/8 bg-raised text-fg-2 hover:bg-raised-hover hover:text-fg'}"
+              aria-pressed={tagFilter === t}
+              onclick={() => (tagFilter = tagFilter === t ? null : t)}
+            >{t}</button>
+          {/each}
+        </div>
+      {/if}
+    </div>
+  {/if}
   {#if library.loaded && library.songs.length === 0}
     <div class="panel grid place-items-center gap-3 py-16 text-sm text-fg-3">
       <FileMusic size={24} />
       Nothing yet, paste a link above
     </div>
   {/if}
+  {#if library.songs.length > 0 && shown.length === 0}
+    <div class="panel grid place-items-center gap-3 py-16 text-sm text-fg-3">
+      No song matches
+      <button class="btn-ghost" onclick={clearFilters}><X size={16} /> Clear filters</button>
+    </div>
+  {/if}
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-    {#each library.songs as s (s.id)}
-      <button
-        class="group overflow-hidden rounded-2xl border border-fg/8 bg-surface text-left transition-colors duration-150 ease-out hover:border-fg/16 hover:bg-raised"
-        onclick={() => go(`#/song/${s.id}`)}
-      >
-        <div class="relative aspect-video overflow-hidden bg-ink">
-          <img src={s.thumbnail} alt="" class="size-full object-cover opacity-90 transition-opacity duration-150 ease-out group-hover:opacity-100" loading="lazy" />
-          {#if s.running}
-            <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><Loader2 size={12} class="animate-spin text-accent" /> Processing</span>
-          {:else if s.status === 'error' || (s.warnings?.length ?? 0) > 0}
-            <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><TriangleAlert size={12} class="text-negative" /> Check</span>
-          {/if}
-        </div>
-        <div class="px-4 pt-3 pb-4">
-          <div class="truncate text-base font-medium">{s.title}</div>
-          <div class="mt-0.5 truncate text-sm text-fg-2">{s.music || s.uploader}</div>
-          <div class="mt-3 flex items-center gap-4 text-xs text-fg-3">
-            <span class="inline-flex items-center gap-1.5"><Layers size={14} /><span><span class="font-mono tabular-nums">{s.pages}</span> pages</span></span>
-            <span class="inline-flex items-center gap-1.5"><Clock size={14} /><span class="font-mono tabular-nums">{fmtTime(s.duration || 0)}</span></span>
-            {#if s.channel || s.uploader}
-              <span class="ml-auto inline-flex min-w-0 items-center gap-1.5" title={s.channel || s.uploader}>
-                <ChannelAvatar src={s.avatar} name={s.channel || s.uploader} size={18} />
-                <span class="truncate">{s.channel || s.uploader}</span>
-              </span>
+    {#each shown as s (s.id)}
+      <div class="relative">
+        <button
+          class="group block size-full overflow-hidden rounded-2xl border border-fg/8 bg-surface text-left transition-colors duration-150 ease-out hover:border-fg/16 hover:bg-raised"
+          onclick={() => go(`#/song/${s.id}`)}
+        >
+          <div class="relative aspect-video overflow-hidden bg-ink">
+            <img src={s.thumbnail} alt="" class="size-full object-cover opacity-90 transition-opacity duration-150 ease-out group-hover:opacity-100" loading="lazy" />
+            {#if s.running}
+              <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><Loader2 size={12} class="animate-spin text-accent" /> Processing</span>
+            {:else if s.status === 'error' || (s.warnings?.length ?? 0) > 0}
+              <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><TriangleAlert size={12} class="text-negative" /> Check</span>
             {/if}
           </div>
-        </div>
-      </button>
+          <div class="px-4 pt-3 pb-4">
+            <div class="truncate text-base font-medium">{s.title}</div>
+            <div class="mt-0.5 truncate text-sm text-fg-2">{s.music || s.uploader}</div>
+            <div class="mt-3 flex items-center gap-4 text-xs text-fg-3">
+              <span class="inline-flex items-center gap-1.5"><Layers size={14} /><span><span class="font-mono tabular-nums">{s.pages}</span> pages</span></span>
+              <span class="inline-flex items-center gap-1.5"><Clock size={14} /><span class="font-mono tabular-nums">{fmtTime(s.duration || 0)}</span></span>
+              {#if s.channel || s.uploader}
+                <span class="ml-auto inline-flex min-w-0 items-center gap-1.5" title={s.channel || s.uploader}>
+                  <ChannelAvatar src={s.avatar} name={s.channel || s.uploader} size={18} />
+                  <span class="truncate">{s.channel || s.uploader}</span>
+                </span>
+              {/if}
+            </div>
+            {#if s.tags?.length}
+              <div class="mt-3 flex flex-wrap gap-1 text-xs text-fg-2">
+                {#each s.tags as t}<span class="inline-flex h-5 items-center rounded border border-fg/8 bg-raised px-1.5">{t}</span>{/each}
+              </div>
+            {/if}
+          </div>
+        </button>
+        <button
+          class="absolute top-3 left-3 grid size-7 place-items-center rounded-md bg-ink/85 transition-colors duration-150 ease-out {s.favorite ? 'text-accent' : 'text-fg-2 hover:text-fg'}"
+          aria-pressed={s.favorite}
+          aria-label={s.favorite ? 'Remove from favorites' : 'Add to favorites'}
+          title={s.favorite ? 'Remove from favorites' : 'Add to favorites'}
+          onclick={() => toggleFavorite(s)}
+        >
+          <Star size={14} fill={s.favorite ? 'currentColor' : 'none'} />
+        </button>
+      </div>
     {/each}
   </div>
 </section>

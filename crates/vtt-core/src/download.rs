@@ -278,10 +278,20 @@ fn backfill_channel(url: &str, video: &mut DownloadedVideo) {
     video.avatar = channel_avatar(&channel_url);
     video.channel = channel;
     video.channel_url = channel_url;
-    if let Some(dir) = video.path.parent()
-        && let Err(e) = CachedInfo::of(video).write(dir)
-    {
-        tracing::warn!("could not update info.json: {e}");
+    if let Some(dir) = video.path.parent() {
+        // keep its date: it stands for when the song was first added
+        let path = dir.join("info.json");
+        let mtime = path.metadata().and_then(|m| m.modified()).ok();
+        if let Err(e) = CachedInfo::of(video).write(dir) {
+            tracing::warn!("could not update info.json: {e}");
+        } else if let Some(t) = mtime
+            && let Err(e) = std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|f| f.set_modified(t))
+        {
+            tracing::warn!("could not keep the date of info.json: {e}");
+        }
     }
 }
 

@@ -22,6 +22,9 @@ next to the YouTube player to compare. Video and bars are synced: click a bar (i
 bar list beside the sheet, or a `bar N:` label in the editor) to play the video from
 there, and the bar being played is highlighted. The title form also edits the sheet
 header: tempo, time signature, tuning and capo (`meta.json`). Songs are kept in `work/`.
+The library can be searched (title, artist, uploader, tags) and sorted by date added,
+title or artist; favorites and tags (e.g. `learning`, `mastered`) are saved in each
+song's `meta.json` and kept when a song is re-run.
 
 Each stage shows an estimate of its remaining time (guessed from the video's duration,
 then measured), and common failures (no tab in the video, YouTube blocking or an

@@ -57,6 +57,15 @@ pub struct SongMeta {
     pub warnings: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<Option<String>>,
+    /// When the song was first processed (Unix seconds; 0 = unknown).
+    #[serde(default)]
+    pub added: u64,
+    /// Library: starred by the user.
+    #[serde(default)]
+    pub favorite: bool,
+    /// Library: user tags (e.g. "learning", "mastered").
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// What happened, besides progress.
