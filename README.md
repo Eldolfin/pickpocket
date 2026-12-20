@@ -3,6 +3,19 @@
 YouTube guitar tutorial with an on-screen tab → printable tab (Typst + PDF, using the
 [`fretwork`](https://typst.app/universe/package/fretwork) package).
 
+## Demo
+
+<a href="docs/demo/demo.mp4"><picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/demo/demo-light.webp">
+  <img src="docs/demo/demo.webp" alt="Paste a YouTube link, watch the tab pages being found, then the engraved sheet, the editor with live preview, synth playback with the fretboard, and the teleprompter" width="100%">
+</picture></a>
+
+Paste a link → tab pages found → sheet → editor with live preview → playback with the
+fretboard → teleprompter ([MP4](docs/demo/demo.mp4), [light](docs/demo/demo-light.mp4)).
+Regenerated with one command, see [`scripts/demo`](scripts/demo/README.md).
+
+## Build
+
     cargo build --release      # binary: target/release/video-to-tab
 
 Requirements: a Rust toolchain (1.92+), `ffmpeg`/`ffprobe` on the PATH, libtesseract
