@@ -67,8 +67,10 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
 - Tab that scrolls continuously (e.g. Kenneth Acoustic) is not supported (warning).
 - A few notes right after slide marks can be missed or misread.
 - Chord names are occasionally misread (`Em` → `E`).
-- OCR results depend slightly on the tesseract version (the expected outputs were
-  made with 5.5.4; see `known_difference` in `crates/vtt-core/tests/cases.rs`).
+- OCR results depend slightly on the tesseract version. The test cases' expected
+  outputs were checked with 5.5.4 and 5.5.5; with other versions (e.g. Ubuntu's
+  5.5.0 in CI) the OCR-dependent checks print their diff but don't fail (see
+  `known_difference` in `crates/vtt-core/tests/cases.rs`).
 
 ## Tests
 

@@ -130,9 +130,15 @@ fn engine() -> Arc<dyn Ocr> {
 fn known_difference(check: &str, case: &str) -> Option<String> {
     let tess = ocr::tesseract::version();
     // The expected outputs were made with tesseract 5.5.4 (the build bundled with the
-    // former Python tool); other versions read a few glyphs/labels differently.
+    // former Python tool) and 5.5.5; other versions read a few glyphs/labels
+    // differently. Checks that depend on OCR are strict only with these two.
     if tess == "5.5.4" {
         return None;
+    }
+    if tess != "5.5.5" && matches!(check, "ocr_notes" | "ocr_chords" | "pages") {
+        return Some(format!(
+            "tesseract {tess}: expected outputs were checked with 5.5.4/5.5.5 only"
+        ));
     }
     let reason = match (check, case) {
         ("ocr_notes" | "ocr_chords", "TFFwfZXMnS0") => {
