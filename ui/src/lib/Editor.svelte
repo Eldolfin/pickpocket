@@ -1,8 +1,24 @@
 <script lang="ts">
   import { Check, CircleHelp, Loader2, TriangleAlert } from 'lucide-svelte'
-  import { untrack } from 'svelte'
+  import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
+  import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
+  import { bracketMatching, foldGutter, foldKeymap } from '@codemirror/language'
+  import { lintGutter, linter, lintKeymap } from '@codemirror/lint'
+  import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
+  import { EditorState } from '@codemirror/state'
+  import {
+    drawSelection,
+    EditorView,
+    highlightActiveLine,
+    highlightActiveLineGutter,
+    highlightSpecialChars,
+    keymap,
+    lineNumbers,
+  } from '@codemirror/view'
+  import { onMount, untrack } from 'svelte'
   import { api, type SongDetail } from './api'
   import SheetPreview from './SheetPreview.svelte'
+  import { chordCompletions, lintTab, tabFolding, tabHighlight, tabLanguage } from './tablang'
 
   let { song, onSaved }: { song: SongDetail; onSaved: () => void } = $props()
 
@@ -14,8 +30,6 @@
   let version = $state(Date.now())
   let preview = $state(untrack(() => song.preview))
   let help = $state(false)
-  let area: HTMLTextAreaElement | undefined = $state()
-  let backdrop: HTMLPreElement | undefined = $state()
   const dirty = $derived(text !== saved)
 
   // re-render shortly after typing stops
@@ -48,26 +62,73 @@
     }
   }
 
-  // light syntax highlighting, drawn behind a transparent textarea
-  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-  function highlight(src: string) {
-    return (
-      src
-        .split('\n')
-        .map((line) => {
-          if (line.startsWith('==')) return `<span class="text-amber-300 font-semibold">${esc(line)}</span>`
-          const m = line.match(/^(bar\s+\d+:)(.*)$/)
-          if (!m) return esc(line)
-          const body = esc(m[2])
-            .replace(/(\|:|:\|x\d+)/g, '<span class="text-sky-300 font-semibold">$1</span>')
-            .replace(/(@\S+)/g, '<span class="text-fuchsia-300">$1</span>')
-            .replace(/(\(\d+\)\/\d)/g, '<span class="text-stone-500">$1</span>')
-          return `<span class="text-stone-600">${m[1]}</span>${body}`
-        })
-        .join('\n') + '\n'
-    )
-  }
-  const syncScroll = () => backdrop && area && ((backdrop.scrollTop = area.scrollTop), (backdrop.scrollLeft = area.scrollLeft))
+  // CodeMirror, created once; it reports edits back into `text`
+  let host: HTMLDivElement | undefined = $state()
+  onMount(() => {
+    const view = new EditorView({
+      parent: host!,
+      state: EditorState.create({
+        doc: text,
+        extensions: [
+          lineNumbers(),
+          foldGutter({ openText: '▾', closedText: '▸' }),
+          highlightActiveLineGutter(),
+          highlightActiveLine(),
+          highlightSpecialChars(),
+          drawSelection(),
+          history(),
+          closeBrackets(),
+          bracketMatching(),
+          highlightSelectionMatches(),
+          tabLanguage,
+          tabHighlight,
+          tabFolding,
+          linter((v) => lintTab(v.state.doc), { delay: 300 }),
+          lintGutter(),
+          autocompletion({ override: [chordCompletions] }),
+          keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, ...lintKeymap]),
+          EditorView.contentAttributes.of({ spellcheck: 'false', 'aria-label': 'tab.txt' }),
+          theme,
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged) text = u.state.doc.toString()
+          }),
+        ],
+      }),
+    })
+    return () => view.destroy()
+  })
+
+  const theme = EditorView.theme(
+    {
+      '&': { height: '100%', color: '#e7e5e4', backgroundColor: 'transparent', fontSize: '13px' },
+      '&.cm-focused': { outline: 'none' },
+      '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.5rem' },
+      '.cm-content': { padding: '0.75rem 0', caretColor: '#fcd34d' },
+      '.cm-cursor, .cm-dropCursor': { borderLeftColor: '#fcd34d' },
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
+        { backgroundColor: 'rgb(251 191 36 / 0.3)' },
+      '.cm-activeLine': { backgroundColor: 'rgb(255 255 255 / 0.03)' },
+      '.cm-selectionMatch': { backgroundColor: 'rgb(255 255 255 / 0.08)' },
+      '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgb(125 211 252 / 0.2)', color: 'inherit' },
+      '.cm-gutters': { backgroundColor: 'transparent', color: '#57534e', border: 'none' },
+      '.cm-activeLineGutter': { backgroundColor: 'transparent', color: '#a8a29e' },
+      '.cm-foldGutter .cm-gutterElement': { cursor: 'pointer', padding: '0 4px' },
+      '.cm-foldPlaceholder': { backgroundColor: 'rgb(255 255 255 / 0.08)', border: 'none', color: '#a8a29e', padding: '0 6px' },
+      '.cm-tooltip': { backgroundColor: '#1c1917', border: '1px solid rgb(255 255 255 / 0.1)', borderRadius: '0.5rem', color: '#e7e5e4' },
+      '.cm-tooltip-autocomplete > ul > li[aria-selected]': { backgroundColor: 'rgb(251 191 36 / 0.25)', color: '#fef3c7' },
+      '.cm-completionDetail': { color: '#78716c', marginLeft: '0.5em' },
+      '.cm-diagnostic': { padding: '4px 8px' },
+      '.cm-diagnostic-error': { borderLeftColor: '#fb7185' },
+      '.cm-diagnostic-warning': { borderLeftColor: '#fbbf24' },
+      '.cm-panels': { backgroundColor: '#1c1917', color: '#e7e5e4' },
+      '.cm-panels.cm-panels-bottom': { borderTop: '1px solid rgb(255 255 255 / 0.1)' },
+      '.cm-textfield': { backgroundColor: 'rgb(0 0 0 / 0.3)', border: '1px solid rgb(255 255 255 / 0.1)', borderRadius: '0.25rem' },
+      '.cm-button': { backgroundImage: 'none', backgroundColor: 'rgb(255 255 255 / 0.05)', border: '1px solid rgb(255 255 255 / 0.1)', borderRadius: '0.25rem', color: 'inherit' },
+      '.cm-searchMatch': { backgroundColor: 'rgb(251 191 36 / 0.2)' },
+      '.cm-searchMatch-selected': { backgroundColor: 'rgb(251 191 36 / 0.4)' },
+    },
+    { dark: true },
+  )
 </script>
 
 <svelte:window onkeydown={keydown} />
@@ -91,19 +152,11 @@
         <code>(0/5 2/4)</code> played together ·
         <code class="text-stone-500">(7)/3</code> tied ·
         <code class="text-fuchsia-300">@Am</code> chord name ·
-        <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat
+        <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat ·
+        type <code class="text-fuchsia-300">@</code> to complete chord names · fold sections in the gutter (⌘⌥[ / ⌘⌥])
       </div>
     {/if}
-    <div class="relative flex-1 overflow-hidden font-mono text-[13px] leading-6">
-      <pre bind:this={backdrop} aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden px-4 py-3 whitespace-pre text-stone-200">{@html highlight(text)}</pre>
-      <textarea
-        bind:this={area}
-        bind:value={text}
-        onscroll={syncScroll}
-        spellcheck="false"
-        class="absolute inset-0 size-full resize-none overflow-auto bg-transparent px-4 py-3 whitespace-pre text-transparent caret-amber-300 outline-none selection:bg-amber-400/30"
-      ></textarea>
-    </div>
+    <div bind:this={host} class="min-h-0 flex-1 overflow-hidden"></div>
     {#if error}
       <pre class="max-h-40 overflow-auto border-t border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs whitespace-pre-wrap text-rose-200">{error}</pre>
     {/if}
