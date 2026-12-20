@@ -9,6 +9,7 @@
   import PagesView from './PagesView.svelte'
   import { YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
+  import TabPlayer from './TabPlayer.svelte'
   import VideoPlayer from './VideoPlayer.svelte'
   import { go, refreshLibrary, startJob } from './state.svelte'
 
@@ -124,6 +125,7 @@
       {:else if tab === 'history'}
         <History {song} onRestored={() => { version = Date.now(); load() }} />
       {:else}
+        <div class="mb-5"><TabPlayer text={song.tab} showTab /></div>
         <div class="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           <div class="lg:sticky lg:top-5 lg:max-h-[calc(100vh-2.5rem)] lg:self-start lg:overflow-y-auto">
             <VideoPlayer {id} {player} />
