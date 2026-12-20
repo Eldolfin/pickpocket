@@ -23,6 +23,11 @@ bar list beside the sheet, or a `bar N:` label in the editor) to play the video 
 there, and the bar being played is highlighted. The title form also edits the sheet
 header: tempo, time signature, tuning and capo (`meta.json`). Songs are kept in `work/`.
 
+Every version of the tab text is kept in `work/<id>/history/` (the OCR output, saved
+edits, restores, and the current tab before a re-run overwrites it): the History tab
+lists them with a diff against the current tab or the previous version, and restores
+one.
+
 Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
 `crates/vtt-server/web/` (committed and embedded in the binary, so Node is only
 needed to change the UI: `cd ui && npm install && npm run dev` with `video-to-tab
