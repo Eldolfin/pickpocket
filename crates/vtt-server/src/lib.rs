@@ -3,8 +3,13 @@
 //! the folders of the work directory.
 //!
 //! API (used by `ui/src/lib/api.ts`):
-//! - `GET /api/songs`, `GET|DELETE /api/songs/{id}`, `PUT /api/songs/{id}/tab` (`{text}`),
-//!   `PUT /api/songs/{id}/meta` (`{title, music, arranged}`), `GET /api/songs/{id}/download`
+//! - `GET /api/songs`, `GET|DELETE /api/songs/{id}` (the song with its pages, tab text,
+//!   previews and `timings`: when each bar is played, see `vtt_core::timing`),
+//!   `PUT /api/songs/{id}/tab` (`{text}`), `PUT /api/songs/{id}/meta`
+//!   (`{title, music, arranged}`), `GET /api/songs/{id}/download`
+//! - `GET /api/songs/{id}/history` (versions of `tab.txt`, newest first),
+//!   `GET /api/songs/{id}/history/{version}` (`{id, time, kind, text}`),
+//!   `POST /api/songs/{id}/history/{version}/restore`
 //! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
 //! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
 //!   `GET /api/jobs/{job}/events` (SSE, replayed from the start)
@@ -15,7 +20,7 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use futures_util::stream::{self, Stream};
 use include_dir::{Dir, include_dir};
@@ -27,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
-use vtt_core::{download, ocr, pipeline};
+use vtt_core::{download, history, ocr, pipeline, timing};
 
 static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web");
 
@@ -106,6 +111,12 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .route("/api/songs/{id}/tab", put(save_tab))
         .route("/api/songs/{id}/meta", put(save_meta))
         .route("/api/songs/{id}/download", get(download_pdf))
+        .route("/api/songs/{id}/history", get(versions))
+        .route("/api/songs/{id}/history/{version}", get(get_version))
+        .route(
+            "/api/songs/{id}/history/{version}/restore",
+            post(restore_version),
+        )
         .route("/files/{id}/{*path}", get(files))
         .route("/api/jobs", get(active).post(start))
         .route("/api/jobs/{id}/events", get(events))
@@ -225,6 +236,14 @@ fn read_pages(d: &Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// When each bar is played (`timings.json`, empty when missing).
+fn read_timings(d: &Path) -> timing::Timings {
+    std::fs::read_to_string(d.join("timings.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
 fn read_text(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
@@ -268,6 +287,9 @@ async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResul
     let d = s.song_dir(&id)?;
     let mut pages = read_pages(&d);
     for p in &mut pages {
+        if let Value::Object(o) = p {
+            o.remove("playhead"); // raw track, only used for the timings
+        }
         let strip = p["strip"].as_str().map(PathBuf::from).unwrap_or_default();
         let index = p["index"].as_u64().unwrap_or(0);
         merge(
@@ -286,6 +308,7 @@ async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResul
             "tab": read_text(&d.join("tab.txt")),
             "typst": read_text(&d.join("song.typ")),
             "preview": preview(&d),
+            "timings": read_timings(&d).bars,
         }),
     );
     Ok(Json(v))
@@ -310,8 +333,69 @@ async fn save_tab(
     Json(body): Json<TabIn>,
 ) -> ApiResult<Json<Value>> {
     let d = s.song_dir(&id)?;
+    history::backup(&d).map_err(ApiError::internal)?;
+    history::record(&d, &body.text, history::Kind::Edit).map_err(ApiError::internal)?;
     let error = build(d.clone(), body.text).await?;
     Ok(Json(json!({ "error": error, "preview": preview(&d) })))
+}
+
+/// The versions of a song's tab, newest first; `current` marks those identical to
+/// `tab.txt`.
+async fn versions(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+) -> ApiResult<Json<Vec<Value>>> {
+    let d = s.song_dir(&id)?;
+    let current = read_text(&d.join("tab.txt"));
+    Ok(Json(
+        history::list(&d)
+            .into_iter()
+            .map(|v| {
+                let text = history::read(&d, &v.id).unwrap_or_default();
+                let bars = text.lines().filter(|l| l.starts_with("bar")).count();
+                let mut out = serde_json::to_value(&v).unwrap_or_else(|_| json!({}));
+                merge(
+                    &mut out,
+                    json!({ "bars": bars, "current": text == current }),
+                );
+                out
+            })
+            .collect(),
+    ))
+}
+
+async fn get_version(
+    State(s): State<Shared>,
+    UrlPath((id, version)): UrlPath<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let d = s.song_dir(&id)?;
+    let v =
+        history::Version::parse(&version).ok_or_else(|| ApiError::not_found("no such version"))?;
+    let text = history::read(&d, &v.id).ok_or_else(|| ApiError::not_found("no such version"))?;
+    let mut out = serde_json::to_value(&v).map_err(ApiError::internal)?;
+    merge(&mut out, json!({ "text": text }));
+    Ok(Json(out))
+}
+
+/// Make an old version the current tab (the current one is kept in the history).
+async fn restore_version(
+    State(s): State<Shared>,
+    UrlPath((id, version)): UrlPath<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let d = s.song_dir(&id)?;
+    if s.running(&id) {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "The video is being processed, try again when it's done".into(),
+        ));
+    }
+    let text = history::read(&d, &version).ok_or_else(|| ApiError::not_found("no such version"))?;
+    history::backup(&d).map_err(ApiError::internal)?;
+    history::record(&d, &text, history::Kind::Restore).map_err(ApiError::internal)?;
+    let error = build(d.clone(), text.clone()).await?;
+    Ok(Json(
+        json!({ "error": error, "preview": preview(&d), "tab": text }),
+    ))
 }
 
 #[derive(Deserialize)]
