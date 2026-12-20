@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Download, ExternalLink, FileText, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-svelte'
+  import { Archive, Download, ExternalLink, FileText, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
-  import { api, type SongDetail } from './api'
+  import { api, exportUrl, type SongDetail } from './api'
   import BarNav from './BarNav.svelte'
   import Editor from './Editor.svelte'
   import History from './History.svelte'
@@ -12,7 +12,7 @@
   import VideoPlayer from './VideoPlayer.svelte'
   import { go, refreshLibrary, startJob } from './state.svelte'
 
-  let { id, tab }: { id: string; tab: string } = $props()
+  let { id, tab, page = null }: { id: string; tab: string; page?: number | null } = $props()
   let song = $state<SongDetail | null>(null)
   let error = $state<string | null>(null)
   let version = $state(Date.now()) // busts the PDF cache after a rebuild
@@ -112,6 +112,7 @@
       {/each}
       </div>
       <div class="flex shrink-0 gap-2 pb-2">
+        <a class="btn-ghost h-8 px-3 text-xs" href={exportUrl(id)} title="Back up this song (zip, without the video)" aria-label="Export"><Archive size={14} class="text-fg-2" /> <span class="hidden sm:inline">Export</span></a>
         <button class="btn-ghost h-8 px-3 text-xs" onclick={rerun} title="Process the video again" aria-label="Re-run"><RotateCcw size={14} class="text-fg-2" /> <span class="hidden sm:inline">Re-run</span></button>
         <button class="btn-ghost h-8 px-2.5 text-xs hover:border-negative/40 hover:text-negative" onclick={remove} title="Delete" aria-label="Delete"><Trash2 size={14} /></button>
       </div>
@@ -119,7 +120,7 @@
 
     <div class="mt-6">
       {#if tab === 'edit'}
-        <Editor {song} {player} onSaved={() => { version = Date.now(); load() }} />
+        <Editor {song} {page} {player} onSaved={() => { version = Date.now(); load() }} />
       {:else if tab === 'pages'}
         <PagesView {song} {player} />
       {:else if tab === 'history'}
