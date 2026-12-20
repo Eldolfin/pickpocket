@@ -20,6 +20,11 @@ Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
 next to the YouTube player to compare. Songs are kept in `work/`.
 
+Each stage shows an estimate of its remaining time (guessed from the video's duration,
+then measured), and common failures (no tab in the video, YouTube blocking or an
+outdated yt-dlp, missing ffmpeg/tesseract) come with a hint on what to do
+(`crates/vtt-core/src/errors.rs`).
+
 Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
 `crates/vtt-server/web/` (committed and embedded in the binary, so Node is only
 needed to change the UI: `cd ui && npm install && npm run dev` with `video-to-tab

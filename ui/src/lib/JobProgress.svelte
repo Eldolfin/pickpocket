@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Check, FileText, Loader2, RotateCcw, TriangleAlert, X } from 'lucide-svelte'
   import { fly } from 'svelte/transition'
-  import { file, fmtTime } from './api'
+  import { file, fmtEta, fmtTime } from './api'
   import { dismissJob, go, job, STAGES, startJob } from './state.svelte'
 
   const current = $derived(STAGES.findIndex((s) => s.key === job.stage))
@@ -14,6 +14,14 @@
     })),
   )
   let strip: HTMLDivElement | undefined = $state()
+
+  // remaining time of the current stage, counting down between events
+  let now = $state(Date.now())
+  $effect(() => {
+    const t = setInterval(() => (now = Date.now()), 1000)
+    return () => clearInterval(t)
+  })
+  const left = $derived(job.eta == null ? null : job.eta - (now - job.etaAt) / 1000)
 
   // keep the newest page in view
   $effect(() => {
@@ -60,6 +68,9 @@
           {#if s.key === 'pages' && job.pages.length}{job.pages.length} found
           {:else if s.key === 'ocr' && job.bars != null}{job.bars} bars
           {:else}{s.hint}{/if}
+          {#if active && left != null}
+            <div class="mt-1 text-stone-400">{left > 0.5 ? `about ${fmtEta(left)} left` : 'almost done…'}</div>
+          {/if}
         </div>
       </li>
     {/each}
@@ -85,7 +96,16 @@
   {#if job.stage === 'error' || job.error}
     <div class="mt-4 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">
       <TriangleAlert size={16} class="mt-0.5 shrink-0" />
-      <pre class="font-sans whitespace-pre-wrap">{job.error}</pre>
+      <div class="min-w-0">
+        <pre class="font-sans whitespace-pre-wrap">{job.error}</pre>
+        {#if job.hint}<p class="mt-1 text-rose-100/80">{job.hint}</p>{/if}
+        {#if job.details}
+          <details class="mt-2 text-xs text-rose-200/70">
+            <summary class="cursor-pointer select-none">Details</summary>
+            <pre class="mt-1 max-h-40 overflow-auto whitespace-pre-wrap">{job.details}</pre>
+          </details>
+        {/if}
+      </div>
     </div>
     <button class="btn-ghost mt-3" onclick={() => startJob(job.url, true)}><RotateCcw size={15} /> Try again</button>
   {/if}

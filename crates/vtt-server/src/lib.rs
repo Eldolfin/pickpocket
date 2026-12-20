@@ -7,7 +7,9 @@
 //!   `PUT /api/songs/{id}/meta` (`{title, music, arranged}`), `GET /api/songs/{id}/download`
 //! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
 //! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
-//!   `GET /api/jobs/{job}/events` (SSE, replayed from the start)
+//!   `GET /api/jobs/{job}/events` (SSE, replayed from the start): pipeline events
+//!   (`{stage, progress, eta?, ...}`), then `{"stage": "done"}` or
+//!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`)
 //!
 //! Errors are `{"detail": "..."}` with an HTTP status.
 
@@ -27,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
-use vtt_core::{download, ocr, pipeline};
+use vtt_core::{download, errors, ocr, pipeline};
 
 static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web");
 
@@ -437,7 +439,13 @@ async fn start(State(s): State<Shared>, Json(body): Json<JobIn>) -> ApiResult<Js
             Ok(_) => job.emit(json!({ "stage": "done" })),
             Err(e) => {
                 tracing::error!("job for {}: {e}", job.url);
-                job.emit(json!({ "stage": "error", "error": e }));
+                let explained = errors::explain(&e);
+                job.emit(json!({
+                    "stage": "error",
+                    "error": explained.message,
+                    "hint": explained.hint,
+                    "details": explained.details,
+                }));
             }
         }
         job.finish();
