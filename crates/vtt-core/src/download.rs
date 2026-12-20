@@ -172,7 +172,8 @@ pub fn cache_dir() -> PathBuf {
     PathBuf::from(home).join(".cache").join("video-to-tab")
 }
 
-fn on_path(name: &str) -> Option<PathBuf> {
+/// A program on the PATH.
+pub fn on_path(name: &str) -> Option<PathBuf> {
     let exe = if cfg!(windows) {
         format!("{name}.exe")
     } else {
@@ -183,15 +184,21 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// A `Command` running yt-dlp (fetching it on first use if needed).
-fn yt_dlp() -> Result<Command, DownloadError> {
+/// The yt-dlp binary that would be used, if there is one already (nothing is fetched):
+/// `$VTT_YTDLP`, `yt-dlp` on the PATH, or a copy in the cache directory.
+pub fn find_yt_dlp() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("VTT_YTDLP") {
-        return Ok(Command::new(p));
+        return Some(PathBuf::from(p));
     }
-    if let Some(p) = on_path("yt-dlp") {
-        return Ok(Command::new(p));
-    }
-    let asset = if cfg!(target_os = "macos") {
+    on_path("yt-dlp").or_else(|| {
+        let cached = cache_dir().join(release_asset());
+        cached.exists().then_some(cached)
+    })
+}
+
+/// The name of yt-dlp's standalone release binary for this platform.
+fn release_asset() -> &'static str {
+    if cfg!(target_os = "macos") {
         "yt-dlp_macos"
     } else if cfg!(windows) {
         "yt-dlp.exe"
@@ -199,7 +206,15 @@ fn yt_dlp() -> Result<Command, DownloadError> {
         "yt-dlp_linux_aarch64"
     } else {
         "yt-dlp_linux"
-    };
+    }
+}
+
+/// A `Command` running yt-dlp (fetching it on first use if needed).
+fn yt_dlp() -> Result<Command, DownloadError> {
+    if let Some(p) = find_yt_dlp() {
+        return Ok(Command::new(p));
+    }
+    let asset = release_asset();
     let dest = cache_dir().join(asset);
     if !dest.exists() {
         std::fs::create_dir_all(cache_dir())?;

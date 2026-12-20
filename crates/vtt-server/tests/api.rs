@@ -404,6 +404,40 @@ async fn existing_song_is_not_redone_and_ui_is_served() {
     assert_eq!(c.json("GET", "/api/songs", None).await, json!([]));
 }
 
+#[tokio::test]
+async fn health_lists_dependencies() {
+    let c = client("health");
+    let h = c.json("GET", "/api/health", None).await;
+    assert!(
+        ["ok", "degraded"].contains(&h["status"].as_str().unwrap()),
+        "{h}"
+    );
+    assert_eq!(h["ocr"], "tesseract");
+    let deps = h["dependencies"].as_array().unwrap();
+    let names: Vec<&str> = deps.iter().map(|d| d["name"].as_str().unwrap()).collect();
+    for name in [
+        "ffmpeg",
+        "ffprobe",
+        "yt-dlp",
+        "deno",
+        "tesseract",
+        "tesseract eng data",
+    ] {
+        assert!(names.contains(&name), "{name} missing: {h}");
+    }
+    for d in deps {
+        // a hint whenever something's wrong
+        assert!(d["ok"].as_bool().unwrap() || d["hint"].is_string(), "{d}");
+    }
+    // CI and dev machines have ffmpeg and tesseract (the tests above need them)
+    for name in ["ffmpeg", "ffprobe", "tesseract", "tesseract eng data"] {
+        let d = deps.iter().find(|d| d["name"] == name).unwrap();
+        assert_eq!(d["ok"], true, "{d}");
+        assert!(d["required"].as_bool().unwrap());
+    }
+    assert_eq!(h["status"], "ok", "{h}");
+}
+
 impl Client {
     async fn send_bytes(&self, uri: &str, body: Vec<u8>) -> (StatusCode, Value) {
         let req = Request::builder()

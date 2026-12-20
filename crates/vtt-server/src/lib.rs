@@ -19,6 +19,8 @@
 //!   `GET /api/jobs/{job}/events` (SSE, replayed from the start): pipeline events
 //!   (`{stage, progress, eta?, ...}`), then `{"stage": "done"}` or
 //!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`)
+//! - `GET /api/health`: status and versions of the external dependencies (ffmpeg,
+//!   ffprobe, yt-dlp, deno, tesseract + its English data), with install hints
 //!
 //! Errors are `{"detail": "..."}` with an HTTP status.
 
@@ -39,7 +41,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
-use vtt_core::{download, errors, history, ocr, pipeline, timing};
+use vtt_core::{download, errors, health, history, ocr, pipeline, timing};
 
 mod backup;
 
@@ -136,6 +138,7 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .route("/files/{id}/{*path}", get(files))
         .route("/api/jobs", get(active).post(start))
         .route("/api/jobs/{id}/events", get(events))
+        .route("/api/health", get(health_check))
         .fallback(static_file)
         .with_state(state))
 }
@@ -737,6 +740,17 @@ async fn events(
         }
     });
     Ok(Sse::new(stream))
+}
+
+// ---------------------------------------------------------------- health
+
+/// Always 200: the overall state is in `status` ("ok" / "degraded").
+async fn health_check(State(s): State<Shared>) -> ApiResult<Json<health::Health>> {
+    let ocr = s.ocr.clone();
+    let report = tokio::task::spawn_blocking(move || health::check(&ocr))
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(report))
 }
 
 // ---------------------------------------------------------------- front-end
