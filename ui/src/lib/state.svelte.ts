@@ -1,4 +1,5 @@
 import { api, type Health, type JobEvent, type Page, type QueuedJob, type Song, type Stage } from './api'
+import { askPermission, notifyFinished } from './notify'
 
 // ---------------------------------------------------------------- routing (#/, #/song/<id>[/<tab>[/<page>]], #/about)
 
@@ -108,6 +109,7 @@ export const queue = $state({ jobs: [] as QueuedJob[], adding: false, error: nul
 export async function refreshQueue() {
   const before = queue.jobs
   queue.jobs = await api.jobs()
+  notifyFinished(before, queue.jobs, (song) => go(`#/song/${song}`))
   // a job finished that we weren't following: its song changed
   if (queue.jobs.some((j) => j.status !== 'queued' && j.status !== 'running' && before.find((b) => b.job === j.job)?.status === 'running'))
     refreshLibrary()
@@ -118,6 +120,7 @@ export async function refreshQueue() {
 
 /** Queue videos and playlists (several URLs at once). A single song already done is opened. */
 export async function submit(urls: string[], { force = false, playlist = false } = {}) {
+  askPermission()
   queue.adding = true
   queue.error = null
   try {
