@@ -3,8 +3,10 @@
 //! the folders of the work directory.
 //!
 //! API (used by `ui/src/lib/api.ts`):
-//! - `GET /api/songs`, `GET|DELETE /api/songs/{id}`, `PUT /api/songs/{id}/tab` (`{text}`),
-//!   `PUT /api/songs/{id}/meta` (`{title, music, arranged}`), `GET /api/songs/{id}/download`,
+//! - `GET /api/songs`, `GET|DELETE /api/songs/{id}` (the song with its pages, tab text,
+//!   previews and `timings`: when each bar is played, see `vtt_core::timing`),
+//!   `PUT /api/songs/{id}/tab` (`{text}`), `PUT /api/songs/{id}/meta`
+//!   (`{title, music, arranged}`), `GET /api/songs/{id}/download`,
 //!   `PUT /api/songs/{id}/library` (`{favorite, tags}`, no rebuild)
 //! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
 //! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
@@ -28,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
-use vtt_core::{download, ocr, pipeline};
+use vtt_core::{download, ocr, pipeline, timing};
 
 static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web");
 
@@ -223,6 +225,14 @@ fn read_pages(d: &Path) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// When each bar is played (`timings.json`, empty when missing).
+fn read_timings(d: &Path) -> timing::Timings {
+    std::fs::read_to_string(d.join("timings.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
 fn read_text(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
@@ -264,6 +274,9 @@ async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResul
     let d = s.song_dir(&id)?;
     let mut pages = read_pages(&d);
     for p in &mut pages {
+        if let Value::Object(o) = p {
+            o.remove("playhead"); // raw track, only used for the timings
+        }
         let strip = p["strip"].as_str().map(PathBuf::from).unwrap_or_default();
         let index = p["index"].as_u64().unwrap_or(0);
         merge(
@@ -282,6 +295,7 @@ async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResul
             "tab": read_text(&d.join("tab.txt")),
             "typst": read_text(&d.join("song.typ")),
             "preview": preview(&d),
+            "timings": read_timings(&d).bars,
         }),
     );
     Ok(Json(v))
