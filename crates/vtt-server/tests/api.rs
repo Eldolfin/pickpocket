@@ -558,3 +558,54 @@ async fn export_and_import() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(res["detail"].as_str().unwrap().contains("zip"), "{res}");
 }
+
+#[tokio::test]
+async fn corrections_become_samples() {
+    use vtt_core::learn::{self, DigitGlyph, NoteDigits, NoteGlyphs};
+    let c = client("learn");
+    let (work, song) = (c._tmp.0.clone(), c._tmp.0.join(CASE));
+    // what the OCR read: bar 1: 6/4 7/3
+    let note = |event, string, fret: u32, feat: Vec<f32>| NoteGlyphs {
+        bar: 1,
+        event,
+        note: 0,
+        string,
+        fret,
+        digits: vec![DigitGlyph {
+            label: fret.to_string(),
+            feat,
+        }],
+    };
+    let digits = NoteDigits {
+        run: 1,
+        notes: vec![note(0, 4, 6, vec![0.6, 0.8]), note(1, 3, 7, vec![1.0, 0.0])],
+    };
+    learn::save_digits(&song, &digits).unwrap();
+    let res = c
+        .json(
+            "PUT",
+            &format!("/api/songs/{CASE}/tab"),
+            Some(json!({"text": "== Intro\nbar 1: 0/4 7/3\n"})),
+        )
+        .await;
+    assert_eq!(res["learned"], json!({"added": 1, "removed": 0}));
+    let samples = learn::load(&work);
+    assert_eq!(samples.len(), 1);
+    assert_eq!(
+        (samples[0].label.as_str(), samples[0].song.as_str()),
+        ("0", CASE)
+    );
+    // the song list ignores the store file
+    let songs = c.json("GET", "/api/songs", None).await;
+    assert_eq!(songs.as_array().unwrap().len(), 1);
+    // back to what was read: forgotten
+    let res = c
+        .json(
+            "PUT",
+            &format!("/api/songs/{CASE}/tab"),
+            Some(json!({"text": "== Intro\nbar 1: 6/4 7/3\n"})),
+        )
+        .await;
+    assert_eq!(res["learned"], json!({"added": 0, "removed": 1}));
+    assert!(learn::load(&work).is_empty());
+}

@@ -43,6 +43,8 @@
   let version = $state(Date.now())
   let preview = $state(untrack(() => song.preview))
   let help = $state(false)
+  // digits corrected by hand in the last save, kept to improve later OCR runs
+  let learned = $state(0)
   const dirty = $derived(text !== saved)
 
   // re-render shortly after typing stops
@@ -61,6 +63,7 @@
     const res = await api.saveTab(song.id, sent)
     saved = sent
     error = res.error
+    learned = res.learned?.added ?? 0
     status = res.error ? 'error' : 'ok'
     if (!res.error) preview = res.preview
     version = Date.now()
@@ -454,6 +457,7 @@
       {#if status === 'rendering'}<span class="inline-flex items-center gap-1.5 text-fg-2"><Loader2 size={12} class="animate-spin" /> Rendering</span>
       {:else if dirty}<span class="inline-flex items-center gap-1.5"><span class="size-1.5 rounded-full bg-accent"></span> Edited</span>
       {:else if status === 'ok'}<span class="inline-flex items-center gap-1.5"><Check size={12} class="text-positive" /> Rendered</span>
+        {#if learned}<span title="Corrected digits are kept as samples for the OCR of later videos">{learned} {learned === 1 ? 'fix' : 'fixes'} learned</span>{/if}
       {:else if status === 'error'}<span class="inline-flex items-center gap-1.5 text-negative"><TriangleAlert size={12} /> Error</span>{/if}
       <span class="ml-auto hidden items-center gap-1.5 sm:inline-flex"><kbd class="kbd">⌘S</kbd> render now</span>
       {#if toCheck.length}

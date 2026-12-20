@@ -6,8 +6,10 @@
 //! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
 //! each strip), `ocr/bars.json` (bar numbers shown on each page), `tab.txt` +
 //! `confidence.json` (per-note OCR confidence), `timings.json` (when each bar is
-//! played), `song.typ`, `song.pdf`, `preview/page-N.svg`, and `history/` (versions of
-//! `tab.txt`, see [`crate::history`]).
+//! played), `song.typ`, `song.pdf`, `preview/page-N.svg`, `history/` (versions of
+//! `tab.txt`, see [`crate::history`]) and `ocr/digits.json` (the glyphs of each note,
+//! to learn from corrections, see [`crate::learn`]; the samples learned are kept in
+//! the work directory).
 
 use crate::bars::{self, Merged};
 use crate::download::{self, DownloadedVideo};
@@ -18,6 +20,7 @@ use crate::events::{Detail, Event, PageFound, SongMeta, Stage};
 use crate::glyphs::UNCERTAIN_BELOW;
 use crate::history;
 use crate::image::{self, Bgr};
+use crate::learn::{self, Sample};
 use crate::model::Page;
 use crate::ocr::Ocr;
 use crate::pages;
@@ -100,7 +103,7 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
             meta: Box::new(meta.clone()),
         },
     ));
-    match process(&video, &work, &mut meta, ocr, emit) {
+    match process(&video, out, &work, &mut meta, ocr, emit) {
         Ok(()) => Ok(work),
         Err(e) => {
             meta.status = "error".into();
@@ -113,6 +116,7 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
 
 fn process(
     video: &DownloadedVideo,
+    out: &Path,
     work: &Path,
     meta: &mut SongMeta,
     ocr: &dyn Ocr,
@@ -176,12 +180,20 @@ fn process(
         (eta::OCR_BASE + eta::OCR_PER_PAGE * pages.len() as f64) * speed
     };
     emit(Event::progress(Stage::Ocr, 0.0).with_eta(Some(ocr_prior)));
-    // a re-run overwrites tab.txt: keep the current one (and its manual edits) first
+    // a re-run overwrites tab.txt: keep the current one (and its manual edits) first,
+    // and learn from them
+    if let Ok(current) = std::fs::read_to_string(work.join("tab.txt")) {
+        match learn::learn(out, work, &current) {
+            Ok(l) if l.added + l.removed > 0 => tracing::info!("learned from edits: {l:?}"),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("could not learn from edits: {e}"),
+        }
+    }
     history::backup(work)?;
     let text = if pages.is_empty() {
         String::new()
     } else {
-        read_pages(&pages, work, ocr)?
+        read_pages(&pages, work, ocr, &learn::load(out))?
     };
     history::record(work, &text, history::Kind::Ocr)?;
     let n_bars = text.lines().filter(|l| l.starts_with("bar")).count();
@@ -197,8 +209,14 @@ fn process(
     Ok(())
 }
 
-/// OCR all page strips; save overlays and the tab text (`tab.txt`). Returns the text.
-pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<String, PipelineError> {
+/// OCR all page strips (`learned`: digit samples from manual corrections); save
+/// overlays and the tab text (`tab.txt`). Returns the text.
+pub fn read_pages(
+    pages: &[Page],
+    out_dir: &Path,
+    ocr: &dyn Ocr,
+    learned: &[Sample],
+) -> Result<String, PipelineError> {
     let ocr_dir = out_dir.join("ocr");
     std::fs::create_dir_all(&ocr_dir)?;
     let images = pages
@@ -206,7 +224,7 @@ pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<Strin
         .map(|p| image::load_bgr(&p.strip))
         .collect::<Result<Vec<_>, _>>()?;
     let t0 = std::time::Instant::now();
-    let mut tabs = bars::read_strips(&images, ocr)?;
+    let mut tabs = bars::read_strips_learned(&images, ocr, learned)?;
     tracing::info!("strips read in {:.2}s", t0.elapsed().as_secs_f64());
     let mut overlays = vec![];
     for (p, tab) in pages.iter().zip(&tabs) {
@@ -241,6 +259,11 @@ pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<Strin
         out_dir.join("confidence.json"),
         serde_json::to_string(&confidence)?,
     )?;
+    let run = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default();
+    learn::save_digits(out_dir, &learn::note_digits(&merged, &tab, run))?;
     let text = tab.to_string();
     std::fs::write(out_dir.join("tab.txt"), &text)?;
     let timings = timing::timings(pages, &tabs, &merged);
