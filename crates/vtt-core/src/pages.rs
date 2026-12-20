@@ -336,6 +336,8 @@ struct Segment {
     mask: Option<Mask>,
     last: Option<Mask>,
     frames: Vec<(usize, Packed)>,
+    /// `[time, x]` of the playhead (fraction of the strip width), where it was found.
+    playhead: Vec<[f64; 2]>,
 }
 
 /// Python's `round(x, 2)` (close enough: binary floats rounded half to even).
@@ -349,6 +351,7 @@ struct Sample {
     mask: Mask,
     has_tab: bool,
     frame: Option<Packed>,
+    playhead: Option<f64>,
 }
 
 /// Find the distinct tab pages of a video. Writes `frames/page_NNN_strip.png` and
@@ -399,16 +402,17 @@ pub fn extract_pages(
                 find_staff(&cv::gray(&strip), true).is_some()
             };
         // only frames showing a tab can end up in a page
-        let frame = if has_tab {
-            Some(Packed::new(&frame))
+        let (frame, playhead) = if has_tab {
+            (Some(Packed::new(&frame)), ink::playhead_x(&strip))
         } else {
-            None
+            (None, None)
         };
         Sample {
             idx,
             mask,
             has_tab,
             frame,
+            playhead,
         }
     };
 
@@ -445,6 +449,11 @@ pub fn extract_pages(
             strip: strip_path,
             frame: frame_path,
             label: majority(&votes),
+            playhead: seg
+                .playhead
+                .iter()
+                .map(|&[t, x]| [round2(t), (x * 1e4).round() / 1e4])
+                .collect(),
         })
     };
 
@@ -487,6 +496,7 @@ pub fn extract_pages(
             {
                 prev.end = seg.end;
                 prev.frames.extend(seg.frames);
+                prev.playhead.extend(seg.playhead);
                 prev.last = seg.last;
             } else if let Some(prev) = kept.replace(seg) {
                 let _ = page_tx.send((n_kept, prev));
@@ -534,6 +544,7 @@ pub fn extract_pages(
                             mask: None,
                             last: None,
                             frames: vec![],
+                            playhead: vec![],
                         });
                         complete(done.expect("segment"), &mut kept);
                     }
@@ -547,6 +558,7 @@ pub fn extract_pages(
                         mask: Some(s.mask.clone()),
                         last: Some(s.mask),
                         frames: vec![(s.idx, s.frame.expect("tab frame"))],
+                        playhead: s.playhead.map(|x| [t, x]).into_iter().collect(),
                     };
                     if let Some(done) = cur.replace(new) {
                         complete(done, &mut kept);
@@ -555,6 +567,7 @@ pub fn extract_pages(
                     // compare consecutive samples: page flips are abrupt, playhead drift is not
                     let c = cur.as_mut().unwrap();
                     c.frames.push((s.idx, s.frame.expect("tab frame")));
+                    c.playhead.extend(s.playhead.map(|x| [t, x]));
                     c.last = Some(s.mask);
                 }
                 if let Some(c) = cur.as_mut() {

@@ -4,8 +4,9 @@
 //! Outputs:
 //! `video.mp4`, `info.json`, `meta.json`, `frames/` + `pages.json` + `contact_sheet.jpg`
 //! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
-//! each strip), `tab.txt`, `song.typ`, `song.pdf`, `preview/page-N.svg`, and
-//! `history/` (versions of `tab.txt`, see [`crate::history`]).
+//! each strip), `tab.txt`, `timings.json` (when each bar is played), `song.typ`,
+//! `song.pdf`, `preview/page-N.svg`, and `history/` (versions of `tab.txt`, see
+//! [`crate::history`]).
 
 use crate::bars::{self, Merged};
 use crate::download::{self, DownloadedVideo};
@@ -17,6 +18,7 @@ use crate::model::Page;
 use crate::ocr::Ocr;
 use crate::pages;
 use crate::strip::StripTab;
+use crate::timing;
 use crate::typst;
 use std::path::{Path, PathBuf};
 
@@ -191,6 +193,11 @@ pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<Strin
     let labels: Vec<String> = pages.iter().map(|p| p.label.clone()).collect();
     let text = bars::format_tab(&merged, &tabs, &labels).to_string();
     std::fs::write(out_dir.join("tab.txt"), &text)?;
+    let timings = timing::timings(pages, &tabs, &merged);
+    std::fs::write(
+        out_dir.join("timings.json"),
+        serde_json::to_string_pretty(&timings)?,
+    )?;
     Ok(text)
 }
 
