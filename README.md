@@ -25,7 +25,8 @@ Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
 next to the YouTube player to compare. Video and bars are synced: click a bar (in the
 bar list beside the sheet, or a `bar N:` label in the editor) to play the video from
-there, and the bar being played is highlighted. A fretboard under the video shows
+there, and the bar being played is highlighted (in the editor, the note too: each note
+is timed, see `timings.json` below). A fretboard under the video shows
 where the notes being played are on the neck (tuning and capo included), following the
 video or the tab synth. The title form also edits the sheet
 header: tempo, time signature, tuning and capo (`meta.json`). Notes the OCR was unsure
@@ -33,9 +34,10 @@ about are underlined in the editor; *N to check* (or <kbd>⌥N</kbd>) opens the 
 mode, which steps through them least sure first, showing each one boxed on its strip
 crop next to the value read: accept it (saved as `checked` in `confidence.json`) or type
 a fix. *Teleprompter* (<kbd>T</kbd>) opens the tab fullscreen in large
-type (A−/A+) for a music stand: it follows the video (by its bar timings) or the synth
-playback, highlighting the bar being played and keeping it in the upper third of the
-screen so the next lines are always visible; click a note to play from there,
+type (A−/A+) for a music stand: it follows the video (by its bar and note timings) or the
+synth playback, highlighting the bar and the note being played and keeping them in the
+upper third of the screen (gliding to the next line as its last bar is played) so the
+next lines are always visible; click a note to play from there,
 <kbd>Space</kbd> plays/pauses, <kbd>↑</kbd>/<kbd>↓</kbd> or the wheel scroll by hand,
 <kbd>Esc</kbd> closes. Songs are kept in `work/`.
 The library can be searched (title, artist, uploader, tags) and sorted by date added,
@@ -80,7 +82,9 @@ progress over server-sent events.
 
 Output in `work/<video id>/`: `song.pdf` and `song.typ`, plus `tab.txt` (the tab
 as text), `confidence.json` (per-note OCR confidence), `timings.json` (when each bar
-is played: page start/end + the playhead position tracked during page detection),
+and each of its notes is played: page start/end + the playhead position tracked during
+page detection, notes placed by their position on the strip, then snapped to the
+attacks heard in the audio), `onsets.json` (those attacks),
 `contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read, drawn under
 each original strip, uncertain notes underlined in orange) for checking.
 
@@ -98,7 +102,9 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
 (web UI back-end), `crates/vtt-cli` (the `video-to-tab` binary).
 
 1. `download.rs`: yt-dlp, video only, ≤1080p; `info.json` cached so re-runs don't
-   touch the network. Also records the channel (name, URL, avatar from a metadata-only
+   touch the network. The audio track is fetched on its own (smallest format), only to
+   find note onsets (`onsets.rs`: spectral flux peaks, kept in `onsets.json`), then
+   deleted. Also records the channel (name, URL, avatar from a metadata-only
    yt-dlp call on the channel page), shown in the library.
 2. `pages.rs` (+ `video.rs`: ffmpeg): find the tab strip, split the video into
    distinct tab pages in one decoding pass (per-band ink comparison of consecutive

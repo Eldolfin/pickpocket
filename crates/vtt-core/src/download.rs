@@ -250,6 +250,33 @@ pub fn download(
     Ok(video)
 }
 
+/// Download the audio track alone into `dir/audio.<ext>` (the smallest format: it's
+/// only used to find note onsets, then deleted). Returns the file.
+pub fn download_audio(url: &str, dir: &Path) -> Result<PathBuf, DownloadError> {
+    std::fs::create_dir_all(dir)?;
+    let out = yt_dlp()?
+        .args(["-f", "worstaudio/worst", "--no-playlist", "--no-progress"])
+        .args(["--no-simulate", "--print", "after_move:filepath"])
+        .arg("-o")
+        .arg(dir.join("audio.%(ext)s"))
+        .arg(url)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| DownloadError::NoYtDlp(e.to_string()))?;
+    if !out.status.success() {
+        return Err(DownloadError::Failed(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        ));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout
+        .lines()
+        .rev()
+        .map(|l| PathBuf::from(l.trim()))
+        .find(|p| p.is_file())
+        .ok_or_else(|| DownloadError::Failed("no audio file written".into()))
+}
+
 /// Channel name and URL from a video's yt-dlp metadata.
 fn channel_of(info: &serde_json::Value) -> (String, String) {
     let first = |keys: &[&str]| {

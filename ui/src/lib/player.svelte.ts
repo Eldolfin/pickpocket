@@ -145,12 +145,41 @@ export const embedUrl = (id: string) =>
 
 /** The bar being played at `t` (the latest playing that contains it), if any. */
 export function barAt(timings: BarTiming[], t: number): number | null {
-  let bar: number | null = null
+  return timingAt(timings, t)?.bar ?? null
+}
+
+/** The bar playing at `t` (the latest one that contains it), if any. */
+export function timingAt(timings: BarTiming[], t: number): BarTiming | null {
+  let hit: BarTiming | null = null
   for (const b of timings) {
     if (b.start > t) break
-    if (t < b.end) bar = b.bar
+    if (t < b.end) hit = b
   }
-  return bar
+  return hit
+}
+
+// per-note times are used when they match the bar's slots in the current text (it may
+// have been edited since), else the slots are spread evenly over the bar
+const noteTimes = (timing: BarTiming, count: number) => (timing.notes?.length === count ? timing.notes : null)
+
+/** Index of the slot (of `count` in the bar) played at `t` during the bar playing `timing`. */
+export function slotAt(timing: BarTiming, count: number, t: number): number {
+  if (count <= 1) return 0
+  const notes = noteTimes(timing, count)
+  if (notes) {
+    let i = 0
+    while (i + 1 < count && notes[i + 1] <= t) i++
+    return i
+  }
+  const f = (t - timing.start) / Math.max(1e-3, timing.end - timing.start)
+  return Math.min(count - 1, Math.max(0, Math.floor(f * count)))
+}
+
+/** When slot `i` (of `count` in the bar) starts during the bar playing `timing`. */
+export function slotStart(timing: BarTiming, count: number, i: number): number {
+  const notes = noteTimes(timing, count)
+  if (notes) return notes[Math.max(0, Math.min(count - 1, i))]
+  return timing.start + ((timing.end - timing.start) * Math.max(0, Math.min(count, i))) / Math.max(1, count)
 }
 
 /** When a bar is first played, if known. */

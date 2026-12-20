@@ -5,8 +5,9 @@
 //! `video.mp4`, `info.json`, `meta.json`, `frames/` + `pages.json` + `contact_sheet.jpg`
 //! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
 //! each strip), `ocr/bars.json` (bar numbers shown on each page), `tab.txt` +
-//! `confidence.json` (per-note OCR confidence), `timings.json` (when each bar is
-//! played), `song.typ`, `song.pdf`, `preview/page-N.svg`, `history/` (versions of
+//! `confidence.json` (per-note OCR confidence), `timings.json` (when each bar and note
+//! is played), `onsets.json` (note attacks heard in the audio, which is not kept),
+//! `song.typ`, `song.pdf`, `preview/page-N.svg`, `history/` (versions of
 //! `tab.txt`, see [`crate::history`]) and `ocr/digits.json` (the glyphs of each note,
 //! to learn from corrections, see [`crate::learn`]; the samples learned are kept in
 //! the work directory).
@@ -23,6 +24,7 @@ use crate::image::{self, Bgr};
 use crate::learn::{self, Sample};
 use crate::model::Page;
 use crate::ocr::Ocr;
+use crate::onsets;
 use crate::pages;
 use crate::strip::StripTab;
 use crate::timing;
@@ -66,6 +68,7 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| out.to_path_buf());
+    audio_onsets(url, &video.path, &work);
     let (title, music, arranged) = typst::song_meta(&video.title, &video.uploader);
     // re-runs keep what the user set in the library
     let previous = if work.join("meta.json").exists() {
@@ -111,6 +114,38 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
             write_meta(&work, &meta)?;
             Err(e)
         }
+    }
+}
+
+/// Find the note onsets of the video's audio into `onsets.json`, once (best effort: the
+/// notes are timed from the tab alone without it). The video is downloaded without
+/// audio, so unless it has a track, the audio is downloaded on its own, read and
+/// deleted.
+fn audio_onsets(url: &str, video: &Path, work: &Path) {
+    if onsets::load(work).is_some() {
+        return;
+    }
+    let t0 = std::time::Instant::now();
+    let found = onsets::from_file(video)
+        .map_err(|e| e.to_string())
+        .or_else(|_| {
+            let audio = download::download_audio(url, work).map_err(|e| e.to_string())?;
+            let found = onsets::from_file(&audio).map_err(|e| e.to_string());
+            let _ = std::fs::remove_file(&audio);
+            found
+        });
+    match found {
+        Ok(o) => {
+            tracing::info!(
+                "{} onsets in the audio, in {:.2}s",
+                o.onsets.len(),
+                t0.elapsed().as_secs_f64()
+            );
+            if let Err(e) = onsets::save(work, &o) {
+                tracing::warn!("could not save the onsets: {e}");
+            }
+        }
+        Err(e) => tracing::warn!("no audio onsets, notes timed from the tab only: {e}"),
     }
 }
 
@@ -266,7 +301,16 @@ pub fn read_pages(
     learn::save_digits(out_dir, &learn::note_digits(&merged, &tab, run))?;
     let text = tab.to_string();
     std::fs::write(out_dir.join("tab.txt"), &text)?;
-    let timings = timing::timings(pages, &tabs, &merged);
+    let mut timings = timing::timings(pages, &tabs, &merged);
+    if let Some(onsets) = onsets::load(out_dir) {
+        let r = timing::refine(&mut timings, &merged, &onsets);
+        tracing::info!(
+            "note times refined on the audio in {}/{} bar playings (offset {:+.2}s)",
+            r.bars,
+            r.total,
+            r.offset
+        );
+    }
     std::fs::write(
         out_dir.join("timings.json"),
         serde_json::to_string_pretty(&timings)?,

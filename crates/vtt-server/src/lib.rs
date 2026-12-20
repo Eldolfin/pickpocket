@@ -4,7 +4,8 @@
 //!
 //! API (used by `ui/src/lib/api.ts`):
 //! - `GET /api/songs`, `GET|DELETE /api/songs/{id}` (the song with its pages, tab text,
-//!   previews and `timings`: when each bar is played, see `vtt_core::timing`),
+//!   previews and `timings`: when each bar and each of its notes is played, see
+//!   `vtt_core::timing`),
 //!   `PUT /api/songs/{id}/tab` (`{text}` -> `{error, preview, learned: {added, removed}}`:
 //!   notes corrected by hand become digit samples, see `vtt_core::learn`),
 //!   `PUT /api/songs/{id}/meta`

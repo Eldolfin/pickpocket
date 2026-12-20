@@ -4,13 +4,14 @@
   import { registerActions, shortcutHint } from './actions.svelte'
   import type { BarTiming } from './api'
   import { player as synth } from './playback.svelte'
-  import { barAt, barStart, type YouTubePlayer } from './player.svelte'
+  import { slotAt, slotStart, timingAt, type YouTubePlayer } from './player.svelte'
   import type { Bar, Score } from './tab'
 
-  // Fullscreen sheet in large type that follows the video (by its bar timings) or the synth.
-  // The sheet is drawn once; a requestAnimationFrame loop reads the playback position, moves
-  // the highlight by toggling classes on the bar/slot elements, and glides the sheet with a
-  // transform so the playing line sits in the upper third, the next lines below it.
+  // Fullscreen sheet in large type that follows the video (by its bar and note timings) or the
+  // synth. The sheet is drawn once; a requestAnimationFrame loop reads the playback position,
+  // moves the highlight by toggling classes on the bar/slot elements, and glides the sheet
+  // with a transform so the playing line sits in the upper third, the next lines below it
+  // (during the last bar of a line, the sheet moves toward the next one note by note).
   let { text, timings, player, onclose }: { text: string; timings: BarTiming[]; player: YouTubePlayer; onclose: () => void } = $props()
 
   const SIZE_KEY = 'vtt.prompter.size'
@@ -63,7 +64,11 @@
   let target = 0
   let shown = NaN // offset last written to the transform
   let curBar = -1 // index of the highlighted bar (-1: none)
+  let curIdx = -1 // index of the highlighted slot in it
   let curSlot: HTMLElement | null = null
+  let nextBar = -1 // index of the bar played after it (-1: none)
+  let progress = 0 // share of the bar's slots played
+  let manual = false // scrolled by hand since the bar changed: the target stays
   let stale = true // recompute the target even if the bar didn't change (resize, seek)
 
   const BAR_ON = ['cur']
@@ -81,33 +86,60 @@
     const el = barEl(i)
     if (!el) return
     // the playing row in the upper third: the rows to come stay in view below it
-    target = Math.max(0, Math.min(maxOffset(), el.offsetTop - view.clientHeight * 0.28))
+    let top = el.offsetTop
+    // the last bar of a row: glide toward the next row as its notes are played
+    const next = nextBar >= 0 ? barEl(nextBar) : null
+    if (next && next.offsetTop > top) top += (next.offsetTop - top) * progress
+    target = Math.max(0, Math.min(maxOffset(), top - view.clientHeight * 0.28))
+  }
+
+  /** The bar played after bar `bar` (synth: from order position `pos`; video: after `timing`). */
+  function barAfter(bar: number, pos: number, timing: BarTiming | null): number {
+    if (timing) {
+      const next = timings[timings.indexOf(timing) + 1]
+      return next ? (indexOf.get(next.bar) ?? -1) : -1
+    }
+    for (let k = pos + 1; k < score.order.length; k++) if (score.order[k].bar !== bar) return score.order[k].bar
+    return -1
   }
 
   function frame(now: number, last: number) {
     let bar = -1
-    let slotEl: HTMLElement | null = null
+    let idx = -1
+    let timing: BarTiming | null = null
     if (source === 'synth') {
       const s = synth.playing || synth.position > 0 ? score.order[synth.position] : null
       if (s) {
         bar = s.bar
-        const i = score.bars[bar].slots.indexOf(s)
-        slotEl = barEl(bar)?.querySelector<HTMLElement>(`[data-slot="${i}"]`) ?? null
+        idx = score.bars[bar].slots.indexOf(s)
       }
     } else {
-      const n = barAt(timings, player.now())
-      bar = n == null ? -1 : (indexOf.get(n) ?? -1)
+      const t = player.now()
+      timing = timingAt(timings, t)
+      bar = timing ? (indexOf.get(timing.bar) ?? -1) : -1
+      if (timing && bar >= 0) idx = slotAt(timing, score.bars[bar].slots.length, t)
     }
-    if (bar !== curBar) {
+    const barChanged = bar !== curBar
+    if (barChanged) {
       if (curBar >= 0) barEl(curBar)?.classList.remove(...BAR_ON)
       if (bar >= 0) barEl(bar)?.classList.add(...BAR_ON)
       curBar = bar
+      manual = false
       stale = true
     }
-    if (slotEl !== curSlot) {
-      curSlot?.classList.remove(...SLOT_ON)
-      slotEl?.classList.add(...SLOT_ON)
-      curSlot = slotEl
+    if (barChanged || idx !== curIdx) {
+      const slotEl = bar >= 0 && idx >= 0 ? (barEl(bar)?.querySelector<HTMLElement>(`[data-slot="${idx}"]`) ?? null) : null
+      if (slotEl !== curSlot) {
+        curSlot?.classList.remove(...SLOT_ON)
+        slotEl?.classList.add(...SLOT_ON)
+        curSlot = slotEl
+      }
+      curIdx = idx
+      if (bar >= 0) {
+        nextBar = barAfter(bar, synth.position, timing)
+        progress = Math.max(0, idx) / Math.max(1, score.bars[bar].slots.length)
+        if (!manual) stale = true
+      }
     }
     if (stale && curBar >= 0) follow(curBar)
     stale = false
@@ -125,6 +157,7 @@
 
   /** Scroll by hand (wheel, keys, drag): sticks until the playing bar changes. */
   function scrollBy(dy: number, instant = true) {
+    manual = true
     target = Math.max(0, Math.min(maxOffset(), target + dy))
     if (instant) y = target
   }
@@ -153,8 +186,10 @@
       const idx = score.order.indexOf(bar.slots[i])
       if (idx >= 0) synth.seek(idx)
     } else {
-      const t = barStart(timings, bar.number)
-      if (t != null) player.seek(t)
+      // this playing of the bar if it's the one going on (repeats), else its first one
+      const now = timingAt(timings, player.now())
+      const timing = now?.bar === bar.number ? now : timings.find((b) => b.bar === bar.number)
+      if (timing) player.seek(slotStart(timing, bar.slots.length, i))
     }
     stale = true
   }
@@ -324,7 +359,7 @@
       background: var(--color-raised);
     }
   }
-  /* the playing bar and (synth) slot, toggled from the follow loop */
+  /* the playing bar and slot, toggled from the follow loop */
   .bar:global(.cur) {
     background: color-mix(in oklab, var(--color-accent) 12%, transparent);
     box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-accent) 45%, transparent);

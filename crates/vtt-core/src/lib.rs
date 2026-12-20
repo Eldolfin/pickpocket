@@ -21,6 +21,7 @@ pub mod joblog;
 pub mod learn;
 pub mod model;
 pub mod ocr;
+pub mod onsets;
 pub mod pages;
 pub mod pipeline;
 pub mod strip;
