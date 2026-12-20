@@ -32,7 +32,12 @@ header: tempo, time signature, tuning and capo (`meta.json`). Notes the OCR was 
 about are underlined in the editor; *N to check* (or <kbd>⌥N</kbd>) opens the review
 mode, which steps through them least sure first, showing each one boxed on its strip
 crop next to the value read: accept it (saved as `checked` in `confidence.json`) or type
-a fix. Songs are kept in `work/`.
+a fix. *Teleprompter* (<kbd>T</kbd>) opens the tab fullscreen in large
+type (A−/A+) for a music stand: it follows the video (by its bar timings) or the synth
+playback, highlighting the bar being played and keeping it in the upper third of the
+screen so the next lines are always visible; click a note to play from there,
+<kbd>Space</kbd> plays/pauses, <kbd>↑</kbd>/<kbd>↓</kbd> or the wheel scroll by hand,
+<kbd>Esc</kbd> closes. Songs are kept in `work/`.
 The library can be searched (title, artist, uploader, tags) and sorted by date added,
 title or artist; favorites and tags (e.g. `learning`, `mastered`) are saved in each
 song's `meta.json` and kept when a song is re-run. The *System* page
