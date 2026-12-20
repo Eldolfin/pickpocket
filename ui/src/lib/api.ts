@@ -33,6 +33,9 @@ export type BarTiming = { bar: number; start: number; end: number; page: number 
 
 export type SongDetail = Song & { page_list: Page[]; tab: string; typst: string; preview: string[]; timings: BarTiming[] }
 
+export type VersionKind = 'ocr' | 'edit' | 'restore' | 'backup'
+export type Version = { id: string; time: number; kind: VersionKind; bars: number; current: boolean }
+
 export type Stage = 'download' | 'pages' | 'ocr' | 'pdf'
 
 export type JobEvent =
@@ -69,6 +72,13 @@ export const api = {
   jobs: () => fetch('/api/jobs').then(json<QueuedJob[]>),
   removeJob: (job: string) => fetch(`/api/jobs/${job}`, { method: 'DELETE' }).then(json<{}>),
   clearJobs: () => fetch('/api/jobs', { method: 'DELETE' }).then(json<{}>),
+  history: (id: string) => fetch(`/api/songs/${id}/history`).then(json<Version[]>),
+  version: (id: string, version: string) =>
+    fetch(`/api/songs/${id}/history/${version}`).then(json<{ id: string; time: number; kind: VersionKind; text: string }>),
+  restore: (id: string, version: string) =>
+    fetch(`/api/songs/${id}/history/${version}/restore`, { method: 'POST' }).then(
+      json<{ error: string | null; preview: string[]; tab: string }>,
+    ),
   remove: (id: string) => fetch(`/api/songs/${id}`, { method: 'DELETE' }).then(json<{}>),
   /** Queue videos (playlists expanded); `job` is null for songs already done. */
   start: (urls: string[], force = false, playlist = false) =>

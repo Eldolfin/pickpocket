@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Guitar, Library } from 'lucide-svelte'
+  import { Library } from 'lucide-svelte'
   import Home from './lib/Home.svelte'
   import SongView from './lib/SongView.svelte'
   import { onMount } from 'svelte'
@@ -15,22 +15,24 @@
   })
 </script>
 
-<div class="mx-auto flex min-h-screen max-w-7xl flex-col px-5 pb-16">
-  <header class="flex items-center justify-between py-5">
-    <button class="group flex items-center gap-2.5" onclick={() => go('#/')}>
-      <span class="grid size-9 place-items-center rounded-xl bg-gradient-to-br from-amber-400 to-rose-500 text-stone-950 shadow-lg shadow-rose-500/20 transition group-hover:rotate-[-6deg]">
-        <Guitar size={20} strokeWidth={2.2} />
-      </span>
-      <span class="text-lg font-semibold tracking-tight">video <span class="text-stone-500">→</span> <span class="gradient-text">tab</span></span>
+<div class="mx-auto flex min-h-screen max-w-7xl flex-col px-6 pb-16">
+  <header class="flex h-16 items-center justify-between">
+    <button class="flex items-center gap-2.5 rounded-lg" onclick={() => go('#/')}>
+      <!-- mark: a strip of tab staff, the thing the app reads -->
+      <svg viewBox="0 0 24 24" class="size-6" aria-hidden="true">
+        <rect width="24" height="24" rx="6" class="fill-accent" />
+        <path d="M5 7.5h14M5 10.5h14M5 13.5h14M5 16.5h14" stroke="#12110f" stroke-width="1.25" stroke-linecap="round" />
+      </svg>
+      <span class="text-base font-medium">video <span class="text-fg-3">→</span> tab</span>
     </button>
     <nav class="flex items-center gap-2">
       {#if job.stage && job.stage !== 'done' && job.stage !== 'error' && route.current.name !== 'home'}
         <button class="btn-ghost" onclick={() => go('#/')}>
-          <span class="relative flex size-2"><span class="absolute inline-flex size-full animate-ping rounded-full bg-amber-400 opacity-75"></span><span class="relative inline-flex size-2 rounded-full bg-amber-400"></span></span>
-          Processing…{#if waiting}<span class="text-stone-500">+{waiting} queued</span>{/if}
+          <span class="size-1.5 rounded-full bg-accent"></span>
+          Processing{#if waiting}<span class="font-mono text-fg-3 tabular-nums">+{waiting} queued</span>{/if}
         </button>
       {/if}
-      <button class="btn-ghost" onclick={() => go('#/')}><Library size={16} /> Library</button>
+      <button class="btn-ghost" onclick={() => go('#/')}><Library size={16} class="text-fg-2" /> Library</button>
     </nav>
   </header>
 

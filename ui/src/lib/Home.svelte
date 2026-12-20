@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { ArrowRight, Clock, FileMusic, Layers, ListPlus, Loader2, Sparkles, TriangleAlert } from 'lucide-svelte'
+  import { ArrowRight, Clock, FileMusic, Layers, ListPlus, Loader2, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fmtTime } from './api'
   import JobProgress from './JobProgress.svelte'
   import Queue from './Queue.svelte'
+  import TabSample from './TabSample.svelte'
   import { go, job, library, queue, refreshLibrary, submit } from './state.svelte'
 
   let url = $state('')
@@ -44,49 +45,61 @@
   ]
 </script>
 
-<section class="pt-10 pb-12 text-center sm:pt-16">
-  <div class="mx-auto mb-5 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-stone-400">
-    <Sparkles size={13} class="text-amber-300" /> Guitar tutorial in, printable tab out
-  </div>
-  <h1 class="mx-auto max-w-3xl text-4xl font-semibold tracking-tight text-balance sm:text-6xl">
-    Turn a YouTube lesson into a <span class="gradient-text">clean tab sheet</span>
-  </h1>
-  <p class="mx-auto mt-4 max-w-xl text-stone-400 text-balance">
-    Paste a fingerstyle tutorial that shows tab on screen. It watches the video, reads every fret, bar, chord and repeat, and engraves a PDF you can edit.
-  </p>
+<section class="grid items-center gap-12 pt-12 pb-16 sm:pt-20 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+  <div>
+    <h1 class="max-w-2xl text-4xl leading-[1.08] font-medium tracking-tight text-balance sm:text-5xl">
+      Turn a YouTube guitar lesson into a printable tab sheet
+    </h1>
+    <p class="mt-4 max-w-xl text-lg leading-7 text-fg-2">
+      Paste a fingerstyle tutorial that shows tab on screen. It watches the video, reads every fret, bar, chord and repeat, and engraves a PDF you can edit.
+    </p>
 
-  <form {onsubmit} class="glass mx-auto mt-9 flex max-w-2xl items-end gap-2 p-2 shadow-2xl shadow-black/40 focus-within:border-amber-400/40">
-    <textarea
-      bind:value={url}
-      {onkeydown}
-      rows={Math.min(6, url.split('\n').length)}
-      placeholder="https://www.youtube.com/watch?v=…  (or a playlist, or several links)"
-      class="min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-base outline-none placeholder:text-stone-600"
-      autocomplete="off"
-      spellcheck="false"
-    ></textarea>
-    <button class="btn-primary py-2.5" disabled={!valid || queue.adding}>
-      {#if queue.adding}<Loader2 size={16} class="animate-spin" /> Adding…
-      {:else if queues || busy}Queue <ListPlus size={16} />
-      {:else}Make tab <ArrowRight size={16} />{/if}
-    </button>
-  </form>
-  {#if mixed}
-    <label class="mt-3 inline-flex items-center gap-2 text-sm text-stone-400">
-      <input type="checkbox" bind:checked={wholePlaylist} class="accent-amber-400" /> Queue the whole playlist, not just this video
-    </label>
-  {/if}
-  {#if queue.error}
-    <div class="mx-auto mt-3 flex max-w-2xl items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-left text-sm text-rose-200">
-      <TriangleAlert size={16} class="mt-0.5 shrink-0" />{queue.error}
+    <form {onsubmit} class="mt-8 flex max-w-2xl items-end gap-2 rounded-xl border border-fg/8 bg-surface p-1.5 transition-colors duration-150 ease-out focus-within:border-accent/40">
+      <textarea
+        bind:value={url}
+        {onkeydown}
+        rows={Math.min(6, url.split('\n').length)}
+        placeholder="https://www.youtube.com/watch?v=…"
+        aria-label="YouTube links: a video, a playlist, or several links (one per line)"
+        class="min-h-10 min-w-0 flex-1 resize-none bg-transparent px-3 py-2 text-base leading-6 outline-none placeholder:text-fg-3 focus-visible:outline-none"
+        autocomplete="off"
+        spellcheck="false"
+      ></textarea>
+      <button class="btn-primary h-10" disabled={!valid || queue.adding}>
+        {#if queue.adding}<Loader2 size={16} class="animate-spin" /> Adding
+        {:else if queues || busy}Queue <ListPlus size={16} />
+        {:else}Make tab <ArrowRight size={16} />{/if}
+      </button>
+    </form>
+    <p class="mt-2 text-sm text-fg-3">A video, a playlist, or several links, one per line (<span class="kbd">Shift</span> <span class="kbd">Enter</span>)</p>
+    {#if mixed}
+      <label class="mt-3 inline-flex items-center gap-2 text-sm text-fg-2">
+        <input type="checkbox" bind:checked={wholePlaylist} class="accent-accent" /> Queue the whole playlist, not just this video
+      </label>
+    {/if}
+    {#if queue.error}
+      <div class="mt-3 flex max-w-2xl items-start gap-2 rounded-xl border border-negative/30 bg-negative/10 p-3 text-sm text-fg">
+        <TriangleAlert size={16} class="mt-0.5 shrink-0 text-negative" />{queue.error}
+      </div>
+    {/if}
+    <div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-3">
+      Try
+      {#each examples as ex}
+        <button class="rounded underline decoration-fg/20 underline-offset-4 transition-colors duration-150 ease-out hover:text-fg" onclick={() => (url = ex.url)}>{ex.title}</button>
+      {/each}
     </div>
-  {/if}
-  <div class="mt-3 flex flex-wrap justify-center gap-2 text-xs text-stone-500">
-    Try:
-    {#each examples as ex}
-      <button class="underline decoration-stone-700 underline-offset-4 hover:text-stone-300" onclick={() => (url = ex.url)}>{ex.title}</button>
-    {/each}
   </div>
+
+  <figure class="hidden lg:block">
+    <div class="rounded-2xl bg-paper p-6 text-[#1f1b16] shadow-[0_8px_24px_rgb(0_0_0/0.35)]">
+      <div class="mb-3 flex items-baseline justify-between text-xs">
+        <span class="font-medium">Intro</span>
+        <span class="font-mono text-[#7b7266] tabular-nums">bars 1–2</span>
+      </div>
+      <TabSample />
+    </div>
+    <figcaption class="mt-3 text-sm text-fg-3">Read from the strip on screen, engraved with Typst</figcaption>
+  </figure>
 </section>
 
 {#if job.stage}
@@ -96,40 +109,41 @@
   <Queue />
 {/if}
 
-<section class="mt-14">
-  <div class="mb-4 flex items-end justify-between">
-    <h2 class="text-lg font-semibold">Your tabs</h2>
-    <span class="text-sm text-stone-500">{library.songs.length} songs</span>
+<section class="mt-16">
+  <div class="mb-4 flex items-baseline justify-between">
+    <h2 class="text-lg font-medium">Your tabs</h2>
+    <span class="font-mono text-xs text-fg-3 tabular-nums">{library.songs.length} songs</span>
   </div>
   {#if library.loaded && library.songs.length === 0}
-    <div class="glass grid place-items-center gap-2 py-14 text-stone-500">
-      <FileMusic size={28} />
-      Nothing yet: paste a link above.
+    <div class="panel grid place-items-center gap-3 py-16 text-sm text-fg-3">
+      <FileMusic size={24} />
+      Nothing yet, paste a link above
     </div>
   {/if}
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
     {#each library.songs as s (s.id)}
       <button
-        class="glass group overflow-hidden text-left transition hover:-translate-y-0.5 hover:border-white/20 hover:shadow-xl hover:shadow-black/40"
+        class="group overflow-hidden rounded-2xl border border-fg/8 bg-surface text-left transition-colors duration-150 ease-out hover:border-fg/16 hover:bg-raised"
         onclick={() => go(`#/song/${s.id}`)}
       >
-        <div class="relative aspect-video overflow-hidden">
-          <img src={s.thumbnail} alt="" class="size-full object-cover opacity-80 transition duration-500 group-hover:scale-105 group-hover:opacity-100" loading="lazy" />
-          <div class="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/20 to-transparent"></div>
-          <div class="absolute bottom-3 left-4 right-4">
-            <div class="truncate text-lg font-semibold">{s.title}</div>
-            <div class="truncate text-sm text-stone-400">{s.music || s.uploader}</div>
-          </div>
+        <div class="relative aspect-video overflow-hidden bg-ink">
+          <img src={s.thumbnail} alt="" class="size-full object-cover opacity-90 transition-opacity duration-150 ease-out group-hover:opacity-100" loading="lazy" />
           {#if s.running}
-            <span class="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-amber-400/90 px-2 py-0.5 text-xs font-medium text-stone-950"><Loader2 size={12} class="animate-spin" /> processing</span>
+            <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><Loader2 size={12} class="animate-spin text-accent" /> Processing</span>
+          {:else if s.queued}
+            <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><Clock size={12} class="text-fg-2" /> Queued</span>
           {:else if s.status === 'error' || (s.warnings?.length ?? 0) > 0}
-            <span class="absolute top-3 right-3 inline-flex items-center gap-1 rounded-full bg-rose-500/90 px-2 py-0.5 text-xs font-medium text-white"><TriangleAlert size={12} /> check</span>
+            <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><TriangleAlert size={12} class="text-negative" /> Check</span>
           {/if}
         </div>
-        <div class="flex items-center gap-4 px-4 py-3 text-xs text-stone-500">
-          <span class="inline-flex items-center gap-1"><Layers size={13} /> {s.pages} pages</span>
-          <span class="inline-flex items-center gap-1"><Clock size={13} /> {fmtTime(s.duration || 0)}</span>
-          <span class="ml-auto truncate">{s.uploader}</span>
+        <div class="px-4 pt-3 pb-4">
+          <div class="truncate text-base font-medium">{s.title}</div>
+          <div class="mt-0.5 truncate text-sm text-fg-2">{s.music || s.uploader}</div>
+          <div class="mt-3 flex items-center gap-4 text-xs text-fg-3">
+            <span class="inline-flex items-center gap-1.5"><Layers size={14} /><span><span class="font-mono tabular-nums">{s.pages}</span> pages</span></span>
+            <span class="inline-flex items-center gap-1.5"><Clock size={14} /><span class="font-mono tabular-nums">{fmtTime(s.duration || 0)}</span></span>
+            <span class="ml-auto truncate">{s.uploader}</span>
+          </div>
         </div>
       </button>
     {/each}

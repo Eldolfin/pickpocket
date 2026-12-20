@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { Download, ExternalLink, FileText, Layers, Loader2, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-svelte'
+  import { Download, ExternalLink, FileText, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
   import { api, type SongDetail } from './api'
   import BarNav from './BarNav.svelte'
   import Editor from './Editor.svelte'
+  import History from './History.svelte'
   import PagesView from './PagesView.svelte'
   import { YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
@@ -45,7 +46,7 @@
   }
 
   async function rerun() {
-    if (!song || !confirm('Process the video again? Manual edits to the tab will be lost.')) return
+    if (!song || !confirm('Process the video again? The current tab is kept in its history.')) return
     await startJob(song.url, true)
     go('#/')
   }
@@ -54,76 +55,78 @@
     { key: 'sheet', label: 'Sheet', icon: FileText },
     { key: 'edit', label: 'Edit', icon: Pencil },
     { key: 'pages', label: 'Pages', icon: Layers },
+    { key: 'history', label: 'History', icon: HistoryIcon },
   ]
 </script>
 
 {#if error && !song}
-  <div class="glass p-8 text-rose-300">{error}</div>
+  <div class="panel p-8 text-sm text-negative">{error}</div>
 {:else if !song}
-  <div class="grid place-items-center py-24 text-stone-500"><Loader2 class="animate-spin" /></div>
+  <div class="grid place-items-center py-24 text-fg-3"><Loader2 size={20} class="animate-spin" /></div>
 {:else}
   <div in:fade={{ duration: 150 }}>
     <!-- header -->
-    <section class="glass relative overflow-hidden p-5">
-      <img src={song.thumbnail} alt="" class="absolute inset-0 size-full scale-110 object-cover opacity-15 blur-2xl" />
-      <div class="relative flex flex-col gap-5 sm:flex-row sm:items-center">
-        <img src={song.thumbnail} alt="" class="w-40 rounded-xl shadow-lg shadow-black/50" />
+    <section class="panel p-5">
+      <div class="flex flex-col gap-5 sm:flex-row sm:items-center">
+        <img src={song.thumbnail} alt="" class="w-40 rounded-lg" />
         <div class="min-w-0 flex-1">
           {#if editingMeta}
             <form class="grid gap-2" onsubmit={(e) => { e.preventDefault(); saveMeta() }}>
-              <input bind:value={meta.title} class="rounded-lg bg-black/30 px-3 py-1.5 text-xl font-semibold outline-none ring-1 ring-white/10 focus:ring-amber-400/50" placeholder="Title" />
-              <input bind:value={meta.music} class="rounded-lg bg-black/30 px-3 py-1.5 outline-none ring-1 ring-white/10 focus:ring-amber-400/50" placeholder="Artist" />
-              <input bind:value={meta.arranged} class="rounded-lg bg-black/30 px-3 py-1.5 text-sm outline-none ring-1 ring-white/10 focus:ring-amber-400/50" placeholder="Arranged by" />
-              <div class="flex gap-2"><button class="btn-primary">Save</button><button type="button" class="btn-ghost" onclick={() => (editingMeta = false)}>Cancel</button></div>
+              <input bind:value={meta.title} aria-label="Title" class="h-10 rounded-lg border border-fg/8 bg-ink px-3 text-lg font-medium outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none" placeholder="Title" />
+              <input bind:value={meta.music} aria-label="Artist" class="h-9 rounded-lg border border-fg/8 bg-ink px-3 text-sm outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none" placeholder="Artist" />
+              <input bind:value={meta.arranged} aria-label="Arranged by" class="h-9 rounded-lg border border-fg/8 bg-ink px-3 text-sm outline-none transition-colors duration-150 ease-out focus:border-accent/50 focus-visible:outline-none" placeholder="Arranged by" />
+              <div class="mt-1 flex gap-2"><button class="btn-primary">Save</button><button type="button" class="btn-ghost" onclick={() => (editingMeta = false)}>Cancel</button></div>
             </form>
           {:else}
-            <button class="group text-left" onclick={() => (editingMeta = true)} title="Edit title and credits">
-              <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">{song.title} <Pencil size={16} class="inline opacity-0 transition group-hover:opacity-50" /></h1>
-              <div class="mt-1 text-stone-400">{song.music}</div>
-              <div class="mt-1 truncate text-xs text-stone-500">Arranged by {song.arranged}</div>
+            <button class="group rounded-lg text-left" onclick={() => (editingMeta = true)} title="Edit title and credits">
+              <h1 class="text-2xl font-medium sm:text-3xl">{song.title} <Pencil size={16} class="inline text-fg-3 opacity-0 transition-opacity duration-150 ease-out group-hover:opacity-100" /></h1>
+              <div class="mt-1 text-fg-2">{song.music}</div>
+              <div class="mt-1 truncate text-sm text-fg-3">Arranged by {song.arranged}</div>
             </button>
           {/if}
         </div>
         <div class="flex flex-wrap gap-2 sm:flex-col sm:items-stretch">
           <a class="btn-primary justify-center" href={`/api/songs/${id}/download`}><Download size={16} /> PDF</a>
-          <a class="btn-ghost justify-center" href={song.url} target="_blank" rel="noreferrer"><ExternalLink size={15} /> YouTube</a>
+          <a class="btn-ghost justify-center" href={song.url} target="_blank" rel="noreferrer"><ExternalLink size={16} class="text-fg-2" /> YouTube</a>
         </div>
       </div>
     </section>
 
     {#each song.warnings ?? [] as w}
-      <div class="mt-4 flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-sm text-amber-200"><TriangleAlert size={16} class="mt-0.5 shrink-0" />{w}</div>
+      <div class="mt-4 flex items-start gap-2 rounded-xl border border-accent/25 bg-accent/8 p-3 text-sm text-fg"><TriangleAlert size={16} class="mt-0.5 shrink-0 text-accent" />{w}</div>
     {/each}
     {#if error}
-      <div class="mt-4 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200"><TriangleAlert size={16} class="mt-0.5 shrink-0" /><pre class="whitespace-pre-wrap">{error}</pre></div>
+      <div class="mt-4 flex items-start gap-2 rounded-xl border border-negative/30 bg-negative/10 p-3 text-sm text-fg"><TriangleAlert size={16} class="mt-0.5 shrink-0 text-negative" /><pre class="whitespace-pre-wrap">{error}</pre></div>
     {/if}
 
     <!-- tabs -->
-    <nav class="mt-6 flex items-center gap-1 border-b border-white/10">
+    <nav class="mt-6 flex items-center gap-1 border-b border-fg/8">
       {#each tabs as t}
         <button
-          class="-mb-px inline-flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm transition {tab === t.key ? 'border-amber-400 text-stone-100' : 'border-transparent text-stone-500 hover:text-stone-300'}"
+          class="-mb-px inline-flex h-10 items-center gap-2 border-b-2 px-4 text-sm transition-colors duration-150 ease-out {tab === t.key ? 'border-accent text-fg' : 'border-transparent text-fg-3 hover:text-fg-2'}"
           onclick={() => go(`#/song/${id}/${t.key}`)}
         >
-          <t.icon size={15} />{t.label}
+          <t.icon size={16} />{t.label}
         </button>
       {/each}
-      <div class="ml-auto flex gap-1 pb-1.5">
-        <button class="btn-ghost px-2.5 py-1.5 text-xs" onclick={rerun} title="Process the video again"><RotateCcw size={14} /> Re-run</button>
-        <button class="btn-ghost px-2.5 py-1.5 text-xs hover:border-rose-500/40 hover:text-rose-300" onclick={remove} title="Delete"><Trash2 size={14} /></button>
+      <div class="ml-auto flex gap-2 pb-2">
+        <button class="btn-ghost h-8 px-3 text-xs" onclick={rerun} title="Process the video again"><RotateCcw size={14} class="text-fg-2" /> Re-run</button>
+        <button class="btn-ghost h-8 px-2.5 text-xs hover:border-negative/40 hover:text-negative" onclick={remove} title="Delete" aria-label="Delete"><Trash2 size={14} /></button>
       </div>
     </nav>
 
-    <div class="mt-5">
+    <div class="mt-6">
       {#if tab === 'edit'}
         <Editor {song} {player} onSaved={() => { version = Date.now(); load() }} />
       {:else if tab === 'pages'}
         <PagesView {song} {player} />
+      {:else if tab === 'history'}
+        <History {song} onRestored={() => { version = Date.now(); load() }} />
       {:else}
         <div class="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           <div class="lg:sticky lg:top-5 lg:max-h-[calc(100vh-2.5rem)] lg:self-start lg:overflow-y-auto">
             <VideoPlayer {id} {player} />
-            <p class="mt-3 mb-2 text-sm text-stone-500">Click a bar to play the video from there.</p>
+            <p class="mt-3 mb-3 text-sm text-fg-3">Click a bar to play the video from there</p>
             <BarNav text={song.tab} timings={song.timings ?? []} {player} />
           </div>
           <SheetPreview song={id} pages={song.preview} {version} />
