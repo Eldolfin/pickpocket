@@ -118,6 +118,9 @@ export async function refreshQueue() {
     follow(running)
 }
 
+export const isVideo = (u: string) => /(youtube\.com\/(watch\?(.*&)?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{11}/.test(u) || /^[\w-]{11}$/.test(u)
+export const isPlaylist = (u: string) => /youtube\.com\/.*[?&]list=[\w-]+/.test(u)
+
 /** Queue videos and playlists (several URLs at once). A single song already done is opened. */
 export async function submit(urls: string[], { force = false, playlist = false } = {}) {
   askPermission()
