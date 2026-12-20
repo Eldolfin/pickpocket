@@ -2,9 +2,11 @@
   import { Check, CircleHelp, Loader2, TriangleAlert } from 'lucide-svelte'
   import { untrack } from 'svelte'
   import { api, type SongDetail } from './api'
+  import { barAt, barStart, type YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
+  import VideoPlayer from './VideoPlayer.svelte'
 
-  let { song, onSaved }: { song: SongDetail; onSaved: () => void } = $props()
+  let { song, player, onSaved }: { song: SongDetail; player: YouTubePlayer; onSaved: () => void } = $props()
 
   // the editor owns the text from here on (the parent reloads `song` after each render)
   let text = $state(untrack(() => song.tab))
@@ -17,6 +19,19 @@
   let area: HTMLTextAreaElement | undefined = $state()
   let backdrop: HTMLPreElement | undefined = $state()
   const dirty = $derived(text !== saved)
+  const timings = $derived(song.timings ?? [])
+  const current = $derived(barAt(timings, player.time))
+
+  // a click on a `bar N:` label plays the video from that bar
+  function clickBar() {
+    if (!area || area.selectionStart !== area.selectionEnd) return
+    const pos = area.selectionStart
+    const start = text.lastIndexOf('\n', pos - 1) + 1
+    const m = text.slice(start).match(/^bar\s+(\d+):/)
+    if (!m || pos - start > m[0].length) return
+    const t = barStart(timings, Number(m[1]))
+    if (t != null) player.seek(t)
+  }
 
   // re-render shortly after typing stops
   let timer: ReturnType<typeof setTimeout>
@@ -50,19 +65,23 @@
 
   // light syntax highlighting, drawn behind a transparent textarea
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
-  function highlight(src: string) {
+  function highlight(src: string, playing: number | null) {
     return (
       src
         .split('\n')
         .map((line) => {
           if (line.startsWith('==')) return `<span class="text-amber-300 font-semibold">${esc(line)}</span>`
-          const m = line.match(/^(bar\s+\d+:)(.*)$/)
+          const m = line.match(/^(bar\s+(\d+):)(.*)$/)
           if (!m) return esc(line)
-          const body = esc(m[2])
+          const label =
+            playing != null && Number(m[2]) === playing
+              ? `<span class="rounded-sm bg-amber-400 text-stone-950">${m[1]}</span>`
+              : `<span class="text-stone-600">${m[1]}</span>`
+          const body = esc(m[3])
             .replace(/(\|:|:\|x\d+)/g, '<span class="text-sky-300 font-semibold">$1</span>')
             .replace(/(@\S+)/g, '<span class="text-fuchsia-300">$1</span>')
             .replace(/(\(\d+\)\/\d)/g, '<span class="text-stone-500">$1</span>')
-          return `<span class="text-stone-600">${m[1]}</span>${body}`
+          return label + body
         })
         .join('\n') + '\n'
     )
@@ -91,15 +110,17 @@
         <code>(0/5 2/4)</code> played together ·
         <code class="text-stone-500">(7)/3</code> tied ·
         <code class="text-fuchsia-300">@Am</code> chord name ·
-        <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat
+        <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat ·
+        click a <code>bar 12:</code> label to play the video from there
       </div>
     {/if}
     <div class="relative flex-1 overflow-hidden font-mono text-[13px] leading-6">
-      <pre bind:this={backdrop} aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden px-4 py-3 whitespace-pre text-stone-200">{@html highlight(text)}</pre>
+      <pre bind:this={backdrop} aria-hidden="true" class="pointer-events-none absolute inset-0 overflow-hidden px-4 py-3 whitespace-pre text-stone-200">{@html highlight(text, current)}</pre>
       <textarea
         bind:this={area}
         bind:value={text}
         onscroll={syncScroll}
+        onclick={clickBar}
         spellcheck="false"
         class="absolute inset-0 size-full resize-none overflow-auto bg-transparent px-4 py-3 whitespace-pre text-transparent caret-amber-300 outline-none selection:bg-amber-400/30"
       ></textarea>
@@ -109,7 +130,10 @@
     {/if}
   </div>
 
-  <div class="h-[80vh] overflow-y-auto rounded-2xl pr-1 transition {status === 'rendering' ? 'opacity-60' : ''}">
-    <SheetPreview song={song.id} pages={preview} {version} compact />
+  <div class="flex h-[80vh] flex-col gap-4">
+    <div class="shrink-0"><VideoPlayer id={song.id} {player} /></div>
+    <div class="min-h-0 flex-1 overflow-y-auto rounded-2xl pr-1 transition {status === 'rendering' ? 'opacity-60' : ''}">
+      <SheetPreview song={song.id} pages={preview} {version} compact />
+    </div>
   </div>
 </div>
