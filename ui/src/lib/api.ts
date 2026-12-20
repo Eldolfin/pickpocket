@@ -72,6 +72,11 @@ export const api = {
       json<{ error: string | null; preview: string[]; tab: string }>,
     ),
   active: () => fetch('/api/jobs').then(json<{ job: string; song: string; url: string }[]>),
+  /** Unpack a backup zip (from `exportUrl`); songs already there are skipped unless `replace`. */
+  import: (zip: Blob, replace = false) =>
+    fetch(`/api/import?replace=${replace}`, { method: 'POST', headers: { 'content-type': 'application/zip' }, body: zip }).then(
+      json<{ imported: string[]; skipped: string[] }>,
+    ),
   remove: (id: string) => fetch(`/api/songs/${id}`, { method: 'DELETE' }).then(json<{}>),
   start: (url: string, force = false) =>
     fetch('/api/jobs', {
@@ -89,6 +94,9 @@ export const api = {
     return () => es.close()
   },
 }
+
+/** Backup zip of one song, or of the whole library (without the videos). */
+export const exportUrl = (song?: string) => (song ? `/api/songs/${song}/export` : '/api/export')
 
 export const file = (song: string, path: string, bust?: number) =>
   `/files/${song}/${path}${bust ? `?v=${bust}` : ''}`
