@@ -131,3 +131,49 @@ export function previousSection(player: YouTubePlayer, starts: number[]): boolea
   if (t !== undefined) player.seek(t)
   return t !== undefined
 }
+
+/**
+ * The name of each section of `barSections` (its `== Name` heading, else "Section N" or,
+ * without headings, "Line N").
+ */
+export function sectionNames(text: string): string[] {
+  const lines = text.split('\n')
+  const headings = lines.some((l) => /^==/.test(l))
+  const names: string[] = []
+  let section = 0
+  let fresh = true
+  let heading: string | null = null
+  for (const line of lines) {
+    const h = line.match(/^==\s*(.*)$/)
+    if (/^bar\s+\d+:/.test(line)) {
+      if (fresh) names[section] = heading || `${headings ? 'Section' : 'Line'} ${section + 1}`
+      heading = null
+      fresh = false
+    } else if ((headings ? h : !line.trim()) && !fresh) {
+      section++
+      fresh = true
+    }
+    if (h) heading = h[1].trim()
+  }
+  return names
+}
+
+/** Each playing of a section in the video: its name, first bar, start, and which playing it is (1, 2…). */
+export function sectionPlayings(text: string, timings: BarTiming[]) {
+  const sections = barSections(text)
+  const names = sectionNames(text)
+  const seen = new Map<number, number>()
+  const out: { name: string; bar: number; start: number; time: number }[] = []
+  let prev: number | undefined
+  for (const t of timings) {
+    const s = sections.get(t.bar)
+    if (s === undefined) continue
+    if (s !== prev) {
+      const n = (seen.get(s) ?? 0) + 1
+      seen.set(s, n)
+      out.push({ name: names[s] ?? `Section ${s + 1}`, bar: t.bar, start: t.start, time: n })
+    }
+    prev = s
+  }
+  return out
+}
