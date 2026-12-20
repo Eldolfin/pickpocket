@@ -324,6 +324,7 @@ async fn bar_timings() {
             start: 0.5,
             end: 2.25,
             page: 0,
+            notes: vec![0.6, 1.4],
         }],
     };
     let song = std::env::temp_dir()
@@ -337,7 +338,7 @@ async fn bar_timings() {
     let detail = c.json("GET", &uri, None).await;
     assert_eq!(
         detail["timings"],
-        json!([{"bar": 1, "start": 0.5, "end": 2.25, "page": 0}])
+        json!([{"bar": 1, "start": 0.5, "end": 2.25, "page": 0, "notes": [0.6, 1.4]}])
     );
 }
 

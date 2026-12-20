@@ -79,8 +79,9 @@ export const TUNINGS = [
   { key: 'dadgad', label: 'DADGAD (D A D G A D)' },
 ]
 
-/** One playing of a bar in the video (seconds). */
-export type BarTiming = { bar: number; start: number; end: number; page: number }
+/** One playing of a bar in the video (seconds). `notes`: when each slot (note or chord)
+ * of the bar starts, refined on the audio when possible (missing for older songs). */
+export type BarTiming = { bar: number; start: number; end: number; page: number; notes?: number[] }
 
 export type SongDetail = Song & {
   page_list: Page[]

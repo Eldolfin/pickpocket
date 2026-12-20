@@ -23,7 +23,7 @@
   import { api, file, type NoteConfidence, type SongDetail } from './api'
   import Fretboard from './Fretboard.svelte'
   import { player as synth } from './playback.svelte'
-  import { barAt, barStart, type YouTubePlayer } from './player.svelte'
+  import { barAt, barStart, slotAt, timingAt, type YouTubePlayer } from './player.svelte'
   import ReviewPanel from './ReviewPanel.svelte'
   import SheetPreview from './SheetPreview.svelte'
   import { go } from './state.svelte'
@@ -333,7 +333,8 @@
     if (first != null) view.focus()
   }
 
-  // tab playback (synth): the line and the slot being played are outlined
+  // tab playback (synth), or the video when it's what plays: the line and the slot being
+  // played are outlined
   type SynthCursor = { line: number; start: number; end: number } | null
   const setSynth = StateEffect.define<SynthCursor>()
   const synthLine = Decoration.line({ class: 'cm-synth-line' })
@@ -354,10 +355,25 @@
     },
     provide: (f) => EditorView.decorations.from(f),
   })
+  /** The slot the video plays at `t`, by its note timings, in the text loaded in the synth. */
+  function videoCursor(t: number): SynthCursor {
+    const hit = timingAt(timings, t)
+    const bar = hit && synth.score.bars.find((b) => b.number === hit.bar)
+    if (!hit || !bar) return null
+    const slot = bar.slots[slotAt(hit, bar.slots.length, t)]
+    return { line: bar.line, start: slot.start, end: slot.end }
+  }
+  let lastCursor: SynthCursor = null
   const synthCursor = $derived.by((): SynthCursor => {
-    const slot = synth.current
-    const bar = slot ? synth.score.bars[slot.bar] : null
-    return slot && bar ? { line: bar.line, start: slot.start, end: slot.end } : null
+    let c: SynthCursor = null
+    if (synth.playing || (!player.playing && synth.current)) {
+      const slot = synth.current
+      const bar = slot ? synth.score.bars[slot.bar] : null
+      c = slot && bar ? { line: bar.line, start: slot.start, end: slot.end } : null
+    } else if (player.playing) c = videoCursor(player.time)
+    // the same cursor: no new decorations (the video's time changes ~10 times a second)
+    if (c && lastCursor && c.line === lastCursor.line && c.start === lastCursor.start && c.end === lastCursor.end) return lastCursor
+    return (lastCursor = c)
   })
 
   // CodeMirror, created once; it reports edits back into `text`

@@ -1,12 +1,12 @@
 <script lang="ts">
   // A guitar neck showing the notes being played, following the synth (playback.svelte.ts)
-  // or the video (bar timings, the slot interpolated inside the bar). Uses the score loaded
-  // in the synth by the TabPlayer next to it. The neck is static SVG: only six dots (one per
-  // string) move, by CSS transform, and only when the slot under the cursor changes.
+  // or the video (bar timings and their note times, see player.svelte.ts). Uses the score
+  // loaded in the synth by the TabPlayer next to it. The neck is static SVG: only six dots
+  // (one per string) move, by CSS transform, and only when the slot under the cursor changes.
   import { untrack } from 'svelte'
   import { TUNINGS, type BarTiming } from './api'
   import { player as synth } from './playback.svelte'
-  import type { YouTubePlayer } from './player.svelte'
+  import { slotAt, timingAt, type YouTubePlayer } from './player.svelte'
   import type { Bar, Slot } from './tab'
 
   let {
@@ -23,25 +23,39 @@
     return m
   })
 
-  /** The slot played at `t` in the video: its bar's timing, then evenly spread slots. */
+  /** The slot played at `t` in the video: its bar playing, then the note times (or evenly spread slots). */
   function videoSlot(t: number): Slot | null {
-    let hit: BarTiming | null = null
-    for (const b of timings) {
-      if (b.start > t) break
-      if (t < b.end) hit = b
-    }
+    const hit = timingAt(timings, t)
     const bar = hit && byNumber.get(hit.bar)
     if (!hit || !bar) return null
-    const f = (t - hit.start) / Math.max(1e-3, hit.end - hit.start)
-    return bar.slots[Math.min(bar.slots.length - 1, Math.max(0, Math.floor(f * bar.slots.length)))]
+    return bar.slots[slotAt(hit, bar.slots.length, t)]
   }
 
   // the synth while it plays, else the video while it plays, else whichever has a cursor
   const source = $derived<'synth' | 'video' | null>(
     synth.playing ? 'synth' : video.playing ? 'video' : synth.current ? 'synth' : timings.length && video.time > 0 ? 'video' : null,
   )
-  // (recomputed with the video's time, ~10/s, but only a new slot reaches the dots)
-  const slot = $derived(source === 'synth' ? synth.current : source === 'video' ? videoSlot(video.time) : null)
+  // the video's slot: checked every animation frame while it plays (notes can be shorter
+  // than the player's ~10/s time updates), but only a new slot reaches the dots
+  let atVideo = $state.raw<Slot | null>(null)
+  $effect(() => {
+    if (source !== 'video') return
+    void timings
+    void byNumber // (re-run when the score or the timings change)
+    if (!video.playing) {
+      atVideo = videoSlot(video.time)
+      return
+    }
+    let raf = 0
+    const tick = () => {
+      const s = videoSlot(video.now())
+      if (s !== atVideo) atVideo = s
+      raf = requestAnimationFrame(tick)
+    }
+    untrack(tick)
+    return () => cancelAnimationFrame(raf)
+  })
+  const slot = $derived(source === 'synth' ? synth.current : source === 'video' ? atVideo : null)
 
   // ------------------------------------------------------------ geometry (SVG units)
   const capoAt = $derived(Math.max(0, Math.min(24, Math.round(capo) || 0)))
