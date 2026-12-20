@@ -388,3 +388,74 @@ async fn existing_song_is_not_redone_and_ui_is_served() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(c.json("GET", "/api/songs", None).await, json!([]));
 }
+
+impl Client {
+    async fn send_bytes(&self, uri: &str, body: Vec<u8>) -> (StatusCode, Value) {
+        let req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::CONTENT_TYPE, "application/zip")
+            .body(Body::from(body))
+            .unwrap();
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+}
+
+#[tokio::test]
+async fn export_and_import() {
+    let c = client("backup");
+    let song = c._tmp.0.join(CASE);
+    std::fs::write(song.join("video.mp4"), b"not really a video").unwrap();
+    let tab = c.json("GET", &format!("/api/songs/{CASE}"), None).await["tab"].clone();
+
+    let (status, one, headers) = c
+        .send("GET", &format!("/api/songs/{CASE}/export"), None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "application/zip");
+    assert!(one.starts_with(b"PK"));
+    let (status, all, _) = c.send("GET", "/api/export", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(all.starts_with(b"PK"));
+    // the video is left out
+    let has = |zip: &[u8], name: &[u8]| zip.windows(name.len()).any(|w| w == name);
+    let video = format!("{CASE}/video.mp4");
+    let meta = format!("{CASE}/meta.json");
+    for zip in [&one, &all] {
+        assert!(has(zip, meta.as_bytes()));
+        assert!(!has(zip, video.as_bytes()));
+    }
+
+    // already there: skipped unless replacing
+    let (status, res) = c.send_bytes("/api/import", one.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res, json!({"imported": [], "skipped": [CASE]}));
+    let (status, res) = c.send_bytes("/api/import?replace=true", one).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res, json!({"imported": [CASE], "skipped": []}));
+
+    // gone, then back from the library archive
+    c.json("DELETE", &format!("/api/songs/{CASE}"), None).await;
+    assert_eq!(c.json("GET", "/api/songs", None).await, json!([]));
+    let (status, res) = c.send_bytes("/api/import", all).await;
+    assert_eq!(status, StatusCode::OK, "{res}");
+    assert_eq!(res, json!({"imported": [CASE], "skipped": []}));
+    let detail = c.json("GET", &format!("/api/songs/{CASE}"), None).await;
+    assert_eq!(detail["tab"], tab);
+    assert_eq!(detail["title"], "The Winner Takes It All");
+    assert_eq!(detail["has_pdf"], true);
+    assert!(!song.join("video.mp4").exists());
+    // no staging folder left behind
+    let names: Vec<_> = std::fs::read_dir(&c._tmp.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [CASE]);
+
+    let (status, res) = c.send_bytes("/api/import", b"not a zip".to_vec()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(res["detail"].as_str().unwrap().contains("zip"), "{res}");
+}

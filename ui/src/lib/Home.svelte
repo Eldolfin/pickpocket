@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { ArrowRight, Clock, FileMusic, Layers, Loader2, Search, Star, TriangleAlert, X } from 'lucide-svelte'
+  import { Archive, ArrowRight, Clock, FileMusic, Layers, Loader2, Search, Star, TriangleAlert, Upload, X } from 'lucide-svelte'
   import { onMount } from 'svelte'
-  import { fmtTime, type Song } from './api'
+  import { api, exportUrl, fmtTime, type Song } from './api'
   import JobProgress from './JobProgress.svelte'
   import TabSample from './TabSample.svelte'
   import { allTags, go, job, library, refreshLibrary, resumeJob, setLibrary, startJob } from './state.svelte'
@@ -77,6 +77,36 @@
     await setLibrary(s.id, { favorite: !s.favorite, tags: s.tags ?? [] })
   }
 
+  let importInput: HTMLInputElement
+  let importing = $state(false)
+  let importNote = $state<{ ok: boolean; text: string } | null>(null)
+
+  async function importZip(e: Event) {
+    const input = e.currentTarget as HTMLInputElement
+    const zip = input.files?.[0]
+    input.value = ''
+    if (!zip) return
+    importing = true
+    importNote = null
+    try {
+      let res = await api.import(zip)
+      if (res.skipped.length && confirm(`Already in your library: ${res.skipped.join(', ')}. Replace with the imported version?`)) {
+        const again = await api.import(zip, true)
+        res = { imported: [...res.imported, ...again.imported], skipped: again.skipped }
+      }
+      const n = res.imported.length
+      importNote = {
+        ok: true,
+        text: `Imported ${n} song${n === 1 ? '' : 's'}` + (res.skipped.length ? `, skipped ${res.skipped.length}` : ''),
+      }
+      await refreshLibrary()
+    } catch (err) {
+      importNote = { ok: false, text: (err as Error).message }
+    } finally {
+      importing = false
+    }
+  }
+
   const examples = [
     { title: 'The Winner Takes It All', url: 'https://www.youtube.com/watch?v=K643ZIiG-18' },
     { title: 'Nothing Else Matters', url: 'https://www.youtube.com/watch?v=TFFwfZXMnS0' },
@@ -131,11 +161,21 @@
 {/if}
 
 <section class="mt-16">
-  <div class="mb-4 flex items-baseline justify-between">
+  <div class="mb-4 flex flex-wrap items-baseline justify-between gap-3">
     <h2 class="text-lg font-medium">Your tabs</h2>
-    <span class="font-mono text-xs text-fg-3 tabular-nums">
-      {#if filtering}{shown.length} of {/if}{library.songs.length} songs
-    </span>
+    <div class="flex items-center gap-2">
+      {#if importNote}
+        <span class="text-xs {importNote.ok ? 'text-fg-2' : 'text-negative'}" role="status">{importNote.text}</span>
+      {/if}
+      <span class="mr-2 font-mono text-xs text-fg-3 tabular-nums">{#if filtering}{shown.length} of {/if}{library.songs.length} songs</span>
+      <input bind:this={importInput} type="file" accept=".zip,application/zip" class="hidden" onchange={importZip} />
+      <button class="btn-ghost h-8 px-3 text-xs" onclick={() => importInput.click()} disabled={importing} title="Add songs from a backup zip">
+        {#if importing}<Loader2 size={14} class="animate-spin text-fg-2" />{:else}<Upload size={14} class="text-fg-2" />{/if} Import
+      </button>
+      {#if library.songs.length}
+        <a class="btn-ghost h-8 px-3 text-xs" href={exportUrl()} title="Back up the whole library (zip, without the videos)"><Archive size={14} class="text-fg-2" /> Export all</a>
+      {/if}
+    </div>
   </div>
   {#if library.songs.length > 0}
     <div class="mb-4 flex flex-col gap-3">

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, CircleHelp, Loader2, TriangleAlert } from 'lucide-svelte'
+  import { Check, ChevronLeft, ChevronRight, CircleHelp, Eye, Image, Loader2, TriangleAlert, X } from 'lucide-svelte'
   import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
   import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
   import { bracketMatching, foldGutter, foldKeymap } from '@codemirror/language'
@@ -18,13 +18,19 @@
     lineNumbers,
   } from '@codemirror/view'
   import { onMount, untrack } from 'svelte'
-  import { api, type SongDetail } from './api'
+  import { api, file, type SongDetail } from './api'
   import { barAt, barStart, type YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
+  import { go } from './state.svelte'
   import { chordCompletions, lintTab, tabFolding, tabHighlight, tabLanguage } from './tablang'
   import VideoPlayer from './VideoPlayer.svelte'
 
-  let { song, player, onSaved }: { song: SongDetail; player: YouTubePlayer; onSaved: () => void } = $props()
+  let {
+    song,
+    page = null,
+    player,
+    onSaved,
+  }: { song: SongDetail; page?: number | null; player: YouTubePlayer; onSaved: () => void } = $props()
 
   // the editor owns the text from here on (the parent reloads `song` after each render)
   let text = $state(untrack(() => song.tab))
@@ -105,12 +111,65 @@
     },
   })
 
+  // a page strip pinned above the text (opened from the Pages view), its bars highlighted
+  const pos = $derived(page == null ? -1 : song.page_list.findIndex((p) => p.index === page))
+  const pinned = $derived(pos >= 0 ? song.page_list[pos] : null)
+  let showRead = $state(true)
+  const openPage = (index: number | null) => go(`#/song/${song.id}/edit${index == null ? '' : `/${index}`}`)
+  const setPinned = StateEffect.define<number[]>()
+  const pinnedLine = Decoration.line({ class: 'cm-pinned-bar' })
+  function pinnedDecorations(doc: Text, bars: Set<number>): DecorationSet {
+    const b = new RangeSetBuilder<Decoration>()
+    if (bars.size)
+      for (let i = 1; i <= doc.lines; i++) {
+        const line = doc.line(i)
+        const m = line.text.match(BAR_LABEL)
+        if (m && bars.has(Number(m[1]))) b.add(line.from, line.from, pinnedLine)
+      }
+    return b.finish()
+  }
+  const pinnedField = StateField.define<{ bars: Set<number>; deco: DecorationSet }>({
+    create: () => ({ bars: new Set(), deco: Decoration.none }),
+    update(value, tr) {
+      let bars = value.bars
+      for (const e of tr.effects) if (e.is(setPinned)) bars = new Set(e.value)
+      if (bars === value.bars && !tr.docChanged) return value
+      return { bars, deco: pinnedDecorations(tr.state.doc, bars) }
+    },
+    provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
+  })
+  // highlight the page's bars and put the caret on the first one (only when the page changes)
+  function showPinned() {
+    if (!view) return
+    const bars = pinned?.bars ?? []
+    const want = new Set(bars)
+    const doc = view.state.doc
+    let first: number | null = null
+    for (let i = 1; i <= doc.lines && first == null; i++) {
+      const line = doc.line(i)
+      const m = line.text.match(BAR_LABEL)
+      if (m && want.has(Number(m[1]))) first = line.from
+    }
+    view.dispatch({
+      effects: [setPinned.of(bars), ...(first != null ? [EditorView.scrollIntoView(first, { y: 'start', yMargin: 48 })] : [])],
+      ...(first != null ? { selection: { anchor: first } } : {}),
+    })
+    if (first != null) view.focus()
+  }
+
   // CodeMirror, created once; it reports edits back into `text`
   let host: HTMLDivElement | undefined = $state()
   let view: EditorView | undefined
   $effect(() => {
     const bar = current
     view?.dispatch({ effects: setPlaying.of(bar) })
+  })
+  let shownPage: number | null | undefined
+  $effect(() => {
+    // after the first run (done in onMount), re-run when navigating between pinned pages
+    const p = page
+    if (view && shownPage !== undefined && p !== shownPage) untrack(showPinned)
+    shownPage = p
   })
   onMount(() => {
     view = new EditorView({
@@ -138,6 +197,7 @@
           EditorView.contentAttributes.of({ spellcheck: 'false', 'aria-label': 'tab.txt' }),
           theme,
           playing,
+          pinnedField,
           seekOnLabel,
           EditorView.updateListener.of((u) => {
             if (u.docChanged) text = u.state.doc.toString()
@@ -146,6 +206,7 @@
       }),
     })
     view.dispatch({ effects: setPlaying.of(untrack(() => current)) })
+    untrack(showPinned)
     return () => {
       view?.destroy()
       view = undefined
@@ -163,6 +224,7 @@
         { backgroundColor: 'rgb(242 181 68 / 0.3)' },
       '.cm-activeLine': { backgroundColor: 'rgb(239 233 222 / 0.03)' },
       '.cm-line.cm-playing-bar': { backgroundColor: 'rgb(242 181 68 / 0.12)', boxShadow: 'inset 2px 0 0 #f2b544' },
+      '.cm-line.cm-pinned-bar': { backgroundColor: 'rgb(239 233 222 / 0.06)' },
       '.cm-selectionMatch': { backgroundColor: 'rgb(239 233 222 / 0.08)' },
       '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgb(125 211 252 / 0.2)', color: 'inherit' },
       '.cm-gutters': { backgroundColor: 'transparent', color: '#6f6a62', border: 'none' },
@@ -210,6 +272,26 @@
         <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat ·
         click a <code>bar 12:</code> label to play the video from there ·
         type <code class="text-rose-300">@</code> to complete chord names · fold sections in the gutter (<kbd class="kbd">⌘⌥[</kbd> / <kbd class="kbd">⌘⌥]</kbd>)
+      </div>
+    {/if}
+    {#if pinned}
+      <div class="border-b border-fg/8">
+        <div class="flex h-10 items-center gap-3 px-4 text-xs text-fg-3">
+          <span class="text-fg-2">Page {pinned.index + 1}</span>
+          {#if pinned.bars?.length}
+            <span class="font-mono tabular-nums">bars {pinned.bars[0]}–{pinned.bars[pinned.bars.length - 1]}</span>
+          {:else}
+            <span>Bar numbers unknown, re-run the video to jump to them</span>
+          {/if}
+          <div class="ml-auto flex items-center gap-1">
+            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40 {showRead ? 'bg-raised text-fg' : ''}" aria-pressed={showRead} onclick={() => (showRead = true)} title="What was read" aria-label="What was read"><Eye size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40 {!showRead ? 'bg-raised text-fg' : ''}" aria-pressed={!showRead} onclick={() => (showRead = false)} title="Video frame" aria-label="Video frame"><Image size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" disabled={pos <= 0} onclick={() => openPage(song.page_list[pos - 1].index)} title="Previous page" aria-label="Previous page"><ChevronLeft size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" disabled={pos >= song.page_list.length - 1} onclick={() => openPage(song.page_list[pos + 1].index)} title="Next page" aria-label="Next page"><ChevronRight size={16} /></button>
+            <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:pointer-events-none disabled:opacity-40" onclick={() => openPage(null)} title="Unpin the page" aria-label="Unpin the page"><X size={16} /></button>
+          </div>
+        </div>
+        <img src={file(song.id, showRead ? pinned.ocr : pinned.image)} alt={`page ${pinned.index + 1}`} class="max-h-[30vh] w-full bg-white object-contain" />
       </div>
     {/if}
     <div bind:this={host} class="min-h-0 flex-1 overflow-hidden bg-ink"></div>
