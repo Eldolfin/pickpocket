@@ -183,7 +183,31 @@ fn ocr_text(case: &Case) -> Result<String, Failed> {
         let labels: Vec<String> = data
             .strip_labels
             .unwrap_or_else(|| data.pages.into_iter().map(|p| p.2).collect());
-        Ok(bars::format_tab(&merged, &tabs, &labels).to_string())
+        let tab = bars::format_tab(&merged, &tabs, &labels);
+        // the per-note confidences line up with the notes of the tab text
+        let confidence = bars::note_confidences(&merged, &tab);
+        let mut want = vec![];
+        for bar in tab.blocks.iter().flat_map(|b| &b.bars) {
+            for (e, ev) in bar.events.iter().enumerate() {
+                for (k, n) in ev.notes.iter().enumerate() {
+                    want.push((bar.number, e, k, n.fret, n.string));
+                }
+            }
+        }
+        let got: Vec<_> = confidence
+            .notes
+            .iter()
+            .map(|n| (n.bar, n.event, n.note, n.fret, n.string))
+            .collect();
+        if got != want
+            || confidence
+                .notes
+                .iter()
+                .any(|n| !(0.0..=1.0).contains(&n.confidence))
+        {
+            return Err("confidence.json doesn't match the tab".to_string());
+        }
+        Ok(tab.to_string())
     })
     .clone()
     .map_err(Failed::from)

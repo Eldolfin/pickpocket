@@ -117,6 +117,7 @@ async fn library_and_song() {
     let id = song["id"].as_str().unwrap();
     let detail = c.json("GET", &format!("/api/songs/{id}"), None).await;
     assert!(detail["tab"].as_str().unwrap().starts_with("== Intro"));
+    assert!(detail["confidence"].is_null()); // no confidence.json: not OCR'd here
     let preview = detail["preview"].as_array().unwrap();
     assert!(!preview.is_empty());
     let (status, _, headers) = c

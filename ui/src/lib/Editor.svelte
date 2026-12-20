@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, ChevronLeft, ChevronRight, CircleHelp, Eye, Image, Loader2, TriangleAlert, X } from 'lucide-svelte'
+  import { Check, ChevronLeft, ChevronRight, CircleHelp, Eye, Image, Loader2, ScanSearch, TriangleAlert, X } from 'lucide-svelte'
   import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
   import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
   import { bracketMatching, foldGutter, foldKeymap } from '@codemirror/language'
@@ -18,7 +18,7 @@
     lineNumbers,
   } from '@codemirror/view'
   import { onMount, untrack } from 'svelte'
-  import { api, file, type SongDetail } from './api'
+  import { api, file, type NoteConfidence, type SongDetail } from './api'
   import { player as synth } from './playback.svelte'
   import { barAt, barStart, type YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
@@ -113,6 +113,118 @@
     },
   })
 
+  // notes the OCR was unsure about (and not edited since): wavy underline
+  const uncertain = $derived.by(() => {
+    const c = song.confidence
+    const m = new Map<string, NoteConfidence>()
+    for (const n of c?.notes ?? []) if (n.confidence < c!.threshold) m.set(`${n.bar}:${n.event}:${n.note}`, n)
+    return m
+  })
+  let uncertainNow = untrack(() => uncertain) // read by the CodeMirror field
+
+  // bar content tokens, like `Tokens` in crates/vtt-core/src/tabtext.rs
+  const isTiedNote = (s: string) => {
+    const word = s.split(' ')[0]
+    const i = word.indexOf(')')
+    return i >= 0 && word.slice(i + 1).startsWith('/') && /^\d*$/.test(word.slice(1, i))
+  }
+  function tokens(body: string) {
+    const out: { start: number; text: string }[] = []
+    let i = 0
+    while (i < body.length) {
+      if (body[i] === ' ') {
+        i++
+        continue
+      }
+      let end: number
+      if (body[i] === '(' && !isTiedNote(body.slice(i))) {
+        let depth = 0
+        end = body.length
+        for (let j = i; j < body.length; j++) {
+          if (body[j] === '(') depth++
+          else if (body[j] === ')' && --depth === 0) {
+            end = j + 1
+            break
+          }
+        }
+      } else {
+        end = body.indexOf(' ', i)
+        if (end < 0) end = body.length
+      }
+      out.push({ start: i, text: body.slice(i, end) })
+      i = end
+    }
+    return out
+  }
+
+  type Mark = { from: number; to: number; confidence: number }
+  /** Uncertain notes of the text (document order) whose fret/string are still the ones read. */
+  function findMarks(doc: string, map: Map<string, NoteConfidence>): Mark[] {
+    const marks: Mark[] = []
+    if (!map.size) return marks
+    let offset = 0
+    for (const line of doc.split('\n')) {
+      const lineStart = offset
+      offset += line.length + 1
+      const m = line.match(/^(bar\s+(\d+):)(.*)$/)
+      if (!m) continue
+      const bar = Number(m[2])
+      const bodyStart = lineStart + m[1].length
+      const note = (text: string, start: number, ev: number, k: number) => {
+        const nm = text.match(/^\(?(\d+)\)?\/(\d+)$/)
+        const c = map.get(`${bar}:${ev}:${k}`)
+        if (nm && c && c.fret === Number(nm[1]) && c.string === Number(nm[2]))
+          marks.push({ from: bodyStart + start, to: bodyStart + start + text.length, confidence: c.confidence })
+      }
+      let ev = 0
+      for (const t of tokens(m[3])) {
+        if (t.text === '|:' || t.text.startsWith(':|') || t.text.startsWith('@')) continue
+        if (t.text.startsWith('(') && t.text.endsWith(')') && t.text.includes(' ')) {
+          let p = t.start + 1
+          t.text
+            .slice(1, -1)
+            .split(' ')
+            .forEach((n, k) => {
+              note(n, p, ev, k)
+              p += n.length + 1
+            })
+        } else note(t.text, t.start, ev, 0)
+        ev++
+      }
+    }
+    return marks
+  }
+  const refreshUncertain = StateEffect.define<null>()
+  function uncertainDecorations(doc: Text): DecorationSet {
+    const b = new RangeSetBuilder<Decoration>()
+    for (const m of findMarks(doc.toString(), uncertainNow))
+      b.add(
+        m.from,
+        m.to,
+        Decoration.mark({ class: 'cm-uncertain', attributes: { title: `OCR confidence ${Math.round(m.confidence * 100)}%: check this note` } }),
+      )
+    return b.finish()
+  }
+  const uncertainField = StateField.define<DecorationSet>({
+    create: (state) => uncertainDecorations(state.doc),
+    update(deco, tr) {
+      if (tr.docChanged || tr.effects.some((e) => e.is(refreshUncertain))) return uncertainDecorations(tr.state.doc)
+      return deco
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+  const toCheck = $derived(findMarks(text, uncertain).sort((a, b) => a.confidence - b.confidence || a.from - b.from))
+
+  // select the uncertain notes one by one, least confident first
+  let checkIndex = 0
+  function nextToCheck() {
+    if (!view || !toCheck.length) return
+    const m = toCheck[checkIndex % toCheck.length]
+    checkIndex = (checkIndex + 1) % toCheck.length
+    view.dispatch({ selection: { anchor: m.from, head: m.to }, scrollIntoView: true })
+    view.focus()
+  }
+
   // a page strip pinned above the text (opened from the Pages view), its bars highlighted
   const pos = $derived(page == null ? -1 : song.page_list.findIndex((p) => p.index === page))
   const pinned = $derived(pos >= 0 ? song.page_list[pos] : null)
@@ -194,6 +306,10 @@
     view?.dispatch({ effects: setPlaying.of(bar) })
   })
   $effect(() => {
+    uncertainNow = uncertain
+    untrack(() => view?.dispatch({ effects: refreshUncertain.of(null) }))
+  })
+  $effect(() => {
     const c = synthCursor
     const follow = synth.playing
     if (!view) return
@@ -235,6 +351,7 @@
           EditorView.contentAttributes.of({ spellcheck: 'false', 'aria-label': 'tab.txt' }),
           theme,
           playing,
+          uncertainField,
           pinnedField,
           seekOnLabel,
           synthField,
@@ -263,6 +380,7 @@
         { backgroundColor: 'rgb(242 181 68 / 0.3)' },
       '.cm-activeLine': { backgroundColor: 'rgb(239 233 222 / 0.03)' },
       '.cm-line.cm-playing-bar': { backgroundColor: 'rgb(242 181 68 / 0.12)', boxShadow: 'inset 2px 0 0 #f2b544' },
+      '.cm-uncertain': { textDecoration: 'underline wavy #f2b544', textUnderlineOffset: '4px' },
       '.cm-line.cm-pinned-bar': { backgroundColor: 'rgb(239 233 222 / 0.06)' },
       '.cm-line.cm-synth-line': { backgroundColor: 'rgb(242 181 68 / 0.06)' },
       '.cm-synth-note': { backgroundColor: 'rgb(242 181 68 / 0.25)', outline: '1px solid rgb(242 181 68 / 0.6)', borderRadius: '2px', color: '#efe9de' },
@@ -302,6 +420,16 @@
       {:else if status === 'ok'}<span class="inline-flex items-center gap-1.5"><Check size={12} class="text-positive" /> Rendered</span>
       {:else if status === 'error'}<span class="inline-flex items-center gap-1.5 text-negative"><TriangleAlert size={12} /> Error</span>{/if}
       <span class="ml-auto hidden items-center gap-1.5 sm:inline-flex"><kbd class="kbd">⌘S</kbd> render now</span>
+      {#if toCheck.length}
+        <button
+          class="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-accent transition-colors duration-150 ease-out hover:bg-raised hover:text-accent-hover"
+          onclick={nextToCheck}
+          title="Notes the OCR was unsure about (wavy underline): click to select them, least sure first"
+        >
+          <ScanSearch size={14} />
+          {toCheck.length} to check
+        </button>
+      {/if}
       <button class="grid size-7 place-items-center rounded-md transition-colors duration-150 ease-out hover:bg-raised hover:text-fg {help ? 'text-fg' : ''}" onclick={() => (help = !help)} aria-label="Syntax help" aria-expanded={help}><CircleHelp size={16} /></button>
     </div>
     {#if help}
@@ -313,6 +441,7 @@
         <code class="text-fg-3">(7)/3</code> tied ·
         <code class="text-rose-300">@Am</code> chord name ·
         <code class="text-sky-300">|:</code> … <code class="text-sky-300">:|x2</code> repeat ·
+        <code class="underline decoration-accent decoration-wavy underline-offset-4">7/3</code> uncertain read, check it against the video ·
         click a <code>bar 12:</code> label to play the video from there ·
         type <code class="text-rose-300">@</code> to complete chord names · fold sections in the gutter (<kbd class="kbd">⌘⌥[</kbd> / <kbd class="kbd">⌘⌥]</kbd>)
       </div>

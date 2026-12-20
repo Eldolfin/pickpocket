@@ -38,6 +38,10 @@ export type Page = {
   bars?: number[] // bar numbers shown on this page (missing for songs processed before)
 }
 
+/** OCR confidence of one note of tab.txt: bar number, event and note indices (0-based). */
+export type NoteConfidence = { bar: number; event: number; note: number; fret: number; string: number; confidence: number }
+export type Confidence = { threshold: number; notes: NoteConfidence[] }
+
 /** Sheet header fields, editable with the title/artist form. */
 export type SongMeta = {
   title: string
@@ -63,7 +67,14 @@ export const TUNINGS = [
 /** One playing of a bar in the video (seconds). */
 export type BarTiming = { bar: number; start: number; end: number; page: number }
 
-export type SongDetail = Song & { page_list: Page[]; tab: string; typst: string; preview: string[]; timings: BarTiming[] }
+export type SongDetail = Song & {
+  page_list: Page[]
+  tab: string
+  typst: string
+  preview: string[]
+  timings: BarTiming[]
+  confidence: Confidence | null
+}
 
 export type VersionKind = 'ocr' | 'edit' | 'restore' | 'backup'
 export type Version = { id: string; time: number; kind: VersionKind; bars: number; current: boolean }
