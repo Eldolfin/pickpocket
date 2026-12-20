@@ -1,82 +1,127 @@
 # video-to-tab
 
-YouTube guitar tutorial with an on-screen tab → printable tab (Typst + PDF, using the
-[`fretwork`](https://typst.app/universe/package/fretwork) package).
+Turns a YouTube guitar tutorial that shows tab on screen into a printable tab (PDF,
+engraved with Typst and [`fretwork`](https://typst.app/universe/package/fretwork)),
+and gives you a web UI to fix it and practise with it. Runs locally.
 
-    cargo build --release      # binary: target/release/video-to-tab
+<a href="docs/demo/demo.mp4"><picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/demo/demo-light.webp">
+  <img src="docs/demo/demo.webp" alt="Paste a YouTube link, watch the tab pages being found, then the engraved sheet, the editor with live preview, synth playback with the fretboard, and the teleprompter" width="100%">
+</picture></a>
 
-Requirements: a Rust toolchain (1.92+), `ffmpeg`/`ffprobe` on the PATH, libtesseract
-with its English data (found with pkg-config at build time: `brew install tesseract
-pkg-config` / `apt install libtesseract-dev tesseract-ocr pkg-config`). Typst is
-compiled in-process with a vendored `fretwork` (no typst install, works offline).
+([MP4](docs/demo/demo.mp4), [light theme](docs/demo/demo-light.mp4); recorded by
+[`scripts/demo`](scripts/demo/README.md), one command to redo it when the UI changes.)
+
+## What it does
+
+- **Link → tab.** Finds the tab strip in the video, splits it into pages, reads the
+  digits, chords, bar numbers, sections and repeats, and writes `tab.txt`, `song.typ`
+  and `song.pdf`. Several links or a playlist can be queued.
+- **Live progress.** Pages show up as they are found, with a time estimate per stage
+  and a hint when something fails (no tab in the video, outdated yt-dlp, missing
+  ffmpeg...).
+- **Editor.** The tab as text with a live preview of the sheet. Notes the OCR wasn't
+  sure about are underlined; review mode (<kbd>⌥N</kbd>) steps through them with the
+  strip crop they were read from. Corrections are learnt and help on later runs.
+  Every version is kept (History tab, with diffs and restore).
+- **Check against the video.** Detected pages next to the YouTube player. Bars and
+  notes are synced with the video: click a bar to play from there, the bar and note
+  being played are highlighted.
+- **Practice.** Loop bars (<kbd>L</kbd>) at 0.5× or 0.75× (<kbd>-</kbd>/<kbd>+</kbd>),
+  jump between sections (<kbd>←</kbd>/<kbd>→</kbd>, works with Bluetooth page
+  turners), play the tab on a synth (<kbd>⇧Space</kbd>, or the bar under the cursor
+  with <kbd>⌘↵</kbd>), a fretboard showing where the notes are (tuning and capo
+  included).
+- **Teleprompter** (<kbd>T</kbd>). The tab fullscreen in large type for a music stand,
+  following the video or the synth note by note.
+- **Slides, hammer-ons and pull-offs** in the tab text, the sheet, the synth and the
+  fretboard (typed by hand for now, the OCR doesn't read them).
+- **Library.** Search, sort, favorites and tags; export/import songs as a zip.
+- Keyboard shortcuts everywhere (<kbd>?</kbd> lists them), a command palette
+  (<kbd>⌘K</kbd>), light and dark themes, a System page that checks dependencies.
+- **CLI** for the same pipeline, and a Docker image.
+
+Everything runs on your machine: the only network access is YouTube. Typst is
+compiled in, no install needed.
+
+## Quick start
+
+With Docker (ffmpeg, tesseract, yt-dlp included, see [`docs/docker.md`](docs/docker.md)):
+
+    docker run -p 8737:8737 -v ./work:/work ghcr.io/eldolfin/video-to-tab
+
+From source, you need Rust 1.92+, `ffmpeg`/`ffprobe` and tesseract with its English
+data (`brew install ffmpeg tesseract pkg-config`, or `apt install ffmpeg
+libtesseract-dev tesseract-ocr pkg-config`):
+
+    cargo build --release
+    target/release/video-to-tab serve     # opens http://localhost:8737
+
 `yt-dlp` is taken from `$VTT_YTDLP` or the PATH, or downloaded on first use into
-`~/.cache/video-to-tab/` (YouTube also needs `deno` for yt-dlp).
+`~/.cache/video-to-tab/`. YouTube also needs `deno` for yt-dlp. The System page tells
+you what's missing.
 
-## Web UI
-
-    video-to-tab serve          # opens http://localhost:8737   (-o work, --port, --no-browser)
-
-Paste a link and watch it work (tab pages appear as they're found), then: the
-engraved sheet, an editor for the tab text with live preview, and the detected pages
-next to the YouTube player to compare. Songs are kept in `work/`.
-
-Front-end: Svelte 5 + Vite + Tailwind 4 in `ui/`, built into
-`crates/vtt-server/web/` (committed and embedded in the binary, so Node is only
-needed to change the UI: `cd ui && npm install && npm run dev` with `video-to-tab
-serve` running, `npm run build` to update). Back-end: axum (`crates/vtt-server`),
-progress over server-sent events.
+`serve` options: `-o <work dir>` (default `work`), `--host`, `--port`, `--no-browser`.
+To keep an instance running that follows `master` (Docker Swarm, blue/green updates),
+see [`deploy/local`](deploy/local/README.md).
 
 ## Command line
 
     video-to-tab https://www.youtube.com/watch?v=K643ZIiG-18     # -o work
 
-Output in `work/<video id>/`: `song.pdf` and `song.typ`, plus `tab.txt` (the tab
-as text), `contact_sheet.jpg` (detected pages) and `ocr_sheet.jpg` (what was read,
-drawn under each original strip) for checking.
+Output in `work/<video id>/`:
 
-Options: `--ocr ocrs` (pure-Rust OCR, build with `--features vtt-core/ocrs`;
-experimental, much less accurate), `RUST_LOG=info` for stage timings. Cargo features
-of `vtt-core`: `tesseract` and `embedded-typst` (default; without the latter the
-`typst` CLI is used).
+| file | |
+| --- | --- |
+| `song.pdf`, `song.typ` | the sheet and its Typst source |
+| `tab.txt` | the tab as text (format below) |
+| `meta.json` | title, artist, tempo, time signature, tuning, capo, tags |
+| `confidence.json` | OCR confidence of each note, where it was read, which were checked |
+| `timings.json` | when each bar and note is played in the video |
+| `onsets.json` | note attacks heard in the audio (used to refine the timings) |
+| `contact_sheet.jpg`, `ocr_sheet.jpg` | detected pages, and what was read under each strip |
+| `history/` | every version of `tab.txt` |
 
-## Pipeline
+Options: `RUST_LOG=info` for stage timings, `--log-format json` (or
+`VTT_LOG_FORMAT=json`, also for `serve`) for JSON logs, `--ocr ocrs` for a pure-Rust
+OCR (build with `--features vtt-core/ocrs`; experimental, much less accurate). Cargo
+features of `vtt-core`: `tesseract` and `embedded-typst` (both default; without the
+latter the `typst` CLI is used).
 
-Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-server`
-(web UI back-end), `crates/vtt-cli` (the `video-to-tab` binary).
+### `tab.txt`
 
-1. `download.rs`: yt-dlp, video only, ≤1080p; `info.json` cached so re-runs don't
-   touch the network.
-2. `pages.rs` (+ `video.rs`: ffmpeg): find the tab strip, split the video into
-   distinct tab pages in one decoding pass (per-band ink comparison of consecutive
-   frames, ignoring the moving playhead and highlight), one median strip image per
-   page, OCR of the section label.
-3. `strip.rs`, `geometry.rs`, `glyphs.rs`, `bars.rs`: per strip: staff lines,
-   barlines, repeat signs, glyph candidates, bar numbers, chord names; digits of the
-   whole video classified together (tesseract seeds + nearest-neighbour vote); bars
-   merged across pages by number, with playing-order checks. Writes `tab.txt`.
-4. `typst.rs`: `tab.txt` → Typst (sections, repeats, ties, chords; eighth notes) → PDF
-   and SVG previews.
+    == Intro
+    bar   1: |: @G 5/4 7/3 (3/6 0/2) 8/1
+    bar   2: (7)/3 0/3s 2/3 :|x2
 
-`cv.rs` holds ports of the few OpenCV primitives used, following OpenCV's arithmetic
-(the thresholds were tuned on OpenCV output). History of the rewrite from Python:
-[`docs/rust-status.md`](docs/rust-status.md), [`docs/rust-rewrite-plan.md`](docs/rust-rewrite-plan.md).
+One line per bar, a blank line between video pages (one tab line each). `fret/string`
+(string 1 = high e), `(f/s f/s)` for notes played together, `(f)/s` tied, `@Chord`
+where a chord starts, `|:` and `:|xN` for repeats, and a suffix for slide (`s`, `S`
+shift slide), hammer-on (`h`) or pull-off (`p`) to the next note on that string.
 
 ## Known limitations
 
 - Rhythm is not read: every note is an eighth note.
-- Tab that scrolls continuously (e.g. Kenneth Acoustic) is not supported (warning).
-- A few notes right after slide marks can be missed or misread.
-- Chord names are occasionally misread (`Em` → `E`).
-- OCR results depend slightly on the tesseract version. The test cases' expected
-  outputs were checked with 5.5.4 and 5.5.5; with other versions (e.g. Ubuntu's
-  5.5.0 in CI) the OCR-dependent checks print their diff but don't fail (see
-  `known_difference` in `crates/vtt-core/tests/cases.rs`).
+- Tab that scrolls continuously (e.g. Kenneth Acoustic) is not supported.
+- A few notes right after slide marks can be missed or misread; chord names are
+  sometimes misread (`Em` → `E`).
+- OCR results depend slightly on the tesseract version (expected outputs were checked
+  with 5.5.4 and 5.5.5; see `known_difference` in `crates/vtt-core/tests/cases.rs`).
 
-## Tests
+## Development
+
+Cargo workspace: `crates/vtt-core` (the pipeline), `crates/vtt-server` (axum, progress
+over server-sent events), `crates/vtt-cli` (the binary). How the pipeline works:
+[`docs/pipeline.md`](docs/pipeline.md).
 
     cargo test --release      # ~25 s, offline, data in tests/cases (see its README)
 
-Developer helpers (`cargo run --release -p vtt-core --example <name>`): `make_case
-<id>` (turn `work/<id>/` into a test case), `read_strips tests/cases/<id>` (OCR a
-case's strips), `time_cases` (per-stage timings), `dump_strips` / `dump_glyphs`
-(intermediates as JSON, to diff before/after a change).
+The UI is Svelte 5 + Vite + Tailwind 4 in `ui/`, built into `crates/vtt-server/web/`,
+which is committed and embedded in the binary, so Node is only needed to change it:
+`cd ui && npm install && npm run dev` with `video-to-tab serve` running, `npm run
+build` to update the embedded copy.
+
+Helpers (`cargo run --release -p vtt-core --example <name>`): `make_case <id>` (turn
+`work/<id>/` into a test case), `read_strips tests/cases/<id>`, `time_cases`
+(per-stage timings), `dump_strips` / `dump_glyphs` (intermediates as JSON, to diff
+before/after a change).

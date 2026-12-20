@@ -61,6 +61,10 @@ pub struct Page {
     pub frame: PathBuf,
     /// Section label shown above the tab ("Intro", "Verse 1", ...), may be empty.
     pub label: String,
+    /// Playhead track while the page is shown: `[time (s), x]` samples, x as a fraction
+    /// of the strip width (see [`crate::timing`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub playhead: Vec<[f64; 2]>,
 }
 
 /// A fret number read from a strip.
@@ -74,6 +78,19 @@ pub struct Note {
     /// Written "(7)": continuation of a previous note.
     pub tied: bool,
     pub bbox: Rect,
+    /// How sure the digit classification is, 0..=1 (lowest of its digits).
+    pub confidence: f32,
+    /// The fret's digit glyphs, left to right (parentheses excluded), kept so that a
+    /// manual correction can be learned (see [`crate::learn`]).
+    pub digits: Vec<Digit>,
+}
+
+/// A digit glyph as classified: its label and appearance vector
+/// ([`crate::glyphs::feature`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Digit {
+    pub label: String,
+    pub feat: Vec<f32>,
 }
 
 /// Notes sharing an x position: played together.
@@ -81,6 +98,16 @@ pub struct Note {
 pub struct Event {
     pub x: f64,
     pub notes: Vec<Note>,
+}
+
+impl Event {
+    /// The notes in `tab.txt` order: low string first (stable: same-string notes keep
+    /// their order).
+    pub fn tab_order(&self) -> Vec<&Note> {
+        let mut notes: Vec<&Note> = self.notes.iter().collect();
+        notes.sort_by_key(|n| std::cmp::Reverse(n.string));
+        notes
+    }
 }
 
 /// A bar as read from a strip, between two barlines.
@@ -128,17 +155,16 @@ impl Bar {
                     }
                     _ => None,
                 };
-                let mut notes: Vec<&Note> = ev.notes.iter().collect();
-                // low string first (stable: same-string notes keep their order)
-                notes.sort_by_key(|n| std::cmp::Reverse(n.string));
                 TabEvent {
                     chord,
-                    notes: notes
+                    notes: ev
+                        .tab_order()
                         .into_iter()
                         .map(|n| TabNote {
                             fret: n.fret,
                             string: n.string,
                             tied: n.tied,
+                            technique: None,
                         })
                         .collect(),
                 }
@@ -189,4 +215,75 @@ pub struct TabNote {
     pub fret: u32,
     pub string: u8,
     pub tied: bool,
+    /// Written `5/3h`: a link to the next note played on that string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technique: Option<Technique>,
+}
+
+/// How a note runs into the next note on its string, written as a suffix after the
+/// string number like fretwork does (`1/3s 4/3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Technique {
+    /// `s`: legato slide (the second note is not picked).
+    Slide,
+    /// `S`: shift slide (the second note is picked).
+    ShiftSlide,
+    /// `h`: hammer-on.
+    Hammer,
+    /// `p`: pull-off.
+    Pull,
+}
+
+impl Technique {
+    pub const ALL: [Technique; 4] = [
+        Technique::Slide,
+        Technique::ShiftSlide,
+        Technique::Hammer,
+        Technique::Pull,
+    ];
+
+    /// The suffix in `tab.txt` (and fretwork's DSL).
+    pub const fn suffix(self) -> &'static str {
+        match self {
+            Technique::Slide => "s",
+            Technique::ShiftSlide => "S",
+            Technique::Hammer => "h",
+            Technique::Pull => "p",
+        }
+    }
+
+    pub fn from_suffix(s: &str) -> Option<Technique> {
+        Technique::ALL.into_iter().find(|t| t.suffix() == s)
+    }
+}
+
+/// Confidence of one note of `tab.txt` (`confidence.json`), located by bar number,
+/// event index in the bar and note index in the event (both 0-based, `tab.txt`
+/// order); `fret`/`string` tell whether the note was edited since.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoteConfidence {
+    pub bar: i64,
+    pub event: usize,
+    pub note: usize,
+    pub fret: u32,
+    pub string: u8,
+    pub confidence: f32,
+    /// Index of the page the note was read on (see [`crate::bars::locate_notes`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<usize>,
+    /// Box of the note on that page's strip: x, y, width, height as fractions of the
+    /// strip's width and height (so any scale of the strip image can be cropped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox: Option<[f32; 4]>,
+    /// Checked by the user in the review mode: no longer uncertain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub checked: bool,
+}
+
+/// `confidence.json`: every note read, and the level below which it is uncertain.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Confidence {
+    pub threshold: f32,
+    pub notes: Vec<NoteConfidence>,
 }

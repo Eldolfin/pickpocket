@@ -1,0 +1,46 @@
+# Working on video-to-tab
+
+Project memory for coding agents: how work on this repo is organised. Keep it short and
+up to date.
+
+## Shipping: the local always-on instance
+
+- The user uses the app at http://localhost:8737, served by the local Docker Swarm stack
+  `vtt` ([deploy/local](deploy/local/README.md)). It follows `master` on its own: a
+  launchd watcher builds every new `master` commit and rolls it out blue/green (new
+  container must pass `/api/health` before it replaces the old one, else automatic
+  rollback). Merged to `master` = deployed a few minutes later.
+- So `master` must always build and run. Never push something to `master` that wasn't
+  checked (see below). Check a deploy with `tail ~/.local/share/video-to-tab/deploy.log`
+  and `docker service ps vtt_app`.
+- Don't run other servers on port 8737. Songs of the instance live in
+  `~/.local/share/video-to-tab/work`; don't touch them in tests.
+
+## Parallel work with sub-agents
+
+- Issues are done in small waves (4-6 agents max: the machine is a 6-core / 8 GB Mac),
+  ordered by dependencies: cross-cutting changes (restyles, editor rewrites, shared API
+  changes) first and alone, then independent issues in parallel. Issues that touch the
+  same files go in different waves.
+- One agent per issue, each in its own worktree and branch:
+  `.worktrees/issue-<n>-<slug>` (from `origin/master`), launched in a Rex session (one tab
+  per agent) so the user can watch. `ui/node_modules` in a worktree is a symlink to the
+  shared `/Users/oscar/Code/video-to-tab-rust/ui/node_modules`.
+- Agents implement, validate locally, push, open a PR ("Closes #n"), write
+  `DONE <pr>` to `.worktrees/.status/<branch>` and stop. They don't merge and don't
+  resolve conflicts with other PRs.
+- The coordinator merges: as many PRs as possible at once into a local `master`
+  checkout (`.worktrees/_master`), resolves conflicts itself, runs the checks once on the
+  combined result, rebuilds the embedded UI, pushes. Fetch each branch right before
+  merging it (agents sometimes push again after saying they're done).
+
+## Checks (GitHub Actions has no credit: validate locally)
+
+- Rust: one shared target dir so builds serialize instead of overloading the machine:
+  `export CARGO_TARGET_DIR=/Users/oscar/Code/video-to-tab-rust/target CARGO_BUILD_JOBS=3`,
+  then `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`,
+  `cargo test --release`.
+- UI: `cd ui && npm run check && npm run build`. No `npm install` in worktrees.
+- `crates/vtt-server/web/` (the embedded UI build) is only committed by the coordinator
+  on `master`, after merging; PRs must not change it (it's the main source of conflicts).
+- Keep PR diffs focused on their issue: no drive-by refactors or reformatting.

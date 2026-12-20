@@ -12,18 +12,24 @@
 //! video pages (each becomes one tab line). An event is `fret/string` (string 1 = high
 //! e), `(f/s f/s ...)` for notes played together, `(f)/s` for a tied note, `@Chord `
 //! before the event where a chord name starts. A bar starting a repeat begins with
-//! `|:`, one ending it ends with `:|xN`.
+//! `|:`, one ending it ends with `:|xN`. A note can end with a technique linking it to
+//! the next note on its string, as in fretwork: `1/3s 4/3` (slide), `1/3S 4/3` (shift
+//! slide), `1/3h 4/3` (hammer-on), `4/3p 1/3` (pull-off).
 
-use crate::model::{Tab, TabBar, TabBlock, TabEvent, TabNote};
+use crate::model::{Tab, TabBar, TabBlock, TabEvent, TabNote, Technique};
 use std::fmt;
 
 impl fmt::Display for TabNote {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.tied {
-            write!(f, "({})/{}", self.fret, self.string)
+            write!(f, "({})/{}", self.fret, self.string)?;
         } else {
-            write!(f, "{}/{}", self.fret, self.string)
+            write!(f, "{}/{}", self.fret, self.string)?;
         }
+        if let Some(t) = self.technique {
+            f.write_str(t.suffix())?;
+        }
+        Ok(())
     }
 }
 
@@ -188,10 +194,21 @@ fn parse_note(s: &str) -> Result<TabNote, String> {
         Some(f) => (f, true),
         None => (fret, false),
     };
+    let digits = string
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(string.len());
+    let (string, suffix) = string.split_at(digits);
+    let technique = match suffix {
+        "" => None,
+        s => Some(Technique::from_suffix(s).ok_or_else(|| {
+            format!("unknown technique {s:?} (s: slide, S: shift slide, h: hammer-on, p: pull-off)")
+        })?),
+    };
     Ok(TabNote {
         fret: fret.parse().map_err(|_| bad())?,
         string: string.parse().map_err(|_| bad())?,
         tied,
+        technique,
     })
 }
 
@@ -254,6 +271,29 @@ mod tests {
         assert_eq!(tab.blocks.len(), 3);
         assert!(tab.blocks[0].bars[1].events[1].notes[0].tied);
         assert_eq!(tab.to_string(), text);
+    }
+
+    #[test]
+    fn techniques() {
+        let text = "bar   1: 1/3s 4/3 1/3S 4/3 (1/3h 0/1) 4/3p (1)/3\n";
+        let tab = parse(text).unwrap();
+        let ev = &tab.blocks[0].bars[0].events;
+        assert_eq!(ev[0].notes[0].technique, Some(Technique::Slide));
+        assert_eq!(ev[1].notes[0].technique, None);
+        assert_eq!(ev[2].notes[0].technique, Some(Technique::ShiftSlide));
+        assert_eq!(ev[4].notes[0].technique, Some(Technique::Hammer));
+        assert_eq!(ev[4].notes[1].technique, None);
+        assert_eq!(ev[5].notes[0].technique, Some(Technique::Pull));
+        assert!(ev[6].notes[0].tied);
+        assert_eq!(tab.to_string(), text);
+        // a tied note can carry one too
+        let bar = parse_bar("(4)/3h 6/3").unwrap();
+        assert!(bar.events[0].notes[0].tied);
+        assert_eq!(bar.events[0].notes[0].technique, Some(Technique::Hammer));
+        assert_eq!(bar.content(), "(4)/3h 6/3");
+        assert!(parse_bar("1/3x").is_err());
+        assert!(parse_bar("1/3hh").is_err());
+        assert!(parse_bar("1/s").is_err());
     }
 
     #[test]

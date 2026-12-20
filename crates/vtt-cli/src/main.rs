@@ -1,12 +1,12 @@
 //! `video-to-tab <url> [-o work]`: YouTube guitar tutorial -> Typst/PDF tab.
 //!
-//! `video-to-tab serve [-o work] [--port 8737] [--no-browser]`: the web UI.
+//! `video-to-tab serve [-o work] [--host 127.0.0.1] [--port 8737] [--no-browser]`: the web UI.
 
 use anyhow::Result;
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 use vtt_core::events::{Detail, Event, Stage};
-use vtt_core::{ocr, pipeline};
+use vtt_core::{errors, joblog, ocr, pipeline};
 
 #[derive(Parser)]
 #[command(
@@ -23,6 +23,9 @@ struct Args {
     /// OCR engine: tesseract (default) or ocrs (if built with the `ocrs` feature)
     #[arg(long, env = "VTT_OCR", default_value = "")]
     ocr: String,
+    /// Log format: json for log collectors (one object per line; level from RUST_LOG)
+    #[arg(long, env = "VTT_LOG_FORMAT", value_enum, default_value_t = LogFormat::Text)]
+    log_format: LogFormat,
 }
 
 #[derive(Parser)]
@@ -31,7 +34,10 @@ struct ServeArgs {
     /// Work directory
     #[arg(short, long, default_value = "work")]
     out: PathBuf,
-    #[arg(long, default_value_t = 8737)]
+    /// Address to listen on (`0.0.0.0` for all interfaces, e.g. in a container)
+    #[arg(long, env = "VTT_HOST", default_value = "127.0.0.1")]
+    host: String,
+    #[arg(long, env = "VTT_PORT", default_value_t = 8737)]
     port: u16,
     /// Don't open a browser
     #[arg(long)]
@@ -39,28 +45,56 @@ struct ServeArgs {
     /// OCR engine: tesseract (default) or ocrs (if built with the `ocrs` feature)
     #[arg(long, env = "VTT_OCR", default_value = "")]
     ocr: String,
+    /// Log format: json for log collectors (one object per line; level from RUST_LOG)
+    #[arg(long, env = "VTT_LOG_FORMAT", value_enum, default_value_t = LogFormat::Text)]
+    log_format: LogFormat,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum LogFormat {
+    Text,
+    Json,
+}
+
+/// Level from RUST_LOG, by default warnings (text) or info, with job summaries (json).
+fn init_logs(format: LogFormat) {
+    let default = match format {
+        LogFormat::Text => "warn",
+        LogFormat::Json => "info",
+    };
+    let filter =
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| default.into());
+    let logs = tracing_subscriber::fmt().with_env_filter(filter);
+    match format {
+        LogFormat::Text => logs.with_target(false).without_time().init(),
+        LogFormat::Json => logs.json().init(),
+    }
 }
 
 fn main() -> Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
-        )
-        .with_target(false)
-        .without_time()
-        .init();
     if std::env::args().nth(1).as_deref() == Some("serve") {
         let args = ServeArgs::parse_from(
             std::iter::once("video-to-tab serve".to_string()).chain(std::env::args().skip(2)),
         );
-        ocr::engine(&args.ocr)?; // fail early on a bad engine name
-        vtt_server::serve(&args.out, args.port, &args.ocr, !args.no_browser)?;
+        init_logs(args.log_format);
+        // fail early on a bad engine name
+        ocr::engine(&args.ocr).unwrap_or_else(|e| fail(&e.to_string()));
+        vtt_server::serve(
+            &args.out,
+            &args.host,
+            args.port,
+            &args.ocr,
+            !args.no_browser,
+        )?;
         return Ok(());
     }
     let args = Args::parse();
-    let engine = ocr::engine(&args.ocr)?;
+    init_logs(args.log_format);
+    let engine = ocr::engine(&args.ocr).unwrap_or_else(|e| fail(&e.to_string()));
     let mut last: Option<Stage> = None;
+    let mut recorder = joblog::Recorder::new(&args.url);
     let mut emit = |e: Event| {
+        recorder.observe(&e);
         match &e.detail {
             Detail::Meta { meta } => {
                 println!(
@@ -90,8 +124,12 @@ fn main() -> Result<()> {
             },
             Detail::None {} => {
                 if last != Some(e.stage) {
+                    let eta = match e.eta {
+                        Some(s) if s >= 1.0 => format!("  (about {})", fmt_duration(s)),
+                        _ => String::new(),
+                    };
                     println!(
-                        "[{}]",
+                        "[{}]{eta}",
                         serde_json::to_value(e.stage)
                             .unwrap()
                             .as_str()
@@ -102,14 +140,38 @@ fn main() -> Result<()> {
         }
         last = Some(e.stage);
     };
-    let work = pipeline::run(&args.url, &args.out, engine.as_ref(), &mut emit)?;
+    let result = pipeline::run(&args.url, &args.out, engine.as_ref(), &mut emit);
     drop(engine);
+    let error = result
+        .as_ref()
+        .err()
+        .map(|e| errors::explain(&e.to_string()).message);
+    if let Err(e) = joblog::append(&args.out, &recorder.finish(error)) {
+        tracing::warn!("could not record the job: {e}");
+    }
+    let work = result.unwrap_or_else(|e| fail(&e.to_string()));
     println!(
         "-> {}  (tab text: {}, checks: contact_sheet.jpg, ocr_sheet.jpg)",
         work.join("song.pdf").display(),
         work.join("tab.txt").display()
     );
     Ok(())
+}
+
+/// Print an error explained (message, hint, details) and exit.
+fn fail(raw: &str) -> ! {
+    eprintln!("Error: {}", errors::explain(raw));
+    std::process::exit(1)
+}
+
+/// `42s`, `3m05s`.
+fn fmt_duration(s: f64) -> String {
+    let s = s.round() as u64;
+    if s < 60 {
+        format!("{s}s")
+    } else {
+        format!("{}m{:02}s", s / 60, s % 60)
+    }
 }
 
 /// A string quoted like Python's `repr` (how titles have always been printed).

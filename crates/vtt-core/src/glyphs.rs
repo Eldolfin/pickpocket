@@ -11,9 +11,17 @@
 //! font is uniform), then every glyph gets the similarity-weighted vote of its 5
 //! nearest templates (cosine similarity of fixed-scale appearance windows); a low
 //! similarity means junk (clef, line stubs) and leaves the glyph unlabelled.
+//!
+//! Digit samples learned from manual corrections ([`crate::learn`]) join the seeds,
+//! with a heavier vote ([`LEARNED_WEIGHT`]).
+//!
+//! Each label comes with a confidence: the winning label's share of the vote, lowered
+//! when the glyph's own two OCR reads agree on another digit. Notes below
+//! [`UNCERTAIN_BELOW`] are the ones to check first.
 
 use crate::cv::{self, Component};
 use crate::image::{Gray, Img, Mask};
+use crate::learn::Sample;
 use crate::model::Rect;
 use crate::ocr::{Ocr, Psm};
 use rayon::prelude::*;
@@ -21,6 +29,9 @@ use rayon::prelude::*;
 /// Feature window size (width, height).
 pub const FEAT_W: usize = 20;
 pub const FEAT_H: usize = 26;
+
+/// Confidence below which a read is flagged as uncertain (to check first).
+pub const UNCERTAIN_BELOW: f32 = 0.7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GlyphKind {
@@ -40,6 +51,8 @@ pub struct Glyph {
     pub kind: GlyphKind,
     /// Recognised character ("" = unrecognised).
     pub label: String,
+    /// How sure the classification is, 0..=1 (see [`knn_label`]).
+    pub confidence: f32,
 }
 
 /// A candidate blob: box and pixel count.
@@ -226,6 +239,7 @@ pub fn find_glyphs(
                 crop: isolated_crop(gray, bbox, &others, 4),
                 kind,
                 label: String::new(),
+                confidence: 1.0,
             }
         })
         .collect()
@@ -355,20 +369,49 @@ pub fn seeds(reads: &[(String, String)]) -> Vec<usize> {
 }
 
 /// Similarity-weighted vote of the 5 most similar seeds (cosine similarity, features
-/// are L2-normalised). "" when even the best match is below `min_sim`.
+/// are L2-normalised). "" when even the best match is below `min_sim`. Also returns
+/// the confidence: the winner's share of the total vote weight (1 = unanimous).
 pub fn knn_label(
     feat: &[f32],
     seed_feats: &[&[f32]],
     seed_labels: &[&str],
     min_sim: f32,
-) -> String {
-    let mut sims: Vec<(f32, usize)> = seed_feats
+) -> (String, f32) {
+    let refs: Vec<Ref> = seed_feats
+        .iter()
+        .zip(seed_labels)
+        .map(|(f, l)| Ref {
+            feat: f,
+            label: l,
+            learned: false,
+        })
+        .collect();
+    let (label, confidence, _) = vote(feat, &refs, min_sim);
+    (label, confidence)
+}
+
+/// Weight of a learned sample's vote (a self-labelled seed weighs its similarity): a
+/// label someone checked outweighs the seeds it competes with among the 5 nearest.
+pub const LEARNED_WEIGHT: f32 = 5.0;
+
+/// A labelled glyph taking part in the vote: a seed or a learned sample.
+struct Ref<'a> {
+    feat: &'a [f32],
+    label: &'a str,
+    learned: bool,
+}
+
+/// The vote behind [`knn_label`], over seeds and learned samples (the latter weigh
+/// [`LEARNED_WEIGHT`] times more). Also tells whether a learned sample voted for the
+/// winner.
+fn vote(feat: &[f32], refs: &[Ref], min_sim: f32) -> (String, f32, bool) {
+    let mut sims: Vec<(f32, usize)> = refs
         .iter()
         .enumerate()
-        .map(|(k, sf)| {
+        .map(|(k, r)| {
             let dot: f64 = feat
                 .iter()
-                .zip(sf.iter())
+                .zip(r.feat.iter())
                 .map(|(a, b)| *a as f64 * *b as f64)
                 .sum();
             (dot as f32, k)
@@ -376,15 +419,20 @@ pub fn knn_label(
         .collect();
     sims.sort_by(|a, b| b.0.total_cmp(&a.0)); // stable: ties keep seed order
     if sims.first().is_none_or(|s| s.0 < min_sim) {
-        return String::new();
+        return (String::new(), 0.0, false);
     }
     // first seen wins ties, like Counter.most_common
-    let mut votes: Vec<(&str, f32)> = vec![];
+    let mut votes: Vec<(&str, f32, bool)> = vec![];
     for &(sim, k) in sims.iter().take(5) {
         if sim >= min_sim {
-            match votes.iter_mut().find(|v| v.0 == seed_labels[k]) {
-                Some(v) => v.1 += sim,
-                None => votes.push((seed_labels[k], sim)),
+            let r = &refs[k];
+            let w = if r.learned { LEARNED_WEIGHT * sim } else { sim };
+            match votes.iter_mut().find(|v| v.0 == r.label) {
+                Some(v) => {
+                    v.1 += w;
+                    v.2 |= r.learned;
+                }
+                None => votes.push((r.label, w, r.learned)),
             }
         }
     }
@@ -394,15 +442,19 @@ pub fn knn_label(
             best = v;
         }
     }
-    best.0.to_string()
+    let total: f32 = votes.iter().map(|v| v.1).sum();
+    let confidence = if total > 0.0 { best.1 / total } else { 0.0 };
+    (best.0.to_string(), confidence, best.2)
 }
 
-/// Label digit glyphs in place (kNN over self-labelled seeds) and parentheses by
-/// shape. Unrecognised glyphs get the label "".
+/// Label digit glyphs in place (kNN over self-labelled seeds and `learned` samples
+/// from manual corrections) and parentheses by shape. Unrecognised glyphs get the
+/// label "".
 pub fn classify_glyphs(
     glyphs: &mut [&mut Glyph],
     ocr: &dyn Ocr,
     min_sim: f32,
+    learned: &[Sample],
 ) -> Result<(), NoSeeds> {
     let digit_idx: Vec<usize> = (0..glyphs.len())
         .filter(|&i| glyphs[i].kind == GlyphKind::Digit)
@@ -415,16 +467,42 @@ pub fn classify_glyphs(
     if seeds.is_empty() {
         return Err(NoSeeds);
     }
-    let seed_feats: Vec<&[f32]> = seeds
+    let refs: Vec<Ref> = seeds
         .iter()
-        .map(|&k| glyphs[digit_idx[k]].feat.as_slice())
+        .map(|&k| Ref {
+            feat: &glyphs[digit_idx[k]].feat,
+            label: &reads[k].0,
+            learned: false,
+        })
+        // (a sample from another feature layout can't be compared)
+        .chain(
+            learned
+                .iter()
+                .filter(|s| s.feat.len() == FEAT_W * FEAT_H)
+                .map(|s| Ref {
+                    feat: &s.feat,
+                    label: &s.label,
+                    learned: true,
+                }),
+        )
         .collect();
-    let seed_labels: Vec<&str> = seeds.iter().map(|&k| reads[k].0.as_str()).collect();
-    let labels: Vec<String> = digit_idx
+    let labels: Vec<(String, f32, bool)> = digit_idx
         .par_iter()
-        .map(|&i| knn_label(&glyphs[i].feat, &seed_feats, &seed_labels, min_sim))
+        .map(|&i| vote(&glyphs[i].feat, &refs, min_sim))
         .collect();
-    for (&i, label) in digit_idx.iter().zip(labels) {
+    for ((&i, (label, confidence, taught)), read) in digit_idx.iter().zip(labels).zip(&reads) {
+        // both OCR modes agree on another digit: the neighbours may well be wrong
+        // (unless a learned sample says so: then it's the OCR that was wrong before)
+        let contradicted = !taught
+            && !label.is_empty()
+            && read.0 == read.1
+            && read.0.chars().count() == 1
+            && read.0 != label;
+        glyphs[i].confidence = if contradicted {
+            confidence.min(0.5)
+        } else {
+            confidence
+        };
         glyphs[i].label = label;
     }
     for g in glyphs.iter_mut().filter(|g| g.kind == GlyphKind::Paren) {
@@ -440,4 +518,47 @@ pub fn classify_glyphs(
         g.label = if left < right { "(" } else { ")" }.into();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knn_confidence() {
+        let (a, b): (&[f32], &[f32]) = (&[1.0, 0.0], &[0.9, 0.435_89]);
+        let (label, conf) = knn_label(&[1.0, 0.0], &[a, a, b], &["1", "1", "7"], 0.75);
+        assert_eq!(label, "1");
+        assert!((conf - 2.0 / 2.9).abs() < 1e-3, "{conf}");
+        let (label, conf) = knn_label(&[1.0, 0.0], &[a, a], &["1", "1"], 0.75);
+        assert_eq!((label.as_str(), conf), ("1", 1.0));
+        let (label, conf) = knn_label(&[0.0, 1.0], &[a], &["1"], 0.75);
+        assert_eq!((label.as_str(), conf), ("", 0.0));
+    }
+
+    #[test]
+    fn learned_samples_outvote_seeds_nearby_only() {
+        let r = |feat, label, learned| Ref {
+            feat,
+            label,
+            learned,
+        };
+        let (six, zero): (&[f32], &[f32]) = (&[1.0, 0.0], &[0.0, 1.0]);
+        // a "0" misread as "6" by four seeds, corrected once by hand
+        let fixed: &[f32] = &[0.999, 0.044_710];
+        let mut refs: Vec<Ref> = (0..4).map(|_| r(six, "6", false)).collect();
+        refs.push(r(zero, "0", false));
+        let (label, _, taught) = vote(&[1.0, 0.0], &refs, 0.75);
+        assert_eq!((label.as_str(), taught), ("6", false));
+        refs.push(r(fixed, "0", true));
+        let (label, conf, taught) = vote(&[1.0, 0.0], &refs, 0.75);
+        assert_eq!((label.as_str(), taught), ("0", true));
+        assert!(conf > 0.5, "{conf}");
+        // a glyph far from the sample keeps its seeds' label
+        let other: &[f32] = &[0.6, 0.8];
+        let mut refs: Vec<Ref> = (0..5).map(|_| r(other, "8", false)).collect();
+        refs.push(r(fixed, "0", true));
+        let (label, conf, taught) = vote(&[0.6, 0.8], &refs, 0.75);
+        assert_eq!((label.as_str(), conf, taught), ("8", 1.0, false));
+    }
 }

@@ -4,9 +4,18 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
     <title>video → tab</title>
-    <script type="module" crossorigin src="/assets/index-ClEX0Z25.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-CsEUSglj.css">
+    <script>
+      // apply the theme before first paint (kept in sync by src/lib/theme.svelte.ts)
+      try {
+        var t = localStorage.getItem('theme')
+        var dark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
+        document.documentElement.classList.toggle('dark', dark)
+      } catch (e) {}
+    </script>
+    <script type="module" crossorigin src="/assets/index-BcVeZ_Ud.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-Cxqw3pBY.css">
   </head>
   <body>
     <div id="app"></div>

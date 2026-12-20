@@ -1,10 +1,14 @@
-import { api, type JobEvent, type Page, type Song, type Stage } from './api'
+import { api, type Health, type JobEvent, type Page, type QueuedJob, type Song, type Stage } from './api'
+import { askPermission, notifyFinished } from './notify'
 
-// ---------------------------------------------------------------- routing (#/, #/song/<id>)
+// ---------------------------------------------------------------- routing (#/, #/song/<id>[/<tab>[/<page>]], #/about)
 
 function parse(hash: string) {
-  const m = hash.match(/^#\/song\/([\w-]+)(?:\/(\w+))?/)
-  return m ? { name: 'song' as const, id: m[1], tab: m[2] ?? 'sheet' } : { name: 'home' as const }
+  if (hash.startsWith('#/about')) return { name: 'about' as const }
+  const m = hash.match(/^#\/song\/([\w-]+)(?:\/(\w+)(?:\/(\d+))?)?/)
+  return m
+    ? { name: 'song' as const, id: m[1], tab: m[2] ?? 'sheet', page: m[3] != null ? Number(m[3]) : null }
+    : { name: 'home' as const }
 }
 
 export const route = $state({ current: parse(location.hash) })
@@ -19,7 +23,37 @@ export async function refreshLibrary() {
   library.loaded = true
 }
 
-// ---------------------------------------------------------------- the running job (one at a time)
+/** Set a song's favorite flag and tags (saved in its meta.json); returns what was stored. */
+export async function setLibrary(id: string, lib: { favorite: boolean; tags: string[] }) {
+  const saved = await api.saveLibrary(id, lib)
+  const s = library.songs.find((s) => s.id === id)
+  if (s) Object.assign(s, saved)
+  return saved
+}
+
+/** Every tag used in the library, most used first. */
+export function allTags(songs: Song[]) {
+  const count = new Map<string, number>()
+  for (const s of songs) for (const t of s.tags ?? []) count.set(t, (count.get(t) ?? 0) + 1)
+  return [...count.keys()].sort((a, b) => count.get(b)! - count.get(a)! || a.localeCompare(b))
+}
+
+// ---------------------------------------------------------------- dependencies (#/about)
+
+export const system = $state({ health: null as Health | null, loading: false, error: null as string | null })
+export async function refreshHealth() {
+  system.loading = true
+  try {
+    system.health = await api.health()
+    system.error = null
+  } catch (e) {
+    system.error = (e as Error).message
+  } finally {
+    system.loading = false
+  }
+}
+
+// ---------------------------------------------------------------- the followed job (the running one)
 
 export const STAGES: { key: Stage; label: string; hint: string }[] = [
   { key: 'download', label: 'Download', hint: 'Fetching the video from YouTube' },
@@ -35,10 +69,15 @@ type JobState = {
   meta: Song | null
   stage: Stage | 'done' | 'error' | null
   progress: Record<Stage, number>
+  /** Seconds left in the current stage, as estimated when `etaAt` (ms) was received. */
+  eta: number | null
+  etaAt: number
   pages: Page[]
   warnings: string[]
   bars: number | null
   error: string | null
+  hint: string | null
+  details: string | null
 }
 
 const blank = (): JobState => ({
@@ -48,60 +87,118 @@ const blank = (): JobState => ({
   meta: null,
   stage: null,
   progress: { download: 0, pages: 0, ocr: 0, pdf: 0 },
+  eta: null,
+  etaAt: 0,
   pages: [],
   warnings: [],
   bars: null,
   error: null,
+  hint: null,
+  details: null,
 })
 
 export const job = $state<JobState>(blank())
 
-export async function startJob(url: string, force = false) {
-  Object.assign(job, blank(), { url })
-  job.stage = 'download'
+const finished = (stage: JobState['stage']) => stage === 'done' || stage === 'error'
+
+// ---------------------------------------------------------------- the queue
+
+export const queue = $state({ jobs: [] as QueuedJob[], adding: false, error: null as string | null })
+
+/** Reload the queue and follow the running job, unless the followed one is still going. */
+export async function refreshQueue() {
+  const before = queue.jobs
+  queue.jobs = await api.jobs()
+  notifyFinished(before, queue.jobs, (song) => go(`#/song/${song}`))
+  // a job finished that we weren't following: its song changed
+  if (queue.jobs.some((j) => j.status !== 'queued' && j.status !== 'running' && before.find((b) => b.job === j.job)?.status === 'running'))
+    refreshLibrary()
+  const running = queue.jobs.find((j) => j.status === 'running')
+  if (running && running.job !== job.id && (!job.id || finished(job.stage) || !queue.jobs.some((j) => j.job === job.id)))
+    follow(running)
+}
+
+export const isVideo = (u: string) => /(youtube\.com\/(watch\?(.*&)?v=|shorts\/|embed\/)|youtu\.be\/)[\w-]{11}/.test(u) || /^[\w-]{11}$/.test(u)
+export const isPlaylist = (u: string) => /youtube\.com\/.*[?&]list=[\w-]+/.test(u)
+
+/** Queue videos and playlists (several URLs at once). A single song already done is opened. */
+export async function submit(urls: string[], { force = false, playlist = false } = {}) {
+  askPermission()
+  queue.adding = true
+  queue.error = null
   try {
-    const res = await api.start(url, force)
-    job.song = res.song
-    if (!res.job) {
-      // already done before: just open it
-      Object.assign(job, blank())
-      go(`#/song/${res.song}`)
-      return
+    const res = await api.start(urls, force, playlist)
+    const [first] = res.jobs
+    if (res.jobs.length === 1 && !first.job) {
+      go(`#/song/${first.song}`)
+      return true
     }
-    job.id = res.job
-    follow(res.job)
+    await refreshQueue()
+    return true
   } catch (e) {
-    job.stage = 'error'
-    job.error = (e as Error).message
+    queue.error = (e as Error).message
+    return false
+  } finally {
+    queue.adding = false
   }
 }
 
-/** Attach to a job already running on the server (e.g. started from another tab). */
-export async function resumeJob() {
-  if (job.id && job.stage !== 'done' && job.stage !== 'error') return
-  const [running] = await api.active()
-  if (!running || running.job === job.id) return
-  Object.assign(job, blank(), { id: running.job, song: running.song, url: running.url, stage: 'download' })
-  follow(running.job)
+export const startJob = (url: string, force = false) => submit([url], { force })
+
+export async function removeJob(id: string) {
+  await api.removeJob(id)
+  if (job.id === id && finished(job.stage)) dismissJob()
+  await refreshQueue()
 }
 
-function follow(id: string) {
-  api.events(
+export async function clearFinished() {
+  await api.clearJobs()
+  if (finished(job.stage)) dismissJob()
+  await refreshQueue()
+}
+
+// ---------------------------------------------------------------- following one job's events
+
+let unfollow: (() => void) | null = null
+
+export function follow(q: QueuedJob) {
+  unfollow?.()
+  Object.assign(job, blank(), { id: q.job, song: q.song, url: q.url, stage: 'download' })
+  const id = q.job
+  unfollow = api.events(
     id,
     (e: JobEvent) => {
+      if (job.id !== id) return
       if (e.stage === 'done') {
         job.stage = 'done'
         refreshLibrary()
+        refreshQueue()
+        return
+      }
+      if (e.stage === 'cancelled') {
+        job.stage = 'error'
+        job.error = 'Cancelled'
+        job.eta = null
+        return
+      }
+      if (e.stage === 'error') {
+        job.stage = 'error'
+        job.error = e.error
+        job.hint = e.hint ?? null
+        job.details = e.details ?? null
+        job.eta = null
+        refreshLibrary()
+        refreshQueue()
         return
       }
       if (e.stage === 'download' && e.progress === 0) {
         // replayed from the start: reset per-job collections
         job.pages = []
       }
-      if (e.stage === 'error') {
-        job.stage = 'error'
-        job.error = e.error
-        return
+      if (e.stage !== job.stage) job.eta = null
+      if (e.eta != null) {
+        job.eta = e.eta
+        job.etaAt = Date.now()
       }
       job.stage = e.stage
       job.progress[e.stage] = Math.max(job.progress[e.stage], e.progress ?? 0)
@@ -116,4 +213,12 @@ function follow(id: string) {
   )
 }
 
-export const dismissJob = () => Object.assign(job, blank())
+export function dismissJob() {
+  unfollow?.()
+  unfollow = null
+  const id = job.id
+  Object.assign(job, blank())
+  // forget it on the server too, so it leaves the queue list
+  if (id && queue.jobs.some((j) => j.job === id && (j.status === 'done' || j.status === 'error')))
+    api.removeJob(id).then(refreshQueue, () => {})
+}

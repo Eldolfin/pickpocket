@@ -8,9 +8,12 @@
 //!   consistency check, and pages without trustworthy numbers are placed by playing
 //!   order and content (see [`merge_bars`]).
 
-use crate::glyphs::{self, Glyph, NoSeeds};
+use crate::glyphs::{self, Glyph, GlyphKind, NoSeeds};
 use crate::image::Bgr;
-use crate::model::{Bar, Event, Note, Rect, Tab, TabBar, TabBlock};
+use crate::learn::Sample;
+use crate::model::{
+    Bar, Confidence, Digit, Event, Note, NoteConfidence, Rect, Tab, TabBar, TabBlock,
+};
 use crate::ocr::Ocr;
 use crate::strip::{self, StripTab};
 use rayon::prelude::*;
@@ -52,6 +55,15 @@ pub fn build_bars(tab: &mut StripTab) {
                 x: bbox.x as f64 + bbox.w as f64 / 2.0,
                 tied: text.contains('(') || text.contains(')'),
                 bbox,
+                confidence: tok.iter().map(|g| g.confidence).fold(1.0, f32::min),
+                digits: tok
+                    .iter()
+                    .filter(|g| g.kind == GlyphKind::Digit)
+                    .map(|g| Digit {
+                        label: g.label.clone(),
+                        feat: g.feat.clone(),
+                    })
+                    .collect(),
             })
         })
         .collect();
@@ -124,6 +136,16 @@ pub enum ReadError {
 
 /// Analyse all strips, classify the digits of all of them together, build bars.
 pub fn read_strips(images: &[Bgr], ocr: &dyn Ocr) -> Result<Vec<StripTab>, ReadError> {
+    read_strips_learned(images, ocr, &[])
+}
+
+/// [`read_strips`], with digit samples learned from manual corrections taking part in
+/// the vote (see [`crate::learn`]).
+pub fn read_strips_learned(
+    images: &[Bgr],
+    ocr: &dyn Ocr,
+    learned: &[Sample],
+) -> Result<Vec<StripTab>, ReadError> {
     let mut tabs = images
         .par_iter()
         .enumerate()
@@ -133,7 +155,7 @@ pub fn read_strips(images: &[Bgr], ocr: &dyn Ocr) -> Result<Vec<StripTab>, ReadE
         .collect::<Result<Vec<_>, _>>()?;
     tracing::info!("strips analysed");
     let mut all: Vec<&mut Glyph> = tabs.iter_mut().flat_map(|t| t.glyphs.iter_mut()).collect();
-    glyphs::classify_glyphs(&mut all, ocr, 0.75)?;
+    glyphs::classify_glyphs(&mut all, ocr, 0.75, learned)?;
     for t in &mut tabs {
         build_bars(t);
     }
@@ -265,4 +287,73 @@ pub fn format_tab(bars: &Merged, tabs: &[StripTab], labels: &[String]) -> Tab {
         tab.blocks.push(TabBlock { heading, bars });
     }
     tab
+}
+
+/// Per-note confidence of a tab made by [`format_tab`] from `bars`, in `tab.txt`
+/// order (`confidence.json`).
+pub fn note_confidences(bars: &Merged, tab: &Tab) -> Confidence {
+    let mut notes = vec![];
+    for tab_bar in tab.blocks.iter().flat_map(|b| &b.bars) {
+        let Some(bar) = bars.get(&tab_bar.number) else {
+            continue;
+        };
+        for (e, ev) in bar.events.iter().enumerate() {
+            for (k, nt) in ev.tab_order().into_iter().enumerate() {
+                notes.push(NoteConfidence {
+                    bar: tab_bar.number,
+                    event: e,
+                    note: k,
+                    fret: nt.fret,
+                    string: nt.string,
+                    // two decimals are plenty
+                    confidence: (nt.confidence * 100.0).round() / 100.0,
+                    page: None,
+                    bbox: None,
+                    checked: false,
+                });
+            }
+        }
+    }
+    Confidence {
+        threshold: glyphs::UNCERTAIN_BELOW,
+        notes,
+    }
+}
+
+/// Where each note of `conf` was read, for the review mode: the page it was merged from
+/// (the first of `tabs`, after [`merge_bars`], showing its bar; `pages[i]` is the page
+/// index of `tabs[i]`) and its box on that strip, as fractions of the strip size.
+pub fn locate_notes(conf: &mut Confidence, tabs: &[StripTab], pages: &[usize]) {
+    let mut first: HashMap<i64, (usize, &Bar)> = HashMap::new();
+    for (i, tab) in tabs.iter().enumerate() {
+        for bar in &tab.bars {
+            if let Some(n) = bar.number {
+                first.entry(n).or_insert((i, bar));
+            }
+        }
+    }
+    for nc in &mut conf.notes {
+        let Some(&(i, bar)) = first.get(&nc.bar) else {
+            continue;
+        };
+        let note = bar
+            .events
+            .get(nc.event)
+            .and_then(|ev| ev.tab_order().get(nc.note).copied());
+        let (Some(note), Some(&page)) = (note, pages.get(i)) else {
+            continue;
+        };
+        if (note.fret, note.string) != (nc.fret, nc.string) {
+            continue;
+        }
+        let (w, h) = (tabs[i].image.w as f32, tabs[i].image.h as f32);
+        if w <= 0.0 || h <= 0.0 {
+            continue;
+        }
+        let b = note.bbox;
+        // four decimals: well under a pixel
+        let f = |v: i32, d: f32| (v as f32 / d * 1e4).round() / 1e4;
+        nc.page = Some(page);
+        nc.bbox = Some([f(b.x, w), f(b.y, h), f(b.w, w), f(b.h, h)]);
+    }
 }
