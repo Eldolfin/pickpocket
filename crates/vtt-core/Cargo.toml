@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+ab_glyph = "0.2.33"
 image.workspace = true
 include_dir = { version = "0.7.4", optional = true }
 rayon.workspace = true
@@ -13,7 +14,9 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+ttf-parser = "0.25.1"
 typst = { version = "0.15.1", optional = true }
+typst-assets = { version = "0.15.1", features = ["fonts"] }
 typst-kit = { version = "0.15.1", features = ["embedded-fonts", "scan-fonts"], optional = true }
 typst-layout = { version = "0.15.1", optional = true }
 typst-pdf = { version = "0.15.1", optional = true }

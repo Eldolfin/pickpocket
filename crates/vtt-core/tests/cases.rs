@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use vtt_core::ocr::Ocr;
-use vtt_core::{bars, image, ocr, tabtext, typst};
+use vtt_core::{bars, image, ocr, pages, tabtext, typst};
 
 #[derive(Debug, Deserialize)]
 #[allow(dead_code)]
@@ -51,6 +51,34 @@ fn cases() -> Vec<Case> {
 
 fn check(cond: bool, msg: impl FnOnce() -> String) -> Result<(), Failed> {
     if cond { Ok(()) } else { Err(msg().into()) }
+}
+
+/// Page detection on the small offline clip: same pages (times within tolerance, labels).
+fn pages_found(case: &Case) -> Result<(), Failed> {
+    let data = case.data();
+    let dir = tempdir(&format!("pages-{}", case.name()));
+    let got = pages::extract_pages(
+        &case.dir.join("video.mp4"),
+        &dir,
+        &pages::Options::default(),
+        engine().as_ref(),
+        &mut |_| {},
+        &mut |_| {},
+    )?;
+    let got: Vec<(f64, f64, String)> = got.into_iter().map(|p| (p.start, p.end, p.label)).collect();
+    let tol = data.time_tolerance;
+    check(got.len() == data.pages.len(), || {
+        format!(
+            "{} pages, expected {}: {got:?}",
+            got.len(),
+            data.pages.len()
+        )
+    })?;
+    for (g, e) in got.iter().zip(&data.pages) {
+        let ok = (g.0 - e.0).abs() <= tol && (g.1 - e.1).abs() <= tol && g.2 == e.2;
+        check(ok, || format!("got {g:?}, expected {e:?}"))?;
+    }
+    Ok(())
 }
 
 /// `tab.txt` parses and prints back identically.
@@ -99,15 +127,21 @@ fn engine() -> Arc<dyn Ocr> {
 /// reason). Such checks still run but don't fail; see docs/rust-status.md.
 fn known_difference(check: &str, case: &str) -> Option<String> {
     let tess = ocr::tesseract::version();
-    // The Python tool's tesserocr wheel bundles tesseract 5.5.4; other versions seed a few
-    // glyphs differently. With 5.5.4 the Rust port reproduces every case exactly.
-    let ocr_check = check == "ocr_notes" || check == "ocr_chords";
-    (ocr_check && case == "TFFwfZXMnS0" && tess != "5.5.4").then(|| {
-        format!(
-            "tesseract {tess} (Python: 5.5.4) reads 3 notes differently (bar 7, 62, 101; \
-             bar 62 is actually right with {tess})"
-        )
-    })
+    // The Python tool's tesserocr wheel bundles tesseract 5.5.4; other versions read a few
+    // glyphs/labels differently. With 5.5.4 the Rust port reproduces every case exactly.
+    if tess == "5.5.4" {
+        return None;
+    }
+    let reason = match (check, case) {
+        ("ocr_notes" | "ocr_chords", "TFFwfZXMnS0") => {
+            "3 notes seeded differently (bars 7, 62, 101; bar 62 is actually right with it)"
+        }
+        ("pages", "D4JwjgR0MZk") => {
+            "page 12 label read as \"Reff\" (what the video shows) instead of \"Bridge\""
+        }
+        _ => return None,
+    };
+    Some(format!("tesseract {tess} (Python: 5.5.4): {reason}"))
 }
 
 type Shared = Arc<OnceLock<Result<String, String>>>;
@@ -186,7 +220,8 @@ fn main() {
     let args = Arguments::from_args();
     let mut trials = vec![];
     type Check = fn(&Case) -> Result<(), Failed>;
-    let checks: [(&str, Check); 4] = [
+    let checks: [(&str, Check); 5] = [
+        ("pages", pages_found),
         ("tabtext", tabtext_round_trip),
         ("typst", typst_source),
         ("ocr_notes", ocr_notes),

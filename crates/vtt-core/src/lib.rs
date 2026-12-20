@@ -6,12 +6,15 @@
 
 pub mod bars;
 pub mod cv;
+pub mod draw;
 pub mod geometry;
 pub mod glyphs;
 pub mod image;
 pub mod ink;
 pub mod model;
 pub mod ocr;
+pub mod pages;
 pub mod strip;
 pub mod tabtext;
 pub mod typst;
+pub mod video;
