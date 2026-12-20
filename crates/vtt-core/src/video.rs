@@ -6,7 +6,7 @@
 //! OpenCV's `VideoCapture` (both use swscale with the same defaults).
 
 use crate::image::Bgr;
-use std::io::{BufReader, Read};
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -99,49 +99,58 @@ pub enum Select {
     Indices(Vec<usize>),
 }
 
-/// Decode the selected frames, cropped to rows `[y0, y1)`, calling `f(frame_index,
-/// frame)` for each in order. `f` returns `false` to stop early.
-pub fn decode(
+/// Crop filter for rows `[y0, y1)`, applied *before* the YUV -> BGR conversion (much
+/// less to convert). The crop is widened to even rows so 4:2:0 chroma stays aligned
+/// (then the conversion is bit-identical to converting the full frame); returns the
+/// filter and how many extra rows (top, bottom) to drop afterwards.
+fn crop_filter(info: &VideoInfo, (y0, y1): (usize, usize)) -> (String, usize, usize) {
+    let y0e = y0 - y0 % 2;
+    let mut y1e = y1;
+    if (y1e - y0e) % 2 == 1 && y1e < info.height {
+        y1e += 1;
+    }
+    let f = format!("crop={}:{}:0:{y0e},format=bgr24", info.width, y1e - y0e);
+    (f, y0 - y0e, y1e - y1)
+}
+
+/// Run ffmpeg with `seek` args before the input and a video filter chain ending in BGR,
+/// reading frames of `w` x `h + extra` and handing them (minus the extra rows) to `f`
+/// until it returns false.
+fn run_ffmpeg(
     path: &Path,
-    info: &VideoInfo,
-    select: &Select,
-    rows: (usize, usize),
+    seek: &[String],
+    filters: &str,
+    (w, h): (usize, usize),
+    (skip_top, skip_bottom): (usize, usize),
+    max_frames: Option<usize>,
     mut f: impl FnMut(usize, Bgr) -> bool,
 ) -> Result<(), VideoError> {
-    let (y0, y1) = rows;
-    let (w, h) = (info.width, y1 - y0);
-    let (expr, indices): (String, Vec<usize>) = match select {
-        Select::Every(n) => (format!("not(mod(n\\,{n}))"), vec![]),
-        Select::Indices(idx) => {
-            if idx.is_empty() {
-                return Ok(());
-            }
-            (any_of(idx), idx.clone())
-        }
-    };
-    // convert before cropping: cropping YUV 4:2:0 at an odd row would shift the chroma
-    let filters = format!("select='{expr}',format=bgr24,crop={w}:{h}:0:{y0}");
-    let mut child = Command::new("ffmpeg")
-        .args(["-v", "error", "-nostdin", "-i"])
-        .arg(path)
-        .arg("-an")
-        .arg("-vf")
-        .arg(&filters)
-        .args([
-            "-fps_mode",
-            "passthrough",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "bgr24",
-            "-",
-        ])
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-v", "error", "-nostdin"])
+        .args(seek)
+        .arg("-i")
+        .arg(path);
+    cmd.args(["-an", "-vf", filters]);
+    if let Some(n) = max_frames {
+        cmd.args(["-frames:v", &n.to_string()]);
+    }
+    cmd.args([
+        "-fps_mode",
+        "passthrough",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "bgr24",
+        "-",
+    ]);
+    let mut child = cmd
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| VideoError::Spawn("ffmpeg", e))?;
-    let mut stdout = BufReader::with_capacity(1 << 22, child.stdout.take().expect("stdout"));
-    let size = w * h * 3;
+    let mut stdout = child.stdout.take().expect("stdout");
+    let full_h = h + skip_top + skip_bottom;
+    let size = w * full_h * 3;
     let mut k = 0usize;
     let mut stopped = false;
     loop {
@@ -151,18 +160,15 @@ pub fn decode(
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(e) => return Err(VideoError::Decode(e.to_string())),
         }
-        let idx = match select {
-            Select::Every(n) => k * n,
-            Select::Indices(_) => match indices.get(k) {
-                Some(&i) => i,
-                None => break,
-            },
-        };
-        k += 1;
-        if !f(idx, Bgr::from_vec(w, h, 3, buf)) {
+        if skip_top + skip_bottom > 0 {
+            buf.truncate((full_h - skip_bottom) * w * 3);
+            buf.drain(..skip_top * w * 3);
+        }
+        if !f(k, Bgr::from_vec(w, h, 3, buf)) {
             stopped = true;
             break;
         }
+        k += 1;
     }
     drop(stdout);
     if stopped {
@@ -179,6 +185,71 @@ pub fn decode(
     Ok(())
 }
 
+/// Decode the selected frames sequentially, cropped to rows `[y0, y1)`, calling
+/// `f(frame_index, frame)` for each in order. `f` returns `false` to stop early.
+pub fn decode(
+    path: &Path,
+    info: &VideoInfo,
+    select: &Select,
+    rows: (usize, usize),
+    mut f: impl FnMut(usize, Bgr) -> bool,
+) -> Result<(), VideoError> {
+    let (crop, top, bottom) = crop_filter(info, rows);
+    let expr = match select {
+        Select::Every(n) => format!("not(mod(n\\,{n}))"),
+        Select::Indices(idx) if idx.is_empty() => return Ok(()),
+        Select::Indices(idx) => any_of(idx),
+    };
+    let filters = format!("select='{expr}',{crop}");
+    run_ffmpeg(
+        path,
+        &[],
+        &filters,
+        (info.width, rows.1 - rows.0),
+        (top, bottom),
+        None,
+        |k, frame| {
+            let idx = match select {
+                Select::Every(n) => k * n,
+                Select::Indices(idx) => match idx.get(k) {
+                    Some(&i) => i,
+                    None => return false,
+                },
+            };
+            f(idx, frame)
+        },
+    )
+}
+
+/// One frame by index, cropped to rows `[y0, y1)`, using an accurate seek (ffmpeg
+/// decodes from the previous keyframe and drops frames before the target time). Exact
+/// for constant frame rate videos.
+pub fn frame_at(
+    path: &Path,
+    info: &VideoInfo,
+    idx: usize,
+    rows: (usize, usize),
+) -> Result<Bgr, VideoError> {
+    let (crop, top, bottom) = crop_filter(info, rows);
+    // halfway between the previous frame and this one: robust to timestamp rounding
+    let t = ((idx as f64 - 0.5) / info.fps).max(0.0);
+    let seek = ["-ss".to_string(), format!("{t:.6}")];
+    let mut out = None;
+    run_ffmpeg(
+        path,
+        &seek,
+        &crop,
+        (info.width, rows.1 - rows.0),
+        (top, bottom),
+        Some(1),
+        |_, f| {
+            out = Some(f);
+            false
+        },
+    )?;
+    out.ok_or_else(|| VideoError::Decode(format!("no frame {idx}")))
+}
+
 /// `select` expression true for the given frame indices: a balanced tree of sums
 /// (ffmpeg's expression parser limits the nesting depth, which a flat `a+b+c...` chain
 /// of more than ~100 terms exceeds).
@@ -192,25 +263,73 @@ fn any_of(idx: &[usize]) -> String {
     }
 }
 
-/// Decode a few frames (full height) by index.
+/// Number of keyframes (from the packet flags: no decoding).
+pub fn keyframe_count(path: &Path) -> Result<usize, VideoError> {
+    let out = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "packet=flags",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .map_err(|e| VideoError::Spawn("ffprobe", e))?;
+    if !out.status.success() {
+        return Err(VideoError::Probe(
+            String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| l.starts_with('K'))
+        .count())
+}
+
+/// The keyframes with the given ordinals (0 = first keyframe; sorted), full height,
+/// cheaply: the decoder skips all other frames.
+pub fn keyframes<T>(
+    path: &Path,
+    info: &VideoInfo,
+    wanted: &[usize],
+    map: impl Fn(Bgr) -> T,
+) -> Result<Vec<T>, VideoError> {
+    let (crop, top, bottom) = crop_filter(info, (0, info.height));
+    let mut out = vec![];
+    let skip = ["-skip_frame".to_string(), "nokey".to_string()];
+    let last = wanted.last().copied().unwrap_or(0);
+    run_ffmpeg(
+        path,
+        &skip,
+        &crop,
+        (info.width, info.height),
+        (top, bottom),
+        None,
+        |k, f| {
+            if wanted.binary_search(&k).is_ok() {
+                out.push(map(f));
+            }
+            k < last
+        },
+    )?;
+    Ok(out)
+}
+
+/// A few full frames by index, decoded in parallel with seeks.
 pub fn frames_at(
     path: &Path,
     info: &VideoInfo,
     indices: &[usize],
 ) -> Result<Vec<(usize, Bgr)>, VideoError> {
+    use rayon::prelude::*;
     let mut idx = indices.to_vec();
     idx.sort_unstable();
     idx.dedup();
-    let mut out = vec![];
-    decode(
-        path,
-        info,
-        &Select::Indices(idx),
-        (0, info.height),
-        |i, f| {
-            out.push((i, f));
-            true
-        },
-    )?;
-    Ok(out)
+    idx.par_iter()
+        .map(|&i| frame_at(path, info, i, (0, info.height)).map(|f| (i, f)))
+        .collect()
 }

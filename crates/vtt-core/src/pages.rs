@@ -167,17 +167,31 @@ fn linspace(start: f64, stop: f64, num: usize) -> Vec<f64> {
 /// The classic light strip at the bottom if there is one (median top over frames sampled
 /// across the video); otherwise wherever a 6-line staff is visible (tab in the middle of
 /// the screen, light-on-dark tab, ...).
+///
+/// The samples are the keyframes nearest to `samples` positions spread over the video
+/// (decoding only keyframes is much cheaper than seeking to exact frames); with too few
+/// keyframes, exact frames are decoded.
 pub fn detect_region(path: &Path, info: &VideoInfo, samples: usize) -> Result<Region, PagesError> {
     let h = info.height;
-    let idx: Vec<usize> = linspace(0.0, info.frames.saturating_sub(1) as f64, samples + 2)
-        [1..=samples]
-        .iter()
-        .map(|&i| i as usize)
-        .collect();
-    let grays: Vec<Gray> = video::frames_at(path, info, &idx)?
-        .into_iter()
-        .map(|(_, f)| cv::gray(&f))
-        .collect();
+    let positions = &linspace(0.0, 1.0, samples + 2)[1..=samples];
+    let n = video::keyframe_count(path)?;
+    let grays: Vec<Gray> = if n >= samples / 2 {
+        let mut picked: Vec<usize> = positions
+            .iter()
+            .map(|p| (p * (n - 1) as f64).round() as usize)
+            .collect();
+        picked.dedup();
+        video::keyframes(path, info, &picked, |f| cv::gray(&f))?
+    } else {
+        let idx: Vec<usize> = positions
+            .iter()
+            .map(|p| (p * info.frames.saturating_sub(1) as f64) as usize)
+            .collect();
+        video::frames_at(path, info, &idx)?
+            .iter()
+            .map(|(_, f)| cv::gray(f))
+            .collect()
+    };
     let tops: Vec<f64> = grays
         .iter()
         .filter_map(|g| strip_top(g, h / 10))
@@ -287,13 +301,41 @@ pub fn change(a: &Mask, b: &Mask) -> f64 {
     out
 }
 
+/// A sampled frame (rows from `crop_top` to the region bottom), LZ4-compressed: the
+/// frames of the pages still being decided are kept in memory so that the median strips
+/// and labels don't need a second decoding pass.
+struct Packed {
+    w: usize,
+    h: usize,
+    data: Vec<u8>,
+}
+
+impl Packed {
+    fn new(img: &Bgr) -> Self {
+        Self {
+            w: img.w,
+            h: img.h,
+            data: lz4_flex::compress_prepend_size(&img.data),
+        }
+    }
+
+    fn unpack(&self) -> Bgr {
+        Bgr::from_vec(
+            self.w,
+            self.h,
+            3,
+            lz4_flex::decompress_size_prepended(&self.data).expect("lz4"),
+        )
+    }
+}
+
 /// A run of samples showing the same page (or no tab: `mask` None).
 struct Segment {
     start: f64,
     end: f64,
     mask: Option<Mask>,
     last: Option<Mask>,
-    frames: Vec<usize>,
+    frames: Vec<(usize, Packed)>,
 }
 
 /// Python's `round(x, 2)` (close enough: binary floats rounded half to even).
@@ -301,8 +343,22 @@ fn round2(x: f64) -> f64 {
     (x * 100.0).round_ties_even() / 100.0
 }
 
+/// One analysed sample.
+struct Sample {
+    idx: usize,
+    mask: Mask,
+    has_tab: bool,
+    frame: Option<Packed>,
+}
+
 /// Find the distinct tab pages of a video. Writes `frames/page_NNN_strip.png` and
-/// `page_NNN_frame.jpg`, `pages.json` and `contact_sheet.jpg` into `out_dir`.
+/// `page_NNN_frame.jpg` (the label area + strip of a frame), `pages.json` and
+/// `contact_sheet.jpg` into `out_dir`.
+///
+/// One decoding pass: ffmpeg streams every `fps / sample_fps`-th frame, a pool of
+/// threads computes ink masks, segmentation runs online in playing order, and each page
+/// is finished (median strip, label) by a worker thread as soon as it can no longer be
+/// merged with the next one.
 pub fn extract_pages(
     path: &Path,
     out_dir: &Path,
@@ -311,136 +367,218 @@ pub fn extract_pages(
     on_progress: &mut dyn FnMut(f64),
     on_page: &mut dyn FnMut(&Page),
 ) -> Result<Vec<Page>, PagesError> {
+    use rayon::prelude::*;
+    use std::sync::mpsc;
+
+    let t0 = std::time::Instant::now();
     let info = video::probe(path)?;
     let region = detect_region(path, &info, 30)?;
+    tracing::info!("region {region:?} in {:.2}s", t0.elapsed().as_secs_f64());
     let (top, height) = (region.top, region.bottom);
     let min_ink = 0.01; // below this, there's no tab displayed (e.g. title card)
     let fps = info.fps;
-
-    // 1. Sample frames and group consecutive ones with the same ink into segments.
     let step = 1.max((fps / opts.sample_fps).round_ties_even() as usize);
+    // the label area above the strip is kept too (label OCR)
     let crop_top = top.saturating_sub(info.width * 9 / 192);
-    let mut segments: Vec<Segment> = vec![];
-    video::decode(
-        path,
-        &info,
-        &Select::Every(step),
-        (crop_top, height),
-        |idx, frame| {
-            let strip = region.crop(&frame, crop_top);
-            let mask = ink(&strip);
-            let t = idx as f64 / fps;
-            if idx % (step * 20) == 0 {
-                on_progress((idx as f64 / info.frames.max(1) as f64).min(1.0));
-            }
-            let has_tab = mask.mean() > min_ink
-                && if region.at_bottom {
-                    // the strip must still be there (cropped frame: see strip_top's walk)
-                    strip_top(&cv::gray(&frame), (height - top) / 2).is_some()
-                } else {
-                    find_staff(&cv::gray(&strip), true).is_some()
-                };
-            let cur_has_mask = segments.last().map(|s| s.mask.is_some());
-            if !has_tab {
-                if cur_has_mask == Some(true) {
-                    segments.push(Segment {
-                        start: t,
-                        end: t,
-                        mask: None,
-                        last: None,
-                        frames: vec![],
-                    });
-                }
-            } else if cur_has_mask != Some(true)
-                || change(segments.last().unwrap().last.as_ref().unwrap(), &mask)
-                    > opts.change_threshold
-            {
-                segments.push(Segment {
-                    start: t,
-                    end: t,
-                    mask: Some(mask.clone()),
-                    last: Some(mask),
-                    frames: vec![idx],
-                });
-            } else {
-                // compare consecutive samples: page flips are abrupt, playhead drift is not
-                let cur = segments.last_mut().unwrap();
-                cur.frames.push(idx);
-                cur.last = Some(mask);
-            }
-            if let Some(s) = segments.last_mut() {
-                s.end = t;
-            }
-            true
-        },
-    )?;
 
-    // 2. Keep stable tab segments; merge a segment into the previous one if it's the same
-    //    page (happens when a short transition/fade split it).
-    let mut kept: Vec<Segment> = vec![];
-    for seg in segments {
-        let Some(mask) = &seg.mask else { continue };
-        if seg.end - seg.start < opts.min_duration {
-            continue;
-        }
-        if let Some(prev) = kept.last_mut()
-            && change(prev.last.as_ref().unwrap(), mask) <= opts.change_threshold
-        {
-            prev.end = seg.end;
-            prev.frames.extend(&seg.frames);
-            prev.last = seg.last;
-        } else {
-            kept.push(seg);
-        }
-    }
-
-    // 3. Per page: median strip of a few frames spread over the page, label vote.
     let frames_dir = out_dir.join("frames");
     std::fs::create_dir_all(&frames_dir)?;
     for entry in std::fs::read_dir(&frames_dir)?.flatten() {
         std::fs::remove_file(entry.path())?;
     }
-    let picks: Vec<Vec<usize>> = kept
-        .iter()
-        .map(|seg| {
-            let n = seg.frames.len() as f64;
-            let mut p: Vec<usize> = linspace(n * 0.1, n * 0.9 - 1.0, 5)
-                .into_iter()
-                .map(|k| seg.frames[k.max(0.0) as usize])
-                .collect();
-            p.sort_unstable();
-            p.dedup();
-            p
-        })
-        .collect();
-    let all: Vec<usize> = picks.iter().flatten().copied().collect();
-    let decoded: std::collections::HashMap<usize, Bgr> =
-        video::frames_at(path, &info, &all)?.into_iter().collect();
-    let mut pages = vec![];
-    for (i, (seg, idxs)) in kept.iter().zip(&picks).enumerate() {
-        let frames: Vec<&Bgr> = idxs.iter().filter_map(|k| decoded.get(k)).collect();
-        if frames.is_empty() {
-            continue;
+
+    let analyse = |idx: usize, frame: Bgr| -> Sample {
+        let strip = region.crop(&frame, crop_top);
+        let mask = ink(&strip);
+        let has_tab = mask.mean() > min_ink
+            && if region.at_bottom {
+                // the strip must still be there (on the cropped frame: strip_top's walk
+                // stops long before the crop's top edge either way)
+                strip_top(&cv::gray(&frame), (height - top) / 2).is_some()
+            } else {
+                find_staff(&cv::gray(&strip), true).is_some()
+            };
+        // only frames showing a tab can end up in a page
+        let frame = if has_tab {
+            Some(Packed::new(&frame))
+        } else {
+            None
+        };
+        Sample {
+            idx,
+            mask,
+            has_tab,
+            frame,
         }
-        let crops: Vec<Bgr> = frames.iter().map(|f| region.crop(f, 0)).collect();
+    };
+
+    // Page finishing (worker thread): picks, median strip, label vote, files.
+    let label_ocr = crate::ocr::Cached::new(ocr);
+    let finish = |i: usize, seg: Segment| -> Result<Page, PagesError> {
+        let n = seg.frames.len() as f64;
+        let mut picks: Vec<usize> = linspace(n * 0.1, n * 0.9 - 1.0, 5)
+            .into_iter()
+            .map(|k| k.max(0.0) as usize)
+            .collect();
+        picks.sort_unstable();
+        picks.dedup(); // positions; frame indices are increasing so this matches Python's set
+        let frames: Vec<Bgr> = picks.iter().map(|&k| seg.frames[k].1.unpack()).collect();
+        let crops: Vec<Bgr> = frames.iter().map(|f| region.crop(f, crop_top)).collect();
         let strip = median_image(&crops);
         let strip_path = frames_dir.join(format!("page_{i:03}_strip.png"));
         let frame_path = frames_dir.join(format!("page_{i:03}_frame.jpg"));
         image::save(&strip, &strip_path, 95)?;
-        image::save(frames[frames.len() / 2], &frame_path, 90)?;
+        image::save(&frames[frames.len() / 2], &frame_path, 90)?;
         // the label OCR is a bit noisy: vote over the same frames
-        let votes: Vec<String> = frames.iter().map(|f| read_label(f, top, ocr)).collect();
-        let page = Page {
+        let t_label = std::time::Instant::now();
+        let votes: Vec<String> = frames
+            .par_iter()
+            .map(|f| read_label(f, top - crop_top, &label_ocr))
+            .collect();
+        tracing::debug!(
+            "page {i}: labels in {:.2}s",
+            t_label.elapsed().as_secs_f64()
+        );
+        Ok(Page {
             index: i,
             start: round2(seg.start),
             end: round2(seg.end),
             strip: strip_path,
             frame: frame_path,
             label: majority(&votes),
+        })
+    };
+
+    let mut pages: Vec<Page> = vec![];
+    std::thread::scope(|scope| -> Result<(), PagesError> {
+        let (frame_tx, frame_rx) = mpsc::sync_channel::<(usize, Bgr)>(48);
+        let decoder = scope.spawn(|| {
+            video::decode(
+                path,
+                &info,
+                &Select::Every(step),
+                (crop_top, height),
+                move |idx, f| frame_tx.send((idx, f)).is_ok(),
+            )
+        });
+        let (page_tx, page_rx) = mpsc::channel::<(usize, Segment)>();
+        let (done_tx, done_rx) = mpsc::channel::<Result<Page, PagesError>>();
+        let finisher = scope.spawn(move || {
+            for (i, seg) in page_rx {
+                if done_tx.send(finish(i, seg)).is_err() {
+                    break;
+                }
+            }
+        });
+
+        // Online segmentation (same rules as a two-step pass over all samples):
+        // 1. consecutive samples with the same ink form segments;
+        // 2. stable segments are kept, merged into the previous kept one if it's the same
+        //    page (a short transition/fade split it).
+        let mut cur: Option<Segment> = None;
+        let mut kept: Option<Segment> = None;
+        let mut n_kept = 0usize;
+        let mut complete = |seg: Segment, kept: &mut Option<Segment>| {
+            let Some(mask) = &seg.mask else { return };
+            if seg.end - seg.start < opts.min_duration {
+                return;
+            }
+            if let Some(prev) = kept.as_mut()
+                && change(prev.last.as_ref().expect("kept has ink"), mask) <= opts.change_threshold
+            {
+                prev.end = seg.end;
+                prev.frames.extend(seg.frames);
+                prev.last = seg.last;
+            } else if let Some(prev) = kept.replace(seg) {
+                let _ = page_tx.send((n_kept, prev));
+                n_kept += 1;
+            }
         };
-        on_page(&page);
-        pages.push(page);
-    }
+        let mut batch: Vec<(usize, Bgr)> = Vec::with_capacity(32);
+        let mut deliver = |pages: &mut Vec<Page>| -> Result<(), PagesError> {
+            while let Ok(p) = done_rx.try_recv() {
+                let p = p?;
+                on_page(&p);
+                pages.push(p);
+            }
+            Ok(())
+        };
+        loop {
+            batch.clear();
+            match frame_rx.recv() {
+                Ok(f) => batch.push(f),
+                Err(_) => break,
+            }
+            while batch.len() < 32
+                && let Ok(f) = frame_rx.try_recv()
+            {
+                batch.push(f);
+            }
+            let tb = std::time::Instant::now();
+            let nb = batch.len();
+            let samples: Vec<Sample> = batch
+                .par_drain(..)
+                .map(|(idx, f)| analyse(idx, f))
+                .collect();
+            tracing::trace!("batch of {nb} in {:.1}ms", tb.elapsed().as_secs_f64() * 1e3);
+            for s in samples {
+                let t = s.idx as f64 / fps;
+                if s.idx % (step * 20) == 0 {
+                    on_progress((s.idx as f64 / info.frames.max(1) as f64).min(1.0));
+                }
+                let cur_has_mask = cur.as_ref().map(|c| c.mask.is_some());
+                if !s.has_tab {
+                    if cur_has_mask == Some(true) {
+                        let done = cur.replace(Segment {
+                            start: t,
+                            end: t,
+                            mask: None,
+                            last: None,
+                            frames: vec![],
+                        });
+                        complete(done.expect("segment"), &mut kept);
+                    }
+                } else if cur_has_mask != Some(true)
+                    || change(cur.as_ref().unwrap().last.as_ref().unwrap(), &s.mask)
+                        > opts.change_threshold
+                {
+                    let new = Segment {
+                        start: t,
+                        end: t,
+                        mask: Some(s.mask.clone()),
+                        last: Some(s.mask),
+                        frames: vec![(s.idx, s.frame.expect("tab frame"))],
+                    };
+                    if let Some(done) = cur.replace(new) {
+                        complete(done, &mut kept);
+                    }
+                } else {
+                    // compare consecutive samples: page flips are abrupt, playhead drift is not
+                    let c = cur.as_mut().unwrap();
+                    c.frames.push((s.idx, s.frame.expect("tab frame")));
+                    c.last = Some(s.mask);
+                }
+                if let Some(c) = cur.as_mut() {
+                    c.end = t;
+                }
+            }
+            deliver(&mut pages)?;
+        }
+        if let Some(done) = cur.take() {
+            complete(done, &mut kept);
+        }
+        tracing::info!("scan done at {:.2}s", t0.elapsed().as_secs_f64());
+        if let Some(last) = kept.take() {
+            let _ = page_tx.send((n_kept, last));
+        }
+        drop(page_tx); // the finisher ends after the last page
+        finisher.join().expect("finisher thread");
+        tracing::info!("pages finished at {:.2}s", t0.elapsed().as_secs_f64());
+        deliver(&mut pages)?;
+        decoder.join().expect("decoder thread")?;
+        Ok(())
+    })?;
+    tracing::info!("pages done at {:.2}s", t0.elapsed().as_secs_f64());
     std::fs::write(
         out_dir.join("pages.json"),
         serde_json::to_string_pretty(&pages).expect("json"),

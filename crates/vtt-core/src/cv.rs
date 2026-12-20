@@ -578,50 +578,126 @@ pub fn at_replicate<T: Copy + Default>(img: &Img<T>, x: i64, y: i64) -> T {
 
 // ------------------------------------------------------------------ morphology
 
-/// Sliding max/min along one axis with a window of `k` starting `anchor` before the
-/// pixel; out-of-image pixels are ignored (OpenCV's default morphology border).
-fn morph_1d<T: Copy + Ord>(line: &[T], k: usize, anchor: usize, max: bool, out: &mut [T]) {
-    let n = line.len() as i64;
-    for (i, o) in out.iter_mut().enumerate() {
-        let a = (i as i64 - anchor as i64).max(0);
-        let b = (i as i64 - anchor as i64 + k as i64).min(n);
-        let window = &line[a as usize..b as usize];
-        *o = if max {
-            *window.iter().max().expect("window")
+/// Pixel types morphology works on, with the identity elements of max and min.
+pub trait MorphValue: Copy + Ord + Default + Send + Sync {
+    const LOWEST: Self;
+    const HIGHEST: Self;
+}
+
+impl MorphValue for bool {
+    const LOWEST: Self = false;
+    const HIGHEST: Self = true;
+}
+
+impl MorphValue for u8 {
+    const LOWEST: Self = u8::MIN;
+    const HIGHEST: Self = u8::MAX;
+}
+
+impl MorphValue for i16 {
+    const LOWEST: Self = i16::MIN;
+    const HIGHEST: Self = i16::MAX;
+}
+
+#[inline]
+fn pick<T: Ord>(max: bool, a: T, b: T) -> T {
+    if max { a.max(b) } else { a.min(b) }
+}
+
+/// Sliding max/min of `line` over windows `[i - anchor, i - anchor + k)`; pixels outside
+/// the line are ignored (OpenCV's default morphology border). Van Herk / Gil-Werman:
+/// O(1) per pixel whatever `k`.
+fn morph_1d<T: MorphValue>(line: &[T], k: usize, anchor: usize, max: bool, out: &mut [T]) {
+    let n = line.len();
+    let id = if max { T::LOWEST } else { T::HIGHEST };
+    // padded line: anchor identities before, k - 1 - anchor after
+    let len = n + k - 1;
+    let ext = |i: usize| -> T {
+        if i < anchor || i >= anchor + n {
+            id
         } else {
-            *window.iter().min().expect("window")
+            line[i - anchor]
+        }
+    };
+    let mut g = vec![id; len]; // prefix op within blocks of k
+    let mut h = vec![id; len]; // suffix op within blocks of k
+    for i in 0..len {
+        g[i] = if i % k == 0 {
+            ext(i)
+        } else {
+            pick(max, g[i - 1], ext(i))
         };
+    }
+    for i in (0..len).rev() {
+        h[i] = if i % k == k - 1 || i == len - 1 {
+            ext(i)
+        } else {
+            pick(max, h[i + 1], ext(i))
+        };
+    }
+    for (i, o) in out.iter_mut().enumerate().take(n) {
+        *o = pick(max, h[i], g[i + k - 1]);
     }
 }
 
 /// Dilate (`max = true`) or erode a single-channel image with a `kw` x `kh` rectangle
 /// anchored at its centre (`k / 2`), like `cv2.dilate` / `cv2.erode`.
-pub fn morph_rect<T: Copy + Ord + Default>(
-    img: &Img<T>,
-    kw: usize,
-    kh: usize,
-    max: bool,
-) -> Img<T> {
+pub fn morph_rect<T: MorphValue>(img: &Img<T>, kw: usize, kh: usize, max: bool) -> Img<T> {
     assert_eq!(img.ch, 1);
+    let (w, h) = (img.w, img.h);
     let mut tmp = img.clone();
     if kw > 1 {
-        for y in 0..img.h {
-            let line = img.row(y).to_vec();
-            morph_1d(&line, kw, kw / 2, max, tmp.row_mut(y));
+        for y in 0..h {
+            morph_1d(img.row(y), kw, kw / 2, max, tmp.row_mut(y));
         }
     }
-    let mut out = tmp.clone();
-    if kh > 1 {
-        let mut col = vec![T::default(); img.h];
-        let mut res = vec![T::default(); img.h];
-        for x in 0..img.w {
-            for (y, c) in col.iter_mut().enumerate() {
-                *c = tmp.get(x, y);
+    if kh <= 1 || h == 0 {
+        return tmp;
+    }
+    // vertical pass, row-vectorised van Herk / Gil-Werman over padded rows
+    let (k, anchor) = (kh, kh / 2);
+    let id = if max { T::LOWEST } else { T::HIGHEST };
+    let len = h + k - 1;
+    let row =
+        |i: usize| -> Option<&[T]> { (i >= anchor && i < anchor + h).then(|| tmp.row(i - anchor)) };
+    let mut g = vec![id; len * w];
+    let mut hh = vec![id; len * w];
+    for i in 0..len {
+        let start = i % k == 0;
+        let (before, cur) = g.split_at_mut(i * w);
+        let cur = &mut cur[..w];
+        match (row(i), start) {
+            (Some(r), true) => cur.copy_from_slice(r),
+            (None, true) => {}
+            (Some(r), false) => {
+                let prev = &before[(i - 1) * w..];
+                for x in 0..w {
+                    cur[x] = pick(max, prev[x], r[x]);
+                }
             }
-            morph_1d(&col, kh, kh / 2, max, &mut res);
-            for (y, &r) in res.iter().enumerate() {
-                out.data[y * img.w + x] = r;
+            (None, false) => cur.copy_from_slice(&before[(i - 1) * w..i * w]),
+        }
+    }
+    for i in (0..len).rev() {
+        let end = i % k == k - 1 || i == len - 1;
+        let (cur, after) = hh.split_at_mut((i + 1) * w);
+        let cur = &mut cur[i * w..];
+        match (row(i), end) {
+            (Some(r), true) => cur.copy_from_slice(r),
+            (None, true) => {}
+            (Some(r), false) => {
+                for x in 0..w {
+                    cur[x] = pick(max, after[x], r[x]);
+                }
             }
+            (None, false) => cur.copy_from_slice(&after[..w]),
+        }
+    }
+    let mut out = Img::new(w, h, 1);
+    for y in 0..h {
+        let (a, b) = (&hh[y * w..(y + 1) * w], &g[(y + k - 1) * w..(y + k) * w]);
+        for (x, o) in out.row_mut(y).iter_mut().enumerate() {
+            *o = pick(max, a[x], b[x]);
         }
     }
     out

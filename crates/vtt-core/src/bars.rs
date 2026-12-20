@@ -131,8 +131,12 @@ pub fn read_strips(images: &[Bgr], ocr: &dyn Ocr) -> Result<Vec<StripTab>, ReadE
             strip::analyse_strip(im, ocr).map_err(|source| ReadError::Staff { index, source })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    tracing::info!("strips analysed");
     let mut all: Vec<&mut Glyph> = tabs.iter_mut().flat_map(|t| t.glyphs.iter_mut()).collect();
-    glyphs::classify_glyphs(&mut all, ocr, 0.75)?;
+    // identical binarised glyph images (same digit, same rendering) are read once
+    let cached = crate::ocr::Cached::new(ocr);
+    glyphs::classify_glyphs(&mut all, &cached, 0.75)?;
+    tracing::info!("glyph OCR: {} distinct images", cached.len());
     for t in &mut tabs {
         build_bars(t);
     }

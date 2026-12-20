@@ -167,7 +167,9 @@ pub fn read_pages(pages: &[Page], out_dir: &Path, ocr: &dyn Ocr) -> Result<Strin
         .iter()
         .map(|p| image::load_bgr(&p.strip))
         .collect::<Result<Vec<_>, _>>()?;
+    let t0 = std::time::Instant::now();
     let mut tabs = bars::read_strips(&images, ocr)?;
+    tracing::info!("strips read in {:.2}s", t0.elapsed().as_secs_f64());
     let mut overlays = vec![];
     for (p, tab) in pages.iter().zip(&tabs) {
         let ov = debug_overlay(&tab.image, tab);
@@ -282,8 +284,10 @@ pub fn build(work: &Path, text: &str) -> Result<Option<String>, PipelineError> {
         &typ,
         typst::to_typst(text, &meta.title, &meta.music, &meta.arranged),
     )?;
+    let t0 = std::time::Instant::now();
     let result =
         typst::compile_pdf(&typ).and_then(|_| typst::compile_svgs(&typ, &work.join("preview")));
+    tracing::info!("typst in {:.2}s", t0.elapsed().as_secs_f64());
     Ok(result.err().map(|e| e.to_string()))
 }
 

@@ -28,6 +28,49 @@ pub trait Ocr: Send + Sync {
     fn read(&self, img: &Gray, psm: Psm, whitelist: &str) -> String;
 }
 
+/// Memoises another engine: identical images are read once. Results are unchanged
+/// (engines are deterministic); useful where the same image recurs, e.g. a section
+/// label binarised from several frames of the same page.
+pub struct Cached<'a> {
+    inner: &'a dyn Ocr,
+    cache: std::sync::Mutex<std::collections::HashMap<CacheKey, String>>,
+}
+
+/// (mode, whitelist, image width, image bytes).
+type CacheKey = (Psm, String, usize, Vec<u8>);
+
+impl<'a> Cached<'a> {
+    pub fn new(inner: &'a dyn Ocr) -> Self {
+        Self {
+            inner,
+            cache: Default::default(),
+        }
+    }
+}
+
+impl Cached<'_> {
+    /// Number of distinct images read so far.
+    pub fn len(&self) -> usize {
+        self.cache.lock().expect("cache").len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl Ocr for Cached<'_> {
+    fn read(&self, img: &Gray, psm: Psm, whitelist: &str) -> String {
+        let key = (psm, whitelist.to_string(), img.w, img.data.clone());
+        if let Some(t) = self.cache.lock().expect("cache").get(&key) {
+            return t.clone();
+        }
+        let t = self.inner.read(img, psm, whitelist);
+        self.cache.lock().expect("cache").insert(key, t.clone());
+        t
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum OcrError {
     #[error("no OCR engine available: build with the `tesseract` feature")]

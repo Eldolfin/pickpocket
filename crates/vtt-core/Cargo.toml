@@ -8,6 +8,7 @@ edition.workspace = true
 ab_glyph = "0.2.33"
 image.workspace = true
 include_dir = { version = "0.7.4", optional = true }
+lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
 rayon.workspace = true
 regex.workspace = true
 serde.workspace = true
@@ -25,6 +26,7 @@ typst-svg = { version = "0.15.1", optional = true }
 [dev-dependencies]
 libtest-mimic.workspace = true
 serde_json.workspace = true
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
 [[test]]
 name = "cases"

@@ -68,6 +68,9 @@ impl Engine {
             }
             TessBaseAPISetPageSegMode(h, psm as c_int);
             TessBaseAPISetVariable(h, c"classify_enable_learning".as_ptr(), c"0".as_ptr());
+            // no debug chatter ("Image too small to scale!!") on stderr
+            let null = if cfg!(windows) { c"NUL" } else { c"/dev/null" };
+            TessBaseAPISetVariable(h, c"debug_file".as_ptr(), null.as_ptr());
             if !whitelist.is_empty() {
                 let wl = CString::new(whitelist).expect("whitelist without NUL");
                 TessBaseAPISetVariable(h, c"tessedit_char_whitelist".as_ptr(), wl.as_ptr());
