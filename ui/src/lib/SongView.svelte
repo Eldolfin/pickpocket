@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Download, ExternalLink, FileText, Layers, Loader2, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-svelte'
+  import { Archive, Download, ExternalLink, FileText, Layers, Loader2, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
-  import { api, type SongDetail } from './api'
+  import { api, exportUrl, type SongDetail } from './api'
   import Editor from './Editor.svelte'
   import PagesView from './PagesView.svelte'
   import SheetPreview from './SheetPreview.svelte'
@@ -105,6 +105,7 @@
         </button>
       {/each}
       <div class="ml-auto flex gap-1 pb-1.5">
+        <a class="btn-ghost px-2.5 py-1.5 text-xs" href={exportUrl(id)} title="Back up this song (zip, without the video)"><Archive size={14} /> Export</a>
         <button class="btn-ghost px-2.5 py-1.5 text-xs" onclick={rerun} title="Process the video again"><RotateCcw size={14} /> Re-run</button>
         <button class="btn-ghost px-2.5 py-1.5 text-xs hover:border-rose-500/40 hover:text-rose-300" onclick={remove} title="Delete"><Trash2 size={14} /></button>
       </div>
