@@ -4,14 +4,19 @@
   import About from './lib/About.svelte'
   import Home from './lib/Home.svelte'
   import SongView from './lib/SongView.svelte'
-  import { go, job, refreshHealth, route, system } from './lib/state.svelte'
+  import { go, job, queue, refreshHealth, refreshQueue, route, system } from './lib/state.svelte'
   import { cycleTheme, theme } from './lib/theme.svelte'
 
   const themeLabel = $derived({ system: 'Theme: system', light: 'Theme: light', dark: 'Theme: dark' }[theme.pref])
+  const waiting = $derived(queue.jobs.filter((j) => j.status === 'queued').length)
 
-  // once at start, for the warning dot (the System page re-checks)
   onMount(() => {
+    // once at start, for the warning dot (the System page re-checks)
     if (route.current.name !== 'about') refreshHealth()
+    // keep the queue fresh and follow whichever job is running, on every page
+    refreshQueue()
+    const t = setInterval(() => refreshQueue().catch(() => {}), 3000)
+    return () => clearInterval(t)
   })
 </script>
 
@@ -29,7 +34,7 @@
       {#if job.stage && job.stage !== 'done' && job.stage !== 'error' && route.current.name !== 'home'}
         <button class="btn-ghost" onclick={() => go('#/')}>
           <span class="size-1.5 rounded-full bg-accent"></span>
-          <span class="hidden sm:inline">Processing</span>
+          <span class="hidden sm:inline">Processing</span>{#if waiting}<span class="font-mono text-fg-3 tabular-nums">+{waiting}<span class="hidden sm:inline"> queued</span></span>{/if}
         </button>
       {/if}
       <button class="btn-ghost max-sm:px-2.5" onclick={() => go('#/')} aria-label="Library"><Library size={16} class="text-fg-2" /> <span class="hidden sm:inline">Library</span></button>

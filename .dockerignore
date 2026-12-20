@@ -1,0 +1,8 @@
+# Only Cargo.toml, Cargo.lock, crates/ and docker/ are needed to build the image.
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!docker
+**/target
+**/.DS_Store

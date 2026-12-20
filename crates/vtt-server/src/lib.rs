@@ -15,10 +15,15 @@
 //!   `GET /api/songs/{id}/history/{version}` (`{id, time, kind, text}`),
 //!   `POST /api/songs/{id}/history/{version}/restore`
 //! - `GET /files/{id}/{path}`: any file of a song (strips, OCR overlays, SVG previews)
-//! - `POST /api/jobs` (`{url, force}`), `GET /api/jobs` (running jobs),
-//!   `GET /api/jobs/{job}/events` (SSE, replayed from the start): pipeline events
-//!   (`{stage, progress, eta?, ...}`), then `{"stage": "done"}` or
-//!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`)
+//! - `POST /api/jobs` (`{url | urls, force, playlist}` -> `{jobs: [{job, song}]}`): queue
+//!   videos (several URLs, separated by whitespace or as a list, and playlists); they
+//!   run one after another. `job` is null for songs already done (unless `force`).
+//! - `GET /api/jobs` (the queue: every job of this session with its status),
+//!   `DELETE /api/jobs` (forget finished jobs), `DELETE /api/jobs/{job}` (cancel a queued
+//!   job / forget a finished one), `GET /api/jobs/{job}/events` (SSE, replayed from the
+//!   start): pipeline events (`{stage, progress, eta?, ...}`), then `{"stage": "done"}`,
+//!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`) or
+//!   `{"stage": "cancelled"}`
 //! - `GET /api/health`: status and versions of the external dependencies (ffmpeg,
 //!   ffprobe, yt-dlp, deno, tesseract + its English data), with install hints
 //!
@@ -29,17 +34,15 @@ use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, State};
 use axum::http::{StatusCode, Uri, header};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use futures_util::stream::{self, Stream};
 use include_dir::{Dir, include_dir};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::watch;
 use vtt_core::{download, errors, health, history, ocr, pipeline, timing};
 
@@ -47,30 +50,105 @@ mod backup;
 
 static WEB: Dir = include_dir!("$CARGO_MANIFEST_DIR/web");
 
-/// A pipeline run started from the UI. Its events are kept so that late subscribers
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    Queued,
+    Running,
+    Done,
+    Error,
+    Cancelled,
+}
+
+/// A pipeline run requested from the UI. Its events are kept so that late subscribers
 /// (page reloads, other tabs) get the whole story.
 struct Job {
     id: String,
     url: String,
     song_id: String,
+    /// From the playlist, then from the video's metadata once downloaded.
+    title: Mutex<String>,
+    status: Mutex<Status>,
+    error: Mutex<Option<String>>,
     events: Mutex<Vec<Value>>,
-    done: AtomicBool,
     changed: watch::Sender<()>,
 }
 
 impl Job {
+    fn new(url: String, song_id: String, title: String) -> Arc<Self> {
+        Arc::new(Job {
+            id: new_job_id(),
+            url,
+            song_id,
+            title: Mutex::new(title),
+            status: Mutex::new(Status::Queued),
+            error: Mutex::default(),
+            events: Mutex::default(),
+            changed: watch::Sender::new(()),
+        })
+    }
+
     fn emit(&self, event: Value) {
+        if let Some(title) = event["meta"]["title"].as_str() {
+            *self.title.lock().unwrap() = title.to_string();
+        }
         self.events.lock().unwrap().push(event);
         self.changed.send_replace(());
     }
 
-    fn finish(&self) {
-        self.done.store(true, Ordering::SeqCst);
+    fn status(&self) -> Status {
+        *self.status.lock().unwrap()
+    }
+
+    /// Queued or running.
+    fn active(&self) -> bool {
+        matches!(self.status(), Status::Queued | Status::Running)
+    }
+
+    /// Queued -> running; false if it was cancelled meanwhile.
+    fn begin(&self) -> bool {
+        let mut status = self.status.lock().unwrap();
+        if *status != Status::Queued {
+            return false;
+        }
+        *status = Status::Running;
+        drop(status);
+        self.changed.send_replace(());
+        true
+    }
+
+    /// Queued -> cancelled; false if it already started.
+    fn cancel(&self) -> bool {
+        let mut status = self.status.lock().unwrap();
+        if *status != Status::Queued {
+            return false;
+        }
+        // the event goes in before the status changes: subscribers see it
+        self.events
+            .lock()
+            .unwrap()
+            .push(json!({ "stage": "cancelled" }));
+        *status = Status::Cancelled;
+        drop(status);
+        self.changed.send_replace(());
+        true
+    }
+
+    /// Call after the last event was emitted.
+    fn finish(&self, status: Status) {
+        *self.status.lock().unwrap() = status;
         self.changed.send_replace(());
     }
 
-    fn running(&self) -> bool {
-        !self.done.load(Ordering::SeqCst)
+    fn summary(&self) -> Value {
+        json!({
+            "job": self.id,
+            "song": self.song_id,
+            "url": self.url,
+            "title": self.title.lock().unwrap().clone(),
+            "status": self.status(),
+            "error": self.error.lock().unwrap().clone(),
+        })
     }
 }
 
@@ -78,9 +156,10 @@ struct AppState {
     work: PathBuf,
     /// OCR engine name for jobs ("" = default).
     ocr: String,
-    jobs: Mutex<HashMap<String, Arc<Job>>>,
-    /// One pipeline at a time: it's CPU heavy.
-    run_lock: Arc<Mutex<()>>,
+    /// Every job of this session, in submission order.
+    jobs: Mutex<Vec<Arc<Job>>>,
+    /// To the worker thread, which runs jobs one at a time (they're CPU heavy).
+    queue: mpsc::Sender<Arc<Job>>,
 }
 
 type Shared = Arc<AppState>;
@@ -110,11 +189,20 @@ type ApiResult<T> = Result<T, ApiError>;
 /// ("" = default).
 pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
     std::fs::create_dir_all(work)?;
+    let work = work.canonicalize()?;
+    let (queue, rx) = mpsc::channel();
+    {
+        let (work, ocr) = (work.clone(), ocr.to_string());
+        // ends when the router (and so the sender) is dropped
+        std::thread::Builder::new()
+            .name("vtt-jobs".into())
+            .spawn(move || worker(rx, &work, &ocr))?;
+    }
     let state = Arc::new(AppState {
-        work: work.canonicalize()?,
+        work,
         ocr: ocr.to_string(),
         jobs: Mutex::default(),
-        run_lock: Arc::default(),
+        queue,
     });
     Ok(Router::new()
         .route("/api/songs", get(songs))
@@ -136,22 +224,30 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
             post(restore_version),
         )
         .route("/files/{id}/{*path}", get(files))
-        .route("/api/jobs", get(active).post(start))
+        .route("/api/jobs", get(list_jobs).post(start).delete(clear_jobs))
+        .route("/api/jobs/{id}", delete(remove_job))
         .route("/api/jobs/{id}/events", get(events))
         .route("/api/health", get(health_check))
         .fallback(static_file)
         .with_state(state))
 }
 
-/// Serve the UI on `127.0.0.1:port` until interrupted, opening a browser if asked.
-pub fn serve(work: &Path, port: u16, ocr: &str, open_browser: bool) -> std::io::Result<()> {
+/// Serve the UI on `host:port` (e.g. `127.0.0.1`, or `0.0.0.0` for all interfaces)
+/// until interrupted, opening a browser if asked.
+pub fn serve(
+    work: &Path,
+    host: &str,
+    port: u16,
+    ocr: &str,
+    open_browser: bool,
+) -> std::io::Result<()> {
     let router = app(work, ocr)?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     rt.block_on(async {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-        let url = format!("http://localhost:{port}");
+        let listener = tokio::net::TcpListener::bind((host, port)).await?;
+        let url = local_url(host, port);
         println!(
             "video-to-tab UI on {url}  (songs in {})",
             work.canonicalize()?.display()
@@ -161,6 +257,18 @@ pub fn serve(work: &Path, port: u16, ocr: &str, open_browser: bool) -> std::io::
         }
         axum::serve(listener, router).await
     })
+}
+
+/// The URL to reach a server bound to `host:port` from this machine.
+fn local_url(host: &str, port: u16) -> String {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    match host {
+        "" | "0.0.0.0" | "::" | "127.0.0.1" | "::1" | "localhost" => {
+            format!("http://localhost:{port}")
+        }
+        h if h.contains(':') => format!("http://[{h}]:{port}"),
+        h => format!("http://{h}:{port}"),
+    }
 }
 
 fn open_url(url: &str) {
@@ -194,12 +302,22 @@ impl AppState {
         Ok(d)
     }
 
-    fn running(&self, song_id: &str) -> bool {
+    fn song_status(&self, song_id: &str, status: Status) -> bool {
         self.jobs
             .lock()
             .unwrap()
-            .values()
-            .any(|j| j.song_id == song_id && j.running())
+            .iter()
+            .any(|j| j.song_id == song_id && j.status() == status)
+    }
+
+    fn job(&self, id: &str) -> ApiResult<Arc<Job>> {
+        self.jobs
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|j| j.id == id)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found("Not Found"))
     }
 
     fn summary(&self, d: &Path) -> Value {
@@ -215,7 +333,8 @@ impl AppState {
             "pages": read_pages(d).len(),
             "thumbnail": format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"),
             "has_pdf": d.join("song.pdf").exists(),
-            "running": self.running(&id),
+            "running": self.song_status(&id, Status::Running),
+            "queued": self.song_status(&id, Status::Queued),
         });
         merge(&mut v, extra);
         v
@@ -449,7 +568,7 @@ async fn restore_version(
     UrlPath((id, version)): UrlPath<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     let d = s.song_dir(&id)?;
-    if s.running(&id) {
+    if s.song_status(&id, Status::Running) {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "The video is being processed, try again when it's done".into(),
@@ -644,7 +763,9 @@ async fn import(
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
     let done = tokio::task::spawn_blocking(move || {
-        backup::import(&s.work, &body, q.replace, |id| s.running(id))
+        backup::import(&s.work, &body, q.replace, |id| {
+            s.song_status(id, Status::Running) || s.song_status(id, Status::Queued)
+        })
     })
     .await
     .map_err(ApiError::internal)??;
@@ -657,9 +778,16 @@ async fn import(
 
 #[derive(Deserialize)]
 struct JobIn {
+    #[serde(default)]
     url: String,
     #[serde(default)]
+    urls: Vec<String>,
+    #[serde(default)]
     force: bool,
+    /// For a video URL that is also in a playlist (`watch?v=...&list=...`): queue the
+    /// whole playlist rather than the video. Playlist-only URLs are always expanded.
+    #[serde(default)]
+    playlist: bool,
 }
 
 fn new_job_id() -> String {
@@ -674,84 +802,155 @@ fn new_job_id() -> String {
     format!("{:08x}", h.finish() as u32)
 }
 
-async fn start(State(s): State<Shared>, Json(body): Json<JobIn>) -> ApiResult<Json<Value>> {
-    let Some(song_id) = download::video_id(&body.url) else {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "That doesn't look like a YouTube video URL".into(),
-        ));
-    };
-    let mut jobs = s.jobs.lock().unwrap();
-    if let Some(j) = jobs.values().find(|j| j.song_id == song_id && j.running()) {
-        return Ok(Json(json!({ "job": j.id, "song": song_id })));
-    }
-    if !body.force && s.work.join(&song_id).join("song.pdf").exists() {
-        return Ok(Json(json!({ "job": null, "song": song_id })));
-    }
-    let job = Arc::new(Job {
-        id: new_job_id(),
-        url: body.url,
-        song_id: song_id.clone(),
-        events: Mutex::default(),
-        done: AtomicBool::new(false),
-        changed: watch::Sender::new(()),
-    });
-    jobs.insert(job.id.clone(), job.clone());
-    drop(jobs);
+/// A video to queue: `(url, id, title)`.
+type Wanted = (String, String, String);
 
-    let (work, engine, lock) = (s.work.clone(), s.ocr.clone(), s.run_lock.clone());
-    let id = job.id.clone();
-    std::thread::spawn(move || {
-        let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let result = ocr::engine(&engine)
-            .map_err(|e| e.to_string())
-            .and_then(|ocr| {
-                let mut emit = |e: vtt_core::events::Event| {
-                    job.emit(serde_json::to_value(e).unwrap_or(Value::Null))
-                };
-                pipeline::run(&job.url, &work, ocr.as_ref(), &mut emit).map_err(|e| e.to_string())
-            });
+/// The videos behind the submitted URLs, playlists expanded (blocking: asks yt-dlp).
+fn resolve(inputs: &[String], expand: bool) -> ApiResult<Vec<Wanted>> {
+    let bad = |u: &str| {
+        ApiError(
+            StatusCode::BAD_REQUEST,
+            format!("That doesn't look like a YouTube video or playlist URL: {u}"),
+        )
+    };
+    // check them all before the slow part
+    for u in inputs {
+        if download::video_id(u).is_none() && download::playlist_id(u).is_none() {
+            return Err(bad(u.as_str()));
+        }
+    }
+    let mut out = Vec::new();
+    for u in inputs {
+        let id = download::video_id(u);
+        if download::playlist_id(u).is_some() && (expand || id.is_none()) {
+            let entries = download::playlist(u).map_err(|e| {
+                ApiError(
+                    StatusCode::BAD_GATEWAY,
+                    format!("Could not read the playlist: {e}"),
+                )
+            })?;
+            if entries.is_empty() {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    format!("No videos in that playlist: {u}"),
+                ));
+            }
+            out.extend(entries.into_iter().map(|e| {
+                let url = format!("https://www.youtube.com/watch?v={}", e.id);
+                (url, e.id, e.title)
+            }));
+        } else if let Some(id) = id {
+            out.push((u.clone(), id, String::new()));
+        } else {
+            return Err(bad(u.as_str()));
+        }
+    }
+    Ok(out)
+}
+
+async fn start(State(s): State<Shared>, Json(body): Json<JobIn>) -> ApiResult<Json<Value>> {
+    let (force, expand) = (body.force, body.playlist);
+    let inputs: Vec<String> = std::iter::once(body.url)
+        .chain(body.urls)
+        .flat_map(|u| u.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    if inputs.is_empty() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "No URL given".into()));
+    }
+    let wanted = tokio::task::spawn_blocking(move || resolve(&inputs, expand))
+        .await
+        .map_err(ApiError::internal)??;
+
+    let mut jobs = s.jobs.lock().unwrap();
+    let mut out = Vec::new();
+    for (url, song_id, title) in wanted {
+        if let Some(j) = jobs.iter().find(|j| j.song_id == song_id && j.active()) {
+            out.push(json!({ "job": j.id, "song": song_id }));
+            continue;
+        }
+        if !force && s.work.join(&song_id).join("song.pdf").exists() {
+            out.push(json!({ "job": null, "song": song_id }));
+            continue;
+        }
+        let job = Job::new(url, song_id.clone(), title);
+        jobs.push(job.clone());
+        s.queue.send(job.clone()).map_err(ApiError::internal)?;
+        out.push(json!({ "job": job.id, "song": song_id }));
+    }
+    Ok(Json(json!({ "jobs": out })))
+}
+
+/// Runs the queued jobs, one at a time, in order.
+fn worker(rx: mpsc::Receiver<Arc<Job>>, work: &Path, engine: &str) {
+    for job in rx {
+        if !job.begin() {
+            continue; // cancelled
+        }
+        let run = || -> Result<PathBuf, String> {
+            let ocr = ocr::engine(engine).map_err(|e| e.to_string())?;
+            let mut emit = |e: vtt_core::events::Event| {
+                job.emit(serde_json::to_value(e).unwrap_or(Value::Null))
+            };
+            pipeline::run(&job.url, work, ocr.as_ref(), &mut emit).map_err(|e| e.to_string())
+        };
+        // a panic must not stop the queue
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+            .unwrap_or_else(|_| Err("internal error (panic), see the server log".into()));
         match result {
-            Ok(_) => job.emit(json!({ "stage": "done" })),
+            Ok(_) => {
+                job.emit(json!({ "stage": "done" }));
+                job.finish(Status::Done);
+            }
             Err(e) => {
                 tracing::error!("job for {}: {e}", job.url);
                 let explained = errors::explain(&e);
+                *job.error.lock().unwrap() = Some(explained.message.clone());
                 job.emit(json!({
                     "stage": "error",
                     "error": explained.message,
                     "hint": explained.hint,
                     "details": explained.details,
                 }));
+                job.finish(Status::Error);
             }
         }
-        job.finish();
-    });
-    Ok(Json(json!({ "job": id, "song": song_id })))
+    }
 }
 
-async fn active(State(s): State<Shared>) -> Json<Vec<Value>> {
-    Json(
-        s.jobs
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|j| j.running())
-            .map(|j| json!({ "job": j.id, "song": j.song_id, "url": j.url }))
-            .collect(),
-    )
+async fn list_jobs(State(s): State<Shared>) -> Json<Vec<Value>> {
+    Json(s.jobs.lock().unwrap().iter().map(|j| j.summary()).collect())
+}
+
+/// Cancel a queued job, or forget a finished one.
+async fn remove_job(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+) -> ApiResult<Json<Value>> {
+    let job = s.job(&id)?;
+    if job.cancel() {
+        return Ok(Json(json!({})));
+    }
+    if job.status() == Status::Running {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "That job is running; it can't be stopped".into(),
+        ));
+    }
+    s.jobs.lock().unwrap().retain(|j| j.id != id);
+    Ok(Json(json!({})))
+}
+
+/// Forget the finished jobs.
+async fn clear_jobs(State(s): State<Shared>) -> Json<Value> {
+    s.jobs.lock().unwrap().retain(|j| j.active());
+    Json(json!({}))
 }
 
 async fn events(
     State(s): State<Shared>,
     UrlPath(id): UrlPath<String>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
-    let job = s
-        .jobs
-        .lock()
-        .unwrap()
-        .get(&id)
-        .cloned()
-        .ok_or_else(|| ApiError::not_found("Not Found"))?;
+    let job = s.job(&id)?;
     // subscribed before reading the events: no wake-up can be missed
     let rx = job.changed.subscribe();
     let stream = stream::unfold((job, rx, 0usize), |(job, mut rx, sent)| async move {
@@ -761,7 +960,7 @@ async fn events(
                 let event = SseEvent::default().data(e.to_string());
                 return Some((Ok(event), (job, rx, sent + 1)));
             }
-            if !job.running() {
+            if !job.active() {
                 // events are pushed before `done` is set: re-check once
                 if job.events.lock().unwrap().len() <= sent {
                     return None;
@@ -803,7 +1002,16 @@ async fn static_file(uri: Uri) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::clean_tags;
+    use super::{clean_tags, local_url};
+
+    #[test]
+    fn local_urls() {
+        assert_eq!(local_url("127.0.0.1", 8737), "http://localhost:8737");
+        assert_eq!(local_url("0.0.0.0", 80), "http://localhost:80");
+        assert_eq!(local_url("::", 8737), "http://localhost:8737");
+        assert_eq!(local_url("100.64.0.2", 8737), "http://100.64.0.2:8737");
+        assert_eq!(local_url("fd7a::1", 8737), "http://[fd7a::1]:8737");
+    }
 
     #[test]
     fn tags_are_cleaned() {

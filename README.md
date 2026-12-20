@@ -14,7 +14,12 @@ compiled in-process with a vendored `fretwork` (no typst install, works offline)
 
 ## Web UI
 
-    video-to-tab serve          # opens http://localhost:8737   (-o work, --port, --no-browser)
+    video-to-tab serve          # opens http://localhost:8737   (-o work, --host, --port, --no-browser)
+
+Or with Docker (ffmpeg, tesseract, yt-dlp and deno included, see
+[`docs/docker.md`](docs/docker.md)):
+
+    docker run -p 8737:8737 -v ./work:/work ghcr.io/eldolfin/video-to-tab
 
 Paste a link and watch it work (tab pages appear as they're found), then: the
 engraved sheet, an editor for the tab text with live preview, and the detected pages
@@ -27,6 +32,9 @@ title or artist; favorites and tags (e.g. `learning`, `mastered`) are saved in e
 song's `meta.json` and kept when a song is re-run. The *System* page
 (`GET /api/health`) shows which dependencies are found, their versions, and how to
 install what's missing.
+Several links (one per line) or a playlist link can be queued at once: videos are
+processed one after another, the running one is followed and the queue shows each
+job's status (queued jobs can be cancelled).
 
 Each stage shows an estimate of its remaining time (guessed from the video's duration,
 then measured), and common failures (no tab in the video, YouTube blocking or an

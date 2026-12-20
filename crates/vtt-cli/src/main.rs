@@ -1,6 +1,6 @@
 //! `video-to-tab <url> [-o work]`: YouTube guitar tutorial -> Typst/PDF tab.
 //!
-//! `video-to-tab serve [-o work] [--port 8737] [--no-browser]`: the web UI.
+//! `video-to-tab serve [-o work] [--host 127.0.0.1] [--port 8737] [--no-browser]`: the web UI.
 
 use anyhow::Result;
 use clap::Parser;
@@ -31,7 +31,10 @@ struct ServeArgs {
     /// Work directory
     #[arg(short, long, default_value = "work")]
     out: PathBuf,
-    #[arg(long, default_value_t = 8737)]
+    /// Address to listen on (`0.0.0.0` for all interfaces, e.g. in a container)
+    #[arg(long, env = "VTT_HOST", default_value = "127.0.0.1")]
+    host: String,
+    #[arg(long, env = "VTT_PORT", default_value_t = 8737)]
     port: u16,
     /// Don't open a browser
     #[arg(long)]
@@ -55,7 +58,13 @@ fn main() -> Result<()> {
         );
         // fail early on a bad engine name
         ocr::engine(&args.ocr).unwrap_or_else(|e| fail(&e.to_string()));
-        vtt_server::serve(&args.out, args.port, &args.ocr, !args.no_browser)?;
+        vtt_server::serve(
+            &args.out,
+            &args.host,
+            args.port,
+            &args.ocr,
+            !args.no_browser,
+        )?;
         return Ok(());
     }
     let args = Args::parse();

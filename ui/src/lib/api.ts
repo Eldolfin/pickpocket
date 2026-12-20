@@ -23,6 +23,7 @@ export type Song = {
   thumbnail: string
   has_pdf: boolean
   running: boolean
+  queued: boolean
   added: number // Unix seconds
   favorite: boolean
   tags: string[]
@@ -95,6 +96,11 @@ export type JobEvent =
     }
   | { stage: 'done' }
   | { stage: 'error'; error: string; hint?: string | null; details?: string | null }
+  | { stage: 'cancelled' }
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
+
+export type QueuedJob = { job: string; song: string; url: string; title: string; status: JobStatus; error: string | null }
 
 export type Dependency = {
   name: string
@@ -130,6 +136,9 @@ export const api = {
     put(`/api/songs/${id}/tab`, { text }).then(json<{ error: string | null; preview: string[] }>),
   saveMeta: (id: string, meta: SongMeta) =>
     put(`/api/songs/${id}/meta`, meta).then(json<{ error: string | null }>),
+  jobs: () => fetch('/api/jobs').then(json<QueuedJob[]>),
+  removeJob: (job: string) => fetch(`/api/jobs/${job}`, { method: 'DELETE' }).then(json<{}>),
+  clearJobs: () => fetch('/api/jobs', { method: 'DELETE' }).then(json<{}>),
   health: () => fetch('/api/health').then(json<Health>),
   saveLibrary: (id: string, lib: { favorite: boolean; tags: string[] }) =>
     put(`/api/songs/${id}/library`, lib).then(json<{ favorite: boolean; tags: string[] }>),
@@ -140,19 +149,19 @@ export const api = {
     fetch(`/api/songs/${id}/history/${version}/restore`, { method: 'POST' }).then(
       json<{ error: string | null; preview: string[]; tab: string }>,
     ),
-  active: () => fetch('/api/jobs').then(json<{ job: string; song: string; url: string }[]>),
   /** Unpack a backup zip (from `exportUrl`); songs already there are skipped unless `replace`. */
   import: (zip: Blob, replace = false) =>
     fetch(`/api/import?replace=${replace}`, { method: 'POST', headers: { 'content-type': 'application/zip' }, body: zip }).then(
       json<{ imported: string[]; skipped: string[] }>,
     ),
   remove: (id: string) => fetch(`/api/songs/${id}`, { method: 'DELETE' }).then(json<{}>),
-  start: (url: string, force = false) =>
+  /** Queue videos (playlists expanded); `job` is null for songs already done. */
+  start: (urls: string[], force = false, playlist = false) =>
     fetch('/api/jobs', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url, force }),
-    }).then(json<{ job: string | null; song: string }>),
+      body: JSON.stringify({ urls, force, playlist }),
+    }).then(json<{ jobs: { job: string | null; song: string }[] }>),
   events: (job: string, onEvent: (e: JobEvent) => void, onEnd: () => void) => {
     const es = new EventSource(`/api/jobs/${job}/events`)
     es.onmessage = (m) => onEvent(JSON.parse(m.data))
