@@ -21,6 +21,7 @@
   import { api, file, type NoteConfidence, type SongDetail } from './api'
   import { player as synth } from './playback.svelte'
   import { barAt, barStart, type YouTubePlayer } from './player.svelte'
+  import ReviewPanel from './ReviewPanel.svelte'
   import SheetPreview from './SheetPreview.svelte'
   import { go } from './state.svelte'
   import TabPlayer from './TabPlayer.svelte'
@@ -72,6 +73,12 @@
       clearTimeout(timer)
       render()
     }
+    // next uncertain note (review mode)
+    if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyN') {
+      e.preventDefault()
+      if (reviewing) moveReview(1)
+      else openReview()
+    }
   }
 
   // video sync: the bar being played is highlighted, a click on a `bar N:` label plays it
@@ -113,11 +120,15 @@
     },
   })
 
-  // notes the OCR was unsure about (and not edited since): wavy underline
+  // notes the OCR was unsure about (and not edited or checked since): wavy underline
+  let accepted = $state(new Set<string>()) // checked in this session (saved in confidence.json too)
   const uncertain = $derived.by(() => {
     const c = song.confidence
     const m = new Map<string, NoteConfidence>()
-    for (const n of c?.notes ?? []) if (n.confidence < c!.threshold) m.set(`${n.bar}:${n.event}:${n.note}`, n)
+    for (const n of c?.notes ?? []) {
+      const key = `${n.bar}:${n.event}:${n.note}`
+      if (n.confidence < c!.threshold && !n.checked && !accepted.has(key)) m.set(key, n)
+    }
     return m
   })
   let uncertainNow = untrack(() => uncertain) // read by the CodeMirror field
@@ -157,7 +168,7 @@
     return out
   }
 
-  type Mark = { from: number; to: number; confidence: number }
+  type Mark = { from: number; to: number; confidence: number; key: string; token: string; n: NoteConfidence }
   /** Uncertain notes of the text (document order) whose fret/string are still the ones read. */
   function findMarks(doc: string, map: Map<string, NoteConfidence>): Mark[] {
     const marks: Mark[] = []
@@ -172,9 +183,10 @@
       const bodyStart = lineStart + m[1].length
       const note = (text: string, start: number, ev: number, k: number) => {
         const nm = text.match(/^\(?(\d+)\)?\/(\d+)$/)
-        const c = map.get(`${bar}:${ev}:${k}`)
+        const key = `${bar}:${ev}:${k}`
+        const c = map.get(key)
         if (nm && c && c.fret === Number(nm[1]) && c.string === Number(nm[2]))
-          marks.push({ from: bodyStart + start, to: bodyStart + start + text.length, confidence: c.confidence })
+          marks.push({ from: bodyStart + start, to: bodyStart + start + text.length, confidence: c.confidence, key, token: text, n: c })
       }
       let ev = 0
       for (const t of tokens(m[3])) {
@@ -215,14 +227,38 @@
   })
   const toCheck = $derived(findMarks(text, uncertain).sort((a, b) => a.confidence - b.confidence || a.from - b.from))
 
-  // select the uncertain notes one by one, least confident first
-  let checkIndex = 0
-  function nextToCheck() {
-    if (!view || !toCheck.length) return
-    const m = toCheck[checkIndex % toCheck.length]
-    checkIndex = (checkIndex + 1) % toCheck.length
-    view.dispatch({ selection: { anchor: m.from, head: m.to }, scrollIntoView: true })
-    view.focus()
+  // review mode: the uncertain notes one by one, least confident first (ReviewPanel)
+  let reviewing = $state(false)
+  let reviewKey = $state<string | null>(null)
+  const reviewIndex = $derived(toCheck.findIndex((m) => m.key === reviewKey))
+  const reviewed = $derived(reviewIndex >= 0 ? toCheck[reviewIndex] : null)
+  function showReview(i: number) {
+    reviewing = true
+    const n = toCheck.length
+    const m = n ? toCheck[((i % n) + n) % n] : null
+    reviewKey = m?.key ?? null
+    if (m && view) view.dispatch({ selection: { anchor: m.from, head: m.to }, effects: EditorView.scrollIntoView(m.from, { y: 'center' }) })
+  }
+  const openReview = () => showReview(Math.max(reviewIndex, 0))
+  const moveReview = (step: number) => showReview(reviewIndex < 0 ? 0 : reviewIndex + step)
+  function acceptReviewed() {
+    const m = reviewed
+    if (!m) return
+    const i = reviewIndex
+    accepted = new Set(accepted).add(m.key)
+    api.checkNote(song.id, m.n).catch(() => {}) // still accepted in this session if saving fails
+    showReview(i) // the next one took its place
+  }
+  function fixReviewed(token: string) {
+    const m = reviewed
+    if (!m || !view) return
+    const i = reviewIndex
+    view.dispatch({ changes: { from: m.from, to: m.to, insert: token } }) // no longer the note read: unmarked
+    showReview(i)
+  }
+  function playReviewed() {
+    const t = reviewed ? barStart(timings, reviewed.n.bar) : null
+    if (t != null) player.seek(t)
   }
 
   // a page strip pinned above the text (opened from the Pages view), its bars highlighted
@@ -423,8 +459,8 @@
       {#if toCheck.length}
         <button
           class="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-accent pointer-coarse:h-10 max-sm:ml-auto transition-colors duration-150 ease-out hover:bg-raised hover:text-accent-hover"
-          onclick={nextToCheck}
-          title="Notes the OCR was unsure about (wavy underline): click to select them, least sure first"
+          onclick={openReview}
+          title="Notes the OCR was unsure about (wavy underline): review them one by one, least sure first (⌥N)"
         >
           <ScanSearch size={14} />
           {toCheck.length} to check
@@ -441,10 +477,26 @@
         <code class="text-fg-3">(7)/3</code> tied ·
         <code class="text-(--syntax-chord)">@Am</code> chord name ·
         <code class="text-(--syntax-repeat)">|:</code> … <code class="text-(--syntax-repeat)">:|x2</code> repeat ·
-        <code class="underline decoration-accent decoration-wavy underline-offset-4">7/3</code> uncertain read, check it against the video ·
+        <code class="underline decoration-accent decoration-wavy underline-offset-4">7/3</code> uncertain read, check it against the video (<kbd class="kbd">⌥N</kbd> reviews them one by one) ·
         click a <code>bar 12:</code> label to play the video from there ·
         type <code class="text-(--syntax-chord)">@</code> to complete chord names · fold sections in the gutter (<kbd class="kbd">⌘⌥[</kbd> / <kbd class="kbd">⌘⌥]</kbd>)
       </div>
+    {/if}
+    {#if reviewing}
+      <ReviewPanel
+        {song}
+        note={reviewed}
+        index={reviewIndex}
+        total={toCheck.length}
+        onAccept={acceptReviewed}
+        onFix={fixReviewed}
+        onMove={moveReview}
+        onPlay={reviewed && barStart(timings, reviewed.n.bar) != null ? playReviewed : null}
+        onClose={() => {
+          reviewing = false
+          view?.focus()
+        }}
+      />
     {/if}
     {#if pinned}
       <div class="border-b border-fg/8">
