@@ -22,6 +22,11 @@ next to the YouTube player to compare. Video and bars are synced: click a bar (i
 bar list beside the sheet, or a `bar N:` label in the editor) to play the video from
 there, and the bar being played is highlighted. Songs are kept in `work/`.
 
+Each stage shows an estimate of its remaining time (guessed from the video's duration,
+then measured), and common failures (no tab in the video, YouTube blocking or an
+outdated yt-dlp, missing ffmpeg/tesseract) come with a hint on what to do
+(`crates/vtt-core/src/errors.rs`).
+
 Every version of the tab text is kept in `work/<id>/history/` (the OCR output, saved
 edits, restores, and the current tab before a re-run overwrites it): the History tab
 lists them with a diff against the current tab or the previous version, and restores

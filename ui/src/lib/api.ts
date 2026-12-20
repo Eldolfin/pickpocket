@@ -39,9 +39,19 @@ export type Version = { id: string; time: number; kind: VersionKind; bars: numbe
 export type Stage = 'download' | 'pages' | 'ocr' | 'pdf'
 
 export type JobEvent =
-  | { stage: Stage; progress: number; meta?: Song; page?: Page; count?: number; warnings?: string[]; bars?: number; error?: string | null }
+  | {
+      stage: Stage
+      progress: number
+      eta?: number // estimated seconds left in this stage
+      meta?: Song
+      page?: Page
+      count?: number
+      warnings?: string[]
+      bars?: number
+      error?: string | null
+    }
   | { stage: 'done' }
-  | { stage: 'error'; error: string }
+  | { stage: 'error'; error: string; hint?: string | null; details?: string | null }
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -100,5 +110,9 @@ export const exportUrl = (song?: string) => (song ? `/api/songs/${song}/export` 
 
 export const file = (song: string, path: string, bust?: number) =>
   `/files/${song}/${path}${bust ? `?v=${bust}` : ''}`
+
+/** A remaining time, rounded: `5s`, `40s`, `2 min`. */
+export const fmtEta = (s: number) =>
+  s < 10 ? `${Math.max(1, Math.ceil(s))}s` : s < 60 ? `${Math.ceil(s / 5) * 5}s` : `${Math.ceil(s / 60)} min`
 
 export const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
