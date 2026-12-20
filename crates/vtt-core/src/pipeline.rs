@@ -12,6 +12,8 @@
 use crate::bars::{self, Merged};
 use crate::download::{self, DownloadedVideo};
 use crate::draw;
+use crate::errors;
+use crate::eta::{self, StageEta};
 use crate::events::{Detail, Event, PageFound, SongMeta, Stage};
 use crate::glyphs::UNCERTAIN_BELOW;
 use crate::history;
@@ -52,8 +54,9 @@ pub type Emit<'a> = &'a mut dyn FnMut(Event);
 /// Download + pages + OCR + PDF. Returns the song directory.
 pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, PipelineError> {
     emit(Event::progress(Stage::Download, 0.0));
+    let eta = StageEta::start(None);
     let video = download::download(url, out, 1080, &mut |f| {
-        emit(Event::progress(Stage::Download, f))
+        emit(Event::progress(Stage::Download, f).with_eta(eta.at(f)))
     })?;
     let work = video
         .path
@@ -61,16 +64,33 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
         .map(Path::to_path_buf)
         .unwrap_or_else(|| out.to_path_buf());
     let (title, music, arranged) = typst::song_meta(&video.title, &video.uploader);
+    // re-runs keep what the user set in the library
+    let previous = if work.join("meta.json").exists() {
+        load_meta(&work)
+    } else {
+        SongMeta::default()
+    };
+    let added = if previous.added > 0 {
+        previous.added
+    } else {
+        unix_now()
+    };
     let mut meta = SongMeta {
         id: video.id.clone(),
         url: format!("https://www.youtube.com/watch?v={}", video.id),
         video_title: video.title.clone(),
         uploader: video.uploader.clone(),
+        channel: video.channel.clone(),
+        channel_url: video.channel_url.clone(),
+        avatar: video.avatar.clone(),
         duration: video.duration,
         title,
         music,
         arranged,
         status: "processing".into(),
+        added,
+        favorite: previous.favorite,
+        tags: previous.tags,
         ..Default::default()
     };
     write_meta(&work, &meta)?;
@@ -84,7 +104,7 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
         Ok(()) => Ok(work),
         Err(e) => {
             meta.status = "error".into();
-            meta.error = Some(Some(e.to_string()));
+            meta.error = Some(Some(errors::explain(&e.to_string()).to_string()));
             write_meta(&work, &meta)?;
             Err(e)
         }
@@ -98,7 +118,8 @@ fn process(
     ocr: &dyn Ocr,
     emit: Emit,
 ) -> Result<(), PipelineError> {
-    emit(Event::progress(Stage::Pages, 0.0));
+    let pages_eta = StageEta::start(Some(video.duration * eta::PAGES_PER_VIDEO_SECOND));
+    emit(Event::progress(Stage::Pages, 0.0).with_eta(pages_eta.at(0.0)));
     let pages = {
         let emit = std::cell::RefCell::new(&mut *emit);
         pages::extract_pages(
@@ -106,7 +127,9 @@ fn process(
             work,
             &pages::Options::default(),
             ocr,
-            &mut |f| (emit.borrow_mut())(Event::progress(Stage::Pages, f)),
+            &mut |f| {
+                (emit.borrow_mut())(Event::progress(Stage::Pages, f).with_eta(pages_eta.at(f)))
+            },
             &mut |p| {
                 let image = p
                     .strip
@@ -117,6 +140,7 @@ fn process(
                 (emit.borrow_mut())(Event {
                     stage: Stage::Pages,
                     progress: 0.0,
+                    eta: None,
                     detail: Detail::Page {
                         page: PageFound {
                             page: p.clone(),
@@ -131,15 +155,13 @@ fn process(
     if !pages.is_empty()
         && pages.iter().map(|p| p.end - p.start).sum::<f64>() / (pages.len() as f64) < 2.5
     {
-        warnings.push(
-            "The tab seems to scroll continuously instead of flipping pages: this layout is not supported \
-             yet, expect duplicated or garbled bars."
-                .to_string(),
-        );
+        warnings.push(errors::SCROLLING_TAB.to_string());
     }
     if pages.is_empty() {
-        warnings.push("No tab found in this video.".to_string());
+        warnings.push(format!("{} {}", errors::NO_TAB, errors::NO_TAB_HINT));
     }
+    // later stages' guesses, scaled by how fast this machine did page detection
+    let speed = pages_eta.speed_factor().unwrap_or(1.0);
     emit(Event::done(
         Stage::Pages,
         Detail::Pages {
@@ -148,7 +170,12 @@ fn process(
         },
     ));
 
-    emit(Event::progress(Stage::Ocr, 0.0));
+    let ocr_prior = if pages.is_empty() {
+        0.0
+    } else {
+        (eta::OCR_BASE + eta::OCR_PER_PAGE * pages.len() as f64) * speed
+    };
+    emit(Event::progress(Stage::Ocr, 0.0).with_eta(Some(ocr_prior)));
     // a re-run overwrites tab.txt: keep the current one (and its manual edits) first
     history::backup(work)?;
     let text = if pages.is_empty() {
@@ -160,7 +187,7 @@ fn process(
     let n_bars = text.lines().filter(|l| l.starts_with("bar")).count();
     emit(Event::done(Stage::Ocr, Detail::Bars { bars: n_bars }));
 
-    emit(Event::progress(Stage::Pdf, 0.0));
+    emit(Event::progress(Stage::Pdf, 0.0).with_eta(Some(eta::PDF_SECONDS * speed)));
     let error = build(work, &text)?;
     meta.status = if error.is_none() { "done" } else { "error" }.into();
     meta.warnings = Some(warnings);
@@ -322,15 +349,25 @@ pub fn build(work: &Path, text: &str) -> Result<Option<String>, PipelineError> {
     let meta = load_meta(work);
     std::fs::write(work.join("tab.txt"), text)?;
     let typ = work.join("song.typ");
-    std::fs::write(
-        &typ,
-        typst::to_typst(text, &meta.title, &meta.music, &meta.arranged),
-    )?;
+    std::fs::write(&typ, typst::to_typst_sheet(text, &sheet(&meta)))?;
     let t0 = std::time::Instant::now();
     let result =
         typst::compile_pdf(&typ).and_then(|_| typst::compile_svgs(&typ, &work.join("preview")));
     tracing::info!("typst in {:.2}s", t0.elapsed().as_secs_f64());
     Ok(result.err().map(|e| e.to_string()))
+}
+
+/// The sheet header of a song.
+pub fn sheet(meta: &SongMeta) -> typst::Sheet {
+    typst::Sheet {
+        title: meta.title.clone(),
+        music: meta.music.clone(),
+        arranged: meta.arranged.clone(),
+        tempo: meta.tempo,
+        time: meta.time.clone(),
+        tuning: meta.tuning.clone(),
+        capo: meta.capo,
+    }
 }
 
 /// `meta.json` of a song directory (defaults when missing).
@@ -349,6 +386,13 @@ pub fn load_meta(work: &Path) -> SongMeta {
                 ..Default::default()
             }
         })
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
 }
 
 pub fn write_meta(work: &Path, meta: &SongMeta) -> Result<(), PipelineError> {

@@ -1,8 +1,9 @@
-import { api, type JobEvent, type Page, type Song, type Stage } from './api'
+import { api, type Health, type JobEvent, type Page, type Song, type Stage } from './api'
 
-// ---------------------------------------------------------------- routing (#/, #/song/<id>[/<tab>[/<page>]])
+// ---------------------------------------------------------------- routing (#/, #/song/<id>[/<tab>[/<page>]], #/about)
 
 function parse(hash: string) {
+  if (hash.startsWith('#/about')) return { name: 'about' as const }
   const m = hash.match(/^#\/song\/([\w-]+)(?:\/(\w+)(?:\/(\d+))?)?/)
   return m
     ? { name: 'song' as const, id: m[1], tab: m[2] ?? 'sheet', page: m[3] != null ? Number(m[3]) : null }
@@ -21,6 +22,36 @@ export async function refreshLibrary() {
   library.loaded = true
 }
 
+/** Set a song's favorite flag and tags (saved in its meta.json); returns what was stored. */
+export async function setLibrary(id: string, lib: { favorite: boolean; tags: string[] }) {
+  const saved = await api.saveLibrary(id, lib)
+  const s = library.songs.find((s) => s.id === id)
+  if (s) Object.assign(s, saved)
+  return saved
+}
+
+/** Every tag used in the library, most used first. */
+export function allTags(songs: Song[]) {
+  const count = new Map<string, number>()
+  for (const s of songs) for (const t of s.tags ?? []) count.set(t, (count.get(t) ?? 0) + 1)
+  return [...count.keys()].sort((a, b) => count.get(b)! - count.get(a)! || a.localeCompare(b))
+}
+
+// ---------------------------------------------------------------- dependencies (#/about)
+
+export const system = $state({ health: null as Health | null, loading: false, error: null as string | null })
+export async function refreshHealth() {
+  system.loading = true
+  try {
+    system.health = await api.health()
+    system.error = null
+  } catch (e) {
+    system.error = (e as Error).message
+  } finally {
+    system.loading = false
+  }
+}
+
 // ---------------------------------------------------------------- the running job (one at a time)
 
 export const STAGES: { key: Stage; label: string; hint: string }[] = [
@@ -37,10 +68,15 @@ type JobState = {
   meta: Song | null
   stage: Stage | 'done' | 'error' | null
   progress: Record<Stage, number>
+  /** Seconds left in the current stage, as estimated when `etaAt` (ms) was received. */
+  eta: number | null
+  etaAt: number
   pages: Page[]
   warnings: string[]
   bars: number | null
   error: string | null
+  hint: string | null
+  details: string | null
 }
 
 const blank = (): JobState => ({
@@ -50,10 +86,14 @@ const blank = (): JobState => ({
   meta: null,
   stage: null,
   progress: { download: 0, pages: 0, ocr: 0, pdf: 0 },
+  eta: null,
+  etaAt: 0,
   pages: [],
   warnings: [],
   bars: null,
   error: null,
+  hint: null,
+  details: null,
 })
 
 export const job = $state<JobState>(blank())
@@ -103,7 +143,15 @@ function follow(id: string) {
       if (e.stage === 'error') {
         job.stage = 'error'
         job.error = e.error
+        job.hint = e.hint ?? null
+        job.details = e.details ?? null
+        job.eta = null
         return
+      }
+      if (e.stage !== job.stage) job.eta = null
+      if (e.eta != null) {
+        job.eta = e.eta
+        job.etaAt = Date.now()
       }
       job.stage = e.stage
       job.progress[e.stage] = Math.max(job.progress[e.stage], e.progress ?? 0)

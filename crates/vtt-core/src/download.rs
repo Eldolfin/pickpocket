@@ -8,6 +8,10 @@
 //!
 //! Re-running is cheap and offline: an `info.json` next to the video is reused (YouTube
 //! rate-limits repeated requests).
+//!
+//! The channel (name, URL, avatar) is recorded too, for the library. The avatar isn't
+//! part of a video's metadata: it comes from a second, metadata-only yt-dlp call on the
+//! channel page, best effort (an empty string when it fails).
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
@@ -20,6 +24,11 @@ pub struct DownloadedVideo {
     pub id: String,
     pub title: String,
     pub uploader: String,
+    /// Channel name (usually the same as `uploader`).
+    pub channel: String,
+    pub channel_url: String,
+    /// URL of the channel's avatar image ("" if unknown).
+    pub avatar: String,
     pub duration: f64,
     pub width: u32,
     pub height: u32,
@@ -32,10 +41,44 @@ struct CachedInfo {
     id: String,
     title: String,
     uploader: String,
+    #[serde(default)]
+    channel: String,
+    #[serde(default)]
+    channel_url: String,
+    #[serde(default)]
+    avatar: String,
     duration: f64,
     width: u32,
     height: u32,
     file: String,
+}
+
+impl CachedInfo {
+    fn of(video: &DownloadedVideo) -> Self {
+        Self {
+            id: video.id.clone(),
+            title: video.title.clone(),
+            uploader: video.uploader.clone(),
+            channel: video.channel.clone(),
+            channel_url: video.channel_url.clone(),
+            avatar: video.avatar.clone(),
+            duration: video.duration,
+            width: video.width,
+            height: video.height,
+            file: video
+                .path
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        }
+    }
+
+    fn write(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::write(
+            dir.join("info.json"),
+            serde_json::to_string_pretty(self).expect("json"),
+        )
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +112,9 @@ fn cached(work: &Path) -> Option<DownloadedVideo> {
         id: info.id,
         title: info.title,
         uploader: info.uploader,
+        channel: info.channel,
+        channel_url: info.channel_url,
+        avatar: info.avatar,
         duration: info.duration,
         width: info.width,
         height: info.height,
@@ -85,7 +131,11 @@ pub fn download(
     on_progress: &mut dyn FnMut(f64),
 ) -> Result<DownloadedVideo, DownloadError> {
     std::fs::create_dir_all(out_dir)?;
-    if let Some(v) = video_id(url).and_then(|id| cached(&out_dir.join(id))) {
+    if let Some(mut v) = video_id(url).and_then(|id| cached(&out_dir.join(id))) {
+        if v.channel_url.is_empty() {
+            // cached before channels were recorded: look them up once
+            backfill_channel(url, &mut v);
+        }
         return Ok(v);
     }
     let format = format!(
@@ -131,34 +181,118 @@ pub fn download(
         .or(info["filename"].as_str())
         .map(PathBuf::from)
         .ok_or_else(|| DownloadError::Failed("no file name in video info".into()))?;
+    let (channel, channel_url) = channel_of(&info);
+    let avatar = channel_avatar(&channel_url);
     let video = DownloadedVideo {
         id: s("id"),
         title: s("title"),
         uploader: s("uploader"),
+        channel,
+        channel_url,
+        avatar,
         duration: info["duration"].as_f64().unwrap_or(0.0),
         width: info["width"].as_u64().unwrap_or(0) as u32,
         height: info["height"].as_u64().unwrap_or(0) as u32,
         path: file.clone(),
     };
-    let cache = CachedInfo {
-        id: video.id.clone(),
-        title: video.title.clone(),
-        uploader: video.uploader.clone(),
-        duration: video.duration,
-        width: video.width,
-        height: video.height,
-        file: file
-            .file_name()
-            .map(|f| f.to_string_lossy().into_owned())
-            .unwrap_or_default(),
-    };
     if let Some(dir) = file.parent() {
-        std::fs::write(
-            dir.join("info.json"),
-            serde_json::to_string_pretty(&cache).expect("json"),
-        )?;
+        CachedInfo::of(&video).write(dir)?;
     }
     Ok(video)
+}
+
+/// Channel name and URL from a video's yt-dlp metadata.
+fn channel_of(info: &serde_json::Value) -> (String, String) {
+    let first = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| info[*k].as_str().filter(|v| !v.is_empty()))
+            .unwrap_or_default()
+            .to_string()
+    };
+    (
+        first(&["channel", "uploader"]),
+        first(&["channel_url", "uploader_url"]),
+    )
+}
+
+/// The avatar of a YouTube channel, from its page's metadata (no video is listed);
+/// "" when unavailable.
+pub fn channel_avatar(channel_url: &str) -> String {
+    if channel_url.is_empty() {
+        return String::new();
+    }
+    let out = yt_dlp().ok().and_then(|mut c| {
+        c.args(["-J", "--flat-playlist", "--playlist-items", "0"])
+            .args(["--socket-timeout", "15", "--no-warnings"])
+            .arg(channel_url)
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+    });
+    let Some(out) = out.filter(|o| o.status.success()) else {
+        tracing::warn!("could not read the channel page {channel_url}");
+        return String::new();
+    };
+    serde_json::from_slice::<serde_json::Value>(&out.stdout)
+        .ok()
+        .and_then(|info| avatar_of(&info))
+        .unwrap_or_default()
+}
+
+/// The avatar among a channel's yt-dlp `thumbnails`, resized for display.
+fn avatar_of(info: &serde_json::Value) -> Option<String> {
+    let url = info["thumbnails"]
+        .as_array()?
+        .iter()
+        .find(|t| t["id"].as_str() == Some("avatar_uncropped"))?["url"]
+        .as_str()?;
+    // the uncropped avatar is full size (`=s0`): ask for a small square instead
+    Some(match url.strip_suffix("=s0") {
+        Some(base) => format!("{base}=s176-c-k-c0x00ffffff-no-rj"),
+        None => url.to_string(),
+    })
+}
+
+/// Fill in the channel of a video cached without one (metadata only, best effort) and
+/// update its `info.json`.
+fn backfill_channel(url: &str, video: &mut DownloadedVideo) {
+    let out = yt_dlp().ok().and_then(|mut c| {
+        c.args(["-j", "--skip-download", "--no-playlist", "--no-warnings"])
+            .args(["--socket-timeout", "15"])
+            .arg(url)
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+    });
+    let Some(info) = out
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+    else {
+        tracing::warn!("could not look up the channel of {url}");
+        return;
+    };
+    let (channel, channel_url) = channel_of(&info);
+    if channel_url.is_empty() {
+        return;
+    }
+    video.avatar = channel_avatar(&channel_url);
+    video.channel = channel;
+    video.channel_url = channel_url;
+    if let Some(dir) = video.path.parent() {
+        // keep its date: it stands for when the song was first added
+        let path = dir.join("info.json");
+        let mtime = path.metadata().and_then(|m| m.modified()).ok();
+        if let Err(e) = CachedInfo::of(video).write(dir) {
+            tracing::warn!("could not update info.json: {e}");
+        } else if let Some(t) = mtime
+            && let Err(e) = std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .and_then(|f| f.set_modified(t))
+        {
+            tracing::warn!("could not keep the date of info.json: {e}");
+        }
+    }
 }
 
 /// Cache directory for helper binaries (`~/.cache/video-to-tab`, or the platform's).
@@ -172,7 +306,8 @@ pub fn cache_dir() -> PathBuf {
     PathBuf::from(home).join(".cache").join("video-to-tab")
 }
 
-fn on_path(name: &str) -> Option<PathBuf> {
+/// A program on the PATH.
+pub fn on_path(name: &str) -> Option<PathBuf> {
     let exe = if cfg!(windows) {
         format!("{name}.exe")
     } else {
@@ -183,15 +318,21 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// A `Command` running yt-dlp (fetching it on first use if needed).
-fn yt_dlp() -> Result<Command, DownloadError> {
+/// The yt-dlp binary that would be used, if there is one already (nothing is fetched):
+/// `$VTT_YTDLP`, `yt-dlp` on the PATH, or a copy in the cache directory.
+pub fn find_yt_dlp() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("VTT_YTDLP") {
-        return Ok(Command::new(p));
+        return Some(PathBuf::from(p));
     }
-    if let Some(p) = on_path("yt-dlp") {
-        return Ok(Command::new(p));
-    }
-    let asset = if cfg!(target_os = "macos") {
+    on_path("yt-dlp").or_else(|| {
+        let cached = cache_dir().join(release_asset());
+        cached.exists().then_some(cached)
+    })
+}
+
+/// The name of yt-dlp's standalone release binary for this platform.
+fn release_asset() -> &'static str {
+    if cfg!(target_os = "macos") {
         "yt-dlp_macos"
     } else if cfg!(windows) {
         "yt-dlp.exe"
@@ -199,7 +340,15 @@ fn yt_dlp() -> Result<Command, DownloadError> {
         "yt-dlp_linux_aarch64"
     } else {
         "yt-dlp_linux"
-    };
+    }
+}
+
+/// A `Command` running yt-dlp (fetching it on first use if needed).
+fn yt_dlp() -> Result<Command, DownloadError> {
+    if let Some(p) = find_yt_dlp() {
+        return Ok(Command::new(p));
+    }
+    let asset = release_asset();
     let dest = cache_dir().join(asset);
     if !dest.exists() {
         std::fs::create_dir_all(cache_dir())?;
@@ -228,7 +377,26 @@ fn yt_dlp() -> Result<Command, DownloadError> {
 
 #[cfg(test)]
 mod tests {
-    use super::video_id;
+    use super::{avatar_of, channel_of, video_id};
+    use serde_json::json;
+
+    #[test]
+    fn channel() {
+        let info = json!({"uploader": "Me", "channel": "", "uploader_url": "https://y/@me"});
+        assert_eq!(
+            channel_of(&info),
+            ("Me".to_string(), "https://y/@me".to_string())
+        );
+        let info = json!({"thumbnails": [
+            {"id": "banner_uncropped", "url": "https://b=s0"},
+            {"id": "avatar_uncropped", "url": "https://a=s0"}
+        ]});
+        assert_eq!(
+            avatar_of(&info).as_deref(),
+            Some("https://a=s176-c-k-c0x00ffffff-no-rj")
+        );
+        assert_eq!(avatar_of(&json!({})), None);
+    }
 
     #[test]
     fn ids() {

@@ -19,9 +19,11 @@
   } from '@codemirror/view'
   import { onMount, untrack } from 'svelte'
   import { api, file, type NoteConfidence, type SongDetail } from './api'
+  import { player as synth } from './playback.svelte'
   import { barAt, barStart, type YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
   import { go } from './state.svelte'
+  import TabPlayer from './TabPlayer.svelte'
   import { chordCompletions, lintTab, tabFolding, tabHighlight, tabLanguage } from './tablang'
   import VideoPlayer from './VideoPlayer.svelte'
 
@@ -269,6 +271,33 @@
     if (first != null) view.focus()
   }
 
+  // tab playback (synth): the line and the slot being played are outlined
+  type SynthCursor = { line: number; start: number; end: number } | null
+  const setSynth = StateEffect.define<SynthCursor>()
+  const synthLine = Decoration.line({ class: 'cm-synth-line' })
+  const synthNote = Decoration.mark({ class: 'cm-synth-note' })
+  const synthField = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(deco, tr) {
+      for (const e of tr.effects) {
+        if (!e.is(setSynth)) continue
+        const c = e.value
+        if (!c || c.line + 1 > tr.state.doc.lines) return Decoration.none
+        const line = tr.state.doc.line(c.line + 1)
+        const ranges = [synthLine.range(line.from)]
+        if (c.start >= 0 && c.end > c.start && c.end <= line.length) ranges.push(synthNote.range(line.from + c.start, line.from + c.end))
+        return Decoration.set(ranges, true)
+      }
+      return deco.map(tr.changes)
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  })
+  const synthCursor = $derived.by((): SynthCursor => {
+    const slot = synth.current
+    const bar = slot ? synth.score.bars[slot.bar] : null
+    return slot && bar ? { line: bar.line, start: slot.start, end: slot.end } : null
+  })
+
   // CodeMirror, created once; it reports edits back into `text`
   let host: HTMLDivElement | undefined = $state()
   let view: EditorView | undefined
@@ -279,6 +308,15 @@
   $effect(() => {
     uncertainNow = uncertain
     untrack(() => view?.dispatch({ effects: refreshUncertain.of(null) }))
+  })
+  $effect(() => {
+    const c = synthCursor
+    const follow = synth.playing
+    if (!view) return
+    const effects: StateEffect<unknown>[] = [setSynth.of(c)]
+    if (c && follow && c.line + 1 <= view.state.doc.lines)
+      effects.push(EditorView.scrollIntoView(view.state.doc.line(c.line + 1).from, { y: 'nearest', yMargin: 48 }))
+    view.dispatch({ effects })
   })
   let shownPage: number | null | undefined
   $effect(() => {
@@ -316,6 +354,7 @@
           uncertainField,
           pinnedField,
           seekOnLabel,
+          synthField,
           EditorView.updateListener.of((u) => {
             if (u.docChanged) text = u.state.doc.toString()
           }),
@@ -343,6 +382,8 @@
       '.cm-line.cm-playing-bar': { backgroundColor: 'rgb(242 181 68 / 0.12)', boxShadow: 'inset 2px 0 0 #f2b544' },
       '.cm-uncertain': { textDecoration: 'underline wavy #f2b544', textUnderlineOffset: '4px' },
       '.cm-line.cm-pinned-bar': { backgroundColor: 'rgb(239 233 222 / 0.06)' },
+      '.cm-line.cm-synth-line': { backgroundColor: 'rgb(242 181 68 / 0.06)' },
+      '.cm-synth-note': { backgroundColor: 'rgb(242 181 68 / 0.25)', outline: '1px solid rgb(242 181 68 / 0.6)', borderRadius: '2px', color: '#efe9de' },
       '.cm-selectionMatch': { backgroundColor: 'rgb(239 233 222 / 0.08)' },
       '.cm-matchingBracket, &.cm-focused .cm-matchingBracket': { backgroundColor: 'rgb(125 211 252 / 0.2)', color: 'inherit' },
       '.cm-gutters': { backgroundColor: 'transparent', color: '#6f6a62', border: 'none' },
@@ -367,6 +408,8 @@
 </script>
 
 <svelte:window onkeydown={keydown} />
+
+<div class="mb-4"><TabPlayer {text} /></div>
 
 <div class="grid gap-4 lg:grid-cols-2">
   <div class="panel flex h-[80vh] flex-col overflow-hidden">
