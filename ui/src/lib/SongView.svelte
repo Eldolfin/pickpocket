@@ -3,10 +3,13 @@
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
   import { api, type SongDetail } from './api'
+  import BarNav from './BarNav.svelte'
   import Editor from './Editor.svelte'
   import PagesView from './PagesView.svelte'
-  import Player from './Player.svelte'
+  import { YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
+  import TabPlayer from './TabPlayer.svelte'
+  import VideoPlayer from './VideoPlayer.svelte'
   import { go, refreshLibrary, startJob } from './state.svelte'
 
   let { id, tab }: { id: string; tab: string } = $props()
@@ -15,6 +18,7 @@
   let version = $state(Date.now()) // busts the PDF cache after a rebuild
   let editingMeta = $state(false)
   let meta = $state({ title: '', music: '', arranged: '' })
+  const player = new YouTubePlayer()
 
   async function load() {
     try {
@@ -113,12 +117,19 @@
 
     <div class="mt-5">
       {#if tab === 'edit'}
-        <Editor {song} onSaved={() => { version = Date.now(); load() }} />
+        <Editor {song} {player} onSaved={() => { version = Date.now(); load() }} />
       {:else if tab === 'pages'}
-        <PagesView {song} />
+        <PagesView {song} {player} />
       {:else}
-        <div class="mx-auto mb-5 max-w-4xl"><Player text={song.tab} showTab /></div>
-        <SheetPreview song={id} pages={song.preview} {version} />
+        <div class="mb-5"><TabPlayer text={song.tab} showTab /></div>
+        <div class="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+          <div class="lg:sticky lg:top-5 lg:max-h-[calc(100vh-2.5rem)] lg:self-start lg:overflow-y-auto">
+            <VideoPlayer {id} {player} />
+            <p class="mt-3 mb-2 text-sm text-stone-500">Click a bar to play the video from there.</p>
+            <BarNav text={song.tab} timings={song.timings ?? []} {player} />
+          </div>
+          <SheetPreview song={id} pages={song.preview} {version} />
+        </div>
       {/if}
     </div>
   </div>
