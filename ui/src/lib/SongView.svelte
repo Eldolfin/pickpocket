@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Archive, Download, ExternalLink, FileText, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Trash2, TriangleAlert } from 'lucide-svelte'
+  import { Archive, Download, ExternalLink, FileText, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Star, Trash2, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
   import { api, exportUrl, TUNINGS, type SongDetail, type SongMeta } from './api'
@@ -9,9 +9,10 @@
   import PagesView from './PagesView.svelte'
   import { YouTubePlayer } from './player.svelte'
   import SheetPreview from './SheetPreview.svelte'
+  import TagEditor from './TagEditor.svelte'
   import TabPlayer from './TabPlayer.svelte'
   import VideoPlayer from './VideoPlayer.svelte'
-  import { go, refreshLibrary, startJob } from './state.svelte'
+  import { allTags, go, library, refreshLibrary, setLibrary, startJob } from './state.svelte'
 
   let { id, tab, page = null }: { id: string; tab: string; page?: number | null } = $props()
   let song = $state<SongDetail | null>(null)
@@ -37,7 +38,19 @@
       error = (e as Error).message
     }
   }
-  onMount(load)
+  onMount(() => {
+    load()
+    if (!library.loaded) refreshLibrary() // for tag suggestions
+  })
+
+  async function saveLibrary(lib: { favorite: boolean; tags: string[] }) {
+    if (!song) return
+    try {
+      Object.assign(song, await setLibrary(id, lib))
+    } catch (e) {
+      error = (e as Error).message
+    }
+  }
 
   async function saveMeta() {
     const tempo = Number(meta.tempo)
@@ -112,6 +125,21 @@
               </div>
             </button>
           {/if}
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              class="inline-flex h-6 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors duration-150 ease-out {song.favorite ? 'border-accent/40 bg-accent/10 text-accent' : 'border-fg/8 bg-raised text-fg-2 hover:bg-raised-hover hover:text-fg'}"
+              aria-pressed={song.favorite}
+              onclick={() => saveLibrary({ favorite: !song!.favorite, tags: song!.tags ?? [] })}
+              title={song.favorite ? 'Remove from favorites' : 'Add to favorites'}
+            >
+              <Star size={12} fill={song.favorite ? 'currentColor' : 'none'} /> {song.favorite ? 'Favorite' : 'Add to favorites'}
+            </button>
+            <TagEditor
+              tags={song.tags ?? []}
+              suggestions={allTags(library.songs)}
+              onchange={(tags) => saveLibrary({ favorite: song!.favorite, tags })}
+            />
+          </div>
         </div>
         <div class="flex flex-wrap gap-2 sm:flex-col sm:items-stretch">
           <a class="btn-primary justify-center" href={`/api/songs/${id}/download`}><Download size={16} /> PDF</a>
