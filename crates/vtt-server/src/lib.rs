@@ -113,15 +113,22 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .with_state(state))
 }
 
-/// Serve the UI on `127.0.0.1:port` until interrupted, opening a browser if asked.
-pub fn serve(work: &Path, port: u16, ocr: &str, open_browser: bool) -> std::io::Result<()> {
+/// Serve the UI on `host:port` (e.g. `127.0.0.1`, or `0.0.0.0` for all interfaces)
+/// until interrupted, opening a browser if asked.
+pub fn serve(
+    work: &Path,
+    host: &str,
+    port: u16,
+    ocr: &str,
+    open_browser: bool,
+) -> std::io::Result<()> {
     let router = app(work, ocr)?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     rt.block_on(async {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-        let url = format!("http://localhost:{port}");
+        let listener = tokio::net::TcpListener::bind((host, port)).await?;
+        let url = local_url(host, port);
         println!(
             "video-to-tab UI on {url}  (songs in {})",
             work.canonicalize()?.display()
@@ -131,6 +138,18 @@ pub fn serve(work: &Path, port: u16, ocr: &str, open_browser: bool) -> std::io::
         }
         axum::serve(listener, router).await
     })
+}
+
+/// The URL to reach a server bound to `host:port` from this machine.
+fn local_url(host: &str, port: u16) -> String {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    match host {
+        "" | "0.0.0.0" | "::" | "127.0.0.1" | "::1" | "localhost" => {
+            format!("http://localhost:{port}")
+        }
+        h if h.contains(':') => format!("http://[{h}]:{port}"),
+        h => format!("http://{h}:{port}"),
+    }
 }
 
 fn open_url(url: &str) {
@@ -503,5 +522,19 @@ async fn static_file(uri: Uri) -> Response {
             ([(header::CONTENT_TYPE, mime.to_string())], f.contents()).into_response()
         }
         None => ApiError::not_found("Not Found").into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_url;
+
+    #[test]
+    fn local_urls() {
+        assert_eq!(local_url("127.0.0.1", 8737), "http://localhost:8737");
+        assert_eq!(local_url("0.0.0.0", 80), "http://localhost:80");
+        assert_eq!(local_url("::", 8737), "http://localhost:8737");
+        assert_eq!(local_url("100.64.0.2", 8737), "http://100.64.0.2:8737");
+        assert_eq!(local_url("fd7a::1", 8737), "http://[fd7a::1]:8737");
     }
 }
