@@ -79,6 +79,11 @@ export class YouTubePlayer {
     return this.playing ? r.time + ((performance.now() - r.at) / 1000) * r.rate : r.time
   }
 
+  /** The current time, interpolated between the player's reports (cheap: for animation frames). */
+  now() {
+    return this.#now()
+  }
+
   #checkLoop() {
     const l = this.loop
     // (stale time reports can arrive right after a seek: give it a moment)

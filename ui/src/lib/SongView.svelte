@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Archive, Download, ExternalLink, FileText, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Star, Trash2, TriangleAlert } from 'lucide-svelte'
+  import { Archive, Download, ExternalLink, FileText, Fullscreen, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Star, Trash2, TriangleAlert } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
-  import { registerActions } from './actions.svelte'
+  import { registerActions, shortcutHint } from './actions.svelte'
   import { api, exportUrl, TUNINGS, type SongDetail, type SongMeta } from './api'
   import BarNav from './BarNav.svelte'
   import ChannelAvatar from './ChannelAvatar.svelte'
@@ -14,6 +14,7 @@
   import { faster, nextSection, previousSection, sectionStarts, slower, toggleLoop } from './practice'
   import SheetPreview from './SheetPreview.svelte'
   import TagEditor from './TagEditor.svelte'
+  import Teleprompter from './Teleprompter.svelte'
   import TabPlayer from './TabPlayer.svelte'
   import VideoPlayer from './VideoPlayer.svelte'
   import { allTags, go, library, refreshLibrary, setLibrary, startJob } from './state.svelte'
@@ -23,6 +24,7 @@
   let error = $state<string | null>(null)
   let version = $state(Date.now()) // busts the PDF cache after a rebuild
   let editingMeta = $state(false)
+  let prompter = $state(false) // the fullscreen teleprompter
   let meta = $state<SongMeta>({ title: '', music: '', arranged: '', tempo: null, time: '4/4', tuning: 'standard', capo: 0 })
   const player = new YouTubePlayer()
 
@@ -98,6 +100,17 @@
       { id: 'video.faster', group: practice, label: 'Faster', keys: ['+', '='], enabled: video, run: () => faster(player) },
     ])
   })
+
+  function openPrompter() {
+    // it follows the video player of the tab below it (the history tab has none)
+    if (tab === 'history') go(`#/song/${id}/sheet`)
+    prompter = true
+  }
+  $effect(() =>
+    registerActions([
+      { id: 'song.teleprompter', group: 'Practice', label: 'Teleprompter (fullscreen sheet)', keys: ['t'], enabled: () => song != null && !prompter, run: openPrompter },
+    ]),
+  )
 
   const channel = $derived(song ? song.channel || song.uploader : '')
 
@@ -203,6 +216,7 @@
       {/each}
       </div>
       <div class="flex shrink-0 gap-2 pb-2">
+        <button class="btn-ghost h-8 px-3 text-xs" onclick={openPrompter} title={`Fullscreen sheet in large type that follows the video or synth${shortcutHint('song.teleprompter')}`} aria-label="Teleprompter"><Fullscreen size={14} class="text-fg-2" /> <span class="hidden sm:inline">Teleprompter</span></button>
         <a class="btn-ghost h-8 px-3 text-xs" href={exportUrl(id)} title="Back up this song (zip, without the video)" aria-label="Export"><Archive size={14} class="text-fg-2" /> <span class="hidden sm:inline">Export</span></a>
         <button class="btn-ghost h-8 px-3 text-xs" onclick={rerun} title="Process the video again" aria-label="Re-run"><RotateCcw size={14} class="text-fg-2" /> <span class="hidden sm:inline">Re-run</span></button>
         <button class="btn-ghost h-8 px-2.5 text-xs hover:border-negative/40 hover:text-negative" onclick={remove} title="Delete" aria-label="Delete"><Trash2 size={14} /></button>
@@ -229,4 +243,7 @@
       {/if}
     </div>
   </div>
+  {#if prompter}
+    <Teleprompter text={song.tab} timings={song.timings ?? []} {player} onclose={() => (prompter = false)} />
+  {/if}
 {/if}
