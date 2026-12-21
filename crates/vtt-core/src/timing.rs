@@ -575,6 +575,7 @@ mod tests {
                     bbox: Default::default(),
                     confidence: 1.0,
                     digits: vec![],
+                    technique: None,
                 }],
             })
             .collect();

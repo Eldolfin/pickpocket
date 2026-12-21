@@ -129,6 +129,95 @@ fn is_stroke(mask: &Mask, b: &Blob, s: f64) -> bool {
     n > 0 && 20 * thin >= 17 * n && hi - lo < max_w
 }
 
+/// A blob wider than a digit, split around the slide slashes glued to it (the slashes
+/// are dropped). A slash shows as at least 0.25 spacing of consecutive columns holding
+/// one short run of ink each, steadily moving up or down; a digit's columns hold two
+/// runs or a tall one, except flat strokes (the bar of a 5 or a 7), which don't move.
+/// Then what is left of a staff line where a slash ran along it is trimmed off the
+/// pieces' ends (see [`trim_line_ends`]).
+fn cut_slash(mask: &Mask, b: Blob, lines: &[f64], s: f64) -> Vec<Blob> {
+    if (b.w as f64) < 0.9 * s || b.h as f64 > 1.3 * s {
+        return vec![b];
+    }
+    let cols = column_runs(mask, &b);
+    let mut slash = vec![false; cols.len()];
+    let mut i = 0;
+    while i < cols.len() {
+        let thin = |c: Option<(i64, i64, usize)>| {
+            c.is_some_and(|(y0, y1, n)| (y1 - y0 + 1) as usize == n && (n as f64) <= 0.3 * s)
+        };
+        if !thin(cols[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < cols.len() && thin(cols[i]) {
+            i += 1;
+        }
+        let ys: Vec<f64> = cols[start..i]
+            .iter()
+            .flatten()
+            .map(|&(y0, y1, _)| (y0 + y1) as f64 / 2.0)
+            .collect();
+        let travel = (ys[ys.len() - 1] - ys[0]).abs();
+        let (lo, hi) = ys
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(l, h), &y| (l.min(y), h.max(y)));
+        if (ys.len() as f64) >= 0.25 * s && travel >= 0.2 * s && hi - lo <= travel + 2.0 {
+            slash[start..i].iter_mut().for_each(|v| *v = true);
+        }
+    }
+    let mut pieces = vec![];
+    let mut start = None;
+    for cx in 0..=b.w {
+        if cx < b.w && !slash[cx as usize] {
+            start.get_or_insert(cx);
+        } else if let Some(st) = start.take()
+            && let Some(piece) = tight_blob(mask, b.x + st, b.y, b.x + cx, b.y + b.h)
+        {
+            pieces.extend(trim_line_ends(mask, piece, lines, s));
+        }
+    }
+    pieces
+}
+
+/// Each column of a blob: first and last row holding ink, and how many do.
+fn column_runs(mask: &Mask, b: &Blob) -> Vec<Option<(i64, i64, usize)>> {
+    (b.x..b.x + b.w)
+        .map(|x| {
+            let ys: Vec<i64> = (b.y..b.y + b.h)
+                .filter(|&y| mask.get(x as usize, y as usize))
+                .collect();
+            Some((*ys.first()?, *ys.last()?, ys.len()))
+        })
+        .collect()
+}
+
+/// A piece cut off a slash, without the bit of staff line it may still hold at its
+/// left or right end: at least 0.2 spacing of columns whose ink all lies within 0.25
+/// spacing of a line (a digit reaches further). Only for pieces wider than a digit.
+fn trim_line_ends(mask: &Mask, b: Blob, lines: &[f64], s: f64) -> Option<Blob> {
+    if (b.w as f64) < 0.7 * s {
+        return Some(b);
+    }
+    let cols = column_runs(mask, &b);
+    let on_line = |c: &Option<(i64, i64, usize)>| match *c {
+        None => true,
+        Some((y0, y1, _)) => lines
+            .iter()
+            .any(|&l| y0 as f64 >= l - 0.25 * s && y1 as f64 <= l + 0.25 * s),
+    };
+    let left = cols.iter().take_while(|c| on_line(c)).count();
+    let right = cols.iter().rev().take_while(|c| on_line(c)).count();
+    let min = (0.2 * s).ceil() as usize;
+    let x0 = b.x + if left >= min { left as i64 } else { 0 };
+    let x1 = b.x + b.w - if right >= min { right as i64 } else { 0 };
+    if x0 >= x1 {
+        return None;
+    }
+    tight_blob(mask, x0, b.y, x1, b.y + b.h)
+}
+
 /// Glyph candidates in a cleaned (line-free) ink mask. `gray` is the strip at the same
 /// scale (for features and OCR crops), `x_range` the columns read (glyph centres
 /// strictly inside: after the clef, within the staff).
@@ -167,6 +256,11 @@ pub fn find_glyphs(
             unglued.push(b);
         }
     }
+    // a slide's slash touching the digits it joins: cut it off
+    let unglued: Vec<Blob> = unglued
+        .into_iter()
+        .flat_map(|b| cut_slash(clean, b, lines, s))
+        .collect();
     // tall blobs: cut between the staff lines (stacked digits touching, a digit glued to
     // a tie or a stem), unless they span 2.5+ spacings and are wider than digits: a time
     // signature, left whole, then dropped

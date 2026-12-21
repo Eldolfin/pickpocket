@@ -83,6 +83,8 @@ pub struct Note {
     /// The fret's digit glyphs, left to right (parentheses excluded), kept so that a
     /// manual correction can be learned (see [`crate::learn`]).
     pub digits: Vec<Digit>,
+    /// How it runs into the next note on its string (see [`crate::techniques`]).
+    pub technique: Option<Technique>,
 }
 
 /// A digit glyph as classified: its label and appearance vector
@@ -164,7 +166,7 @@ impl Bar {
                             fret: n.fret,
                             string: n.string,
                             tied: n.tied,
-                            technique: None,
+                            technique: n.technique,
                         })
                         .collect(),
                 }

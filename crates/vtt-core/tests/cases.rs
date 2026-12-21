@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use vtt_core::model::Technique as TabTechnique;
 use vtt_core::ocr::Ocr;
 use vtt_core::{bars, image, ocr, pages, tabtext, typst};
 
@@ -250,7 +251,7 @@ fn ocr_chords(case: &Case) -> Result<(), Failed> {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Technique {
     bar: i64,
@@ -260,8 +261,8 @@ struct Technique {
     kind: String,
 }
 
-/// `techniques.json` (expected slides / hammer-ons / pull-offs, not read by the OCR yet)
-/// is well formed and refers to bars of `tab.txt`.
+/// `techniques.json` (expected slides / hammer-ons / pull-offs) is well formed and
+/// refers to bars of `tab.txt`.
 fn techniques(case: &Case) -> Result<(), Failed> {
     let path = case.dir.join("techniques.json");
     if !path.exists() {
@@ -288,6 +289,103 @@ fn techniques(case: &Case) -> Result<(), Failed> {
         check(ok, || format!("invalid technique: {t:?}"))?;
     }
     Ok(())
+}
+
+/// The techniques of a tab text, in `techniques.json` form: each note with a technique
+/// joined to the next note on its string in the bar.
+fn tab_techniques(text: &str) -> Result<Vec<Technique>, Failed> {
+    let tab = tabtext::parse(text).map_err(|e| e.to_string())?;
+    let mut out = vec![];
+    for bar in tab.blocks.iter().flat_map(|b| &b.bars) {
+        let notes: Vec<_> = bar.events.iter().flat_map(|e| &e.notes).collect();
+        for (i, n) in notes.iter().enumerate() {
+            let Some(t) = n.technique else { continue };
+            let Some(next) = notes[i + 1..].iter().find(|m| m.string == n.string) else {
+                continue;
+            };
+            let kind = match t {
+                TabTechnique::Slide | TabTechnique::ShiftSlide => "slide",
+                TabTechnique::Hammer => "hammer",
+                TabTechnique::Pull => "pull",
+            };
+            out.push(Technique {
+                bar: bar.number,
+                string: n.string,
+                from: n.fret,
+                to: next.fret,
+                kind: kind.into(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Detection floors (precision, recall) per case, see [`ocr_techniques`].
+const TECHNIQUE_FLOORS: &[(&str, f64, f64)] = &[];
+
+/// Techniques read by the OCR against `techniques.json`, all cases at once: prints a
+/// precision/recall table and fails below the floors of [`TECHNIQUE_FLOORS`] (cases
+/// without `techniques.json` must have no technique). A detection matches an expected
+/// technique of the same bar, string and kind (preferably with the same frets: some
+/// frets are misread, which `ocr_notes` already measures).
+fn ocr_techniques(cases: &[Case]) -> Result<(), Failed> {
+    let mut failures = vec![];
+    let mut table = format!(
+        "{:<12} {:>8} {:>6} {:>7} {:>6} {:>9} {:>6}\n",
+        "case", "expected", "found", "matched", "exact", "precision", "recall"
+    );
+    for case in cases {
+        let path = case.dir.join("techniques.json");
+        let want: Vec<Technique> = if path.exists() {
+            serde_json::from_str(&std::fs::read_to_string(&path)?)?
+        } else {
+            vec![]
+        };
+        let got = tab_techniques(&ocr_text(case)?)?;
+        let mut used = vec![false; want.len()];
+        let mut done = vec![false; got.len()];
+        let (mut matched, mut exact) = (0, 0);
+        for same_frets in [true, false] {
+            for (g, done) in got.iter().zip(&mut done) {
+                let found = (0..want.len()).find(|&k| {
+                    let w = &want[k];
+                    !used[k]
+                        && (w.bar, w.string, &w.kind) == (g.bar, g.string, &g.kind)
+                        && (!same_frets || (w.from, w.to) == (g.from, g.to))
+                });
+                if let (false, Some(k)) = (*done, found) {
+                    (used[k], *done) = (true, true);
+                    matched += 1;
+                    exact += usize::from(same_frets);
+                }
+            }
+        }
+        let ratio = |n: usize, d: usize| if d == 0 { 1.0 } else { n as f64 / d as f64 };
+        let (p, r) = (ratio(matched, got.len()), ratio(matched, want.len()));
+        table += &format!(
+            "{:<12} {:>8} {:>6} {:>7} {:>6} {:>9.2} {:>6.2}\n",
+            case.name(),
+            want.len(),
+            got.len(),
+            matched,
+            exact,
+            p,
+            r
+        );
+        match TECHNIQUE_FLOORS.iter().find(|f| f.0 == case.name()) {
+            Some(&(_, min_p, min_r)) if p < min_p || r < min_r => failures.push(format!(
+                "{}: precision {p:.2} recall {r:.2}, floor {min_p:.2} {min_r:.2}",
+                case.name()
+            )),
+            None if !want.is_empty() || !got.is_empty() => failures.push(format!(
+                "{}: no floor (precision {p:.2} recall {r:.2})",
+                case.name()
+            )),
+            _ => {}
+        }
+    }
+    eprintln!("{table}");
+    check(failures.is_empty(), || failures.join("\n"))
 }
 
 /// First differing line, for readable failures.
@@ -336,6 +434,8 @@ fn main() {
             trials.push(trial);
         }
     }
+    let all = cases();
+    trials.push(Trial::test("ocr_techniques", move || ocr_techniques(&all)));
     let conclusion = libtest_mimic::run(&args, trials);
     OCR.lock().unwrap().take(); // shut tesseract down before its static destructors run
     let _ = std::fs::remove_dir_all(

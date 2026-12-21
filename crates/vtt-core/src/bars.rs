@@ -16,12 +16,18 @@ use crate::model::{
 };
 use crate::ocr::Ocr;
 use crate::strip::{self, StripTab};
+use crate::techniques;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Text of a bar's content (what `tab.txt` shows after `bar N: `).
+/// Text of a bar's content (what `tab.txt` shows after `bar N: `), techniques left
+/// out: pages are matched on their notes (techniques are read less reliably).
 pub fn bar_text(bar: &Bar) -> String {
-    bar.to_tab().content()
+    let mut tab = bar.to_tab();
+    for n in tab.events.iter_mut().flat_map(|e| &mut e.notes) {
+        n.technique = None;
+    }
+    tab.content()
 }
 
 /// Turn classified glyphs into notes/events per bar (in place).
@@ -42,7 +48,7 @@ pub fn build_bars(tab: &mut StripTab) {
             None => tokens.push(vec![g]),
         }
     }
-    let notes: Vec<Note> = tokens
+    let mut notes: Vec<Note> = tokens
         .iter()
         .filter_map(|tok| {
             let text: String = tok.iter().map(|g| g.label.as_str()).collect();
@@ -64,6 +70,7 @@ pub fn build_bars(tab: &mut StripTab) {
                         feat: g.feat.clone(),
                     })
                     .collect(),
+                technique: None,
             })
         })
         .collect();
@@ -74,6 +81,8 @@ pub fn build_bars(tab: &mut StripTab) {
                 .iter()
                 .any(|nt| (b.x0 as f64) < nt.x && nt.x < b.x1 as f64)
     });
+    let ranges: Vec<(i32, i32)> = tab.bars.iter().map(|b| (b.x0, b.x1)).collect();
+    techniques::detect(tab, &mut notes, &ranges);
     // bars on a page are consecutive: fix misread numbers by voting on the offset
     let offsets: Vec<i64> = tab
         .bars
