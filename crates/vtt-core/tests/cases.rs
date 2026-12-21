@@ -250,6 +250,46 @@ fn ocr_chords(case: &Case) -> Result<(), Failed> {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Technique {
+    bar: i64,
+    string: u8,
+    from: u32,
+    to: u32,
+    kind: String,
+}
+
+/// `techniques.json` (expected slides / hammer-ons / pull-offs, not read by the OCR yet)
+/// is well formed and refers to bars of `tab.txt`.
+fn techniques(case: &Case) -> Result<(), Failed> {
+    let path = case.dir.join("techniques.json");
+    if !path.exists() {
+        return Ok(());
+    }
+    let list: Vec<Technique> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let tab = tabtext::parse(&case.read("tab.txt")).map_err(|e| e.to_string())?;
+    let bars: Vec<i64> = tab
+        .blocks
+        .iter()
+        .flat_map(|b| &b.bars)
+        .map(|b| b.number)
+        .collect();
+    for t in &list {
+        let ok = bars.contains(&t.bar)
+            && (1..=6).contains(&t.string)
+            && t.from != t.to
+            && match t.kind.as_str() {
+                "slide" => true,
+                "hammer" => t.to > t.from,
+                "pull" => t.to < t.from,
+                _ => false,
+            };
+        check(ok, || format!("invalid technique: {t:?}"))?;
+    }
+    Ok(())
+}
+
 /// First differing line, for readable failures.
 fn diff(expected: &str, got: &str) -> String {
     for (i, (e, g)) in expected.lines().zip(got.lines()).enumerate() {
@@ -268,12 +308,13 @@ fn main() {
     let args = Arguments::from_args();
     let mut trials = vec![];
     type Check = fn(&Case) -> Result<(), Failed>;
-    let checks: [(&str, Check); 5] = [
+    let checks: [(&str, Check); 6] = [
         ("pages", pages_found),
         ("tabtext", tabtext_round_trip),
         ("typst", typst_source),
         ("ocr_notes", ocr_notes),
         ("ocr_chords", ocr_chords),
+        ("techniques", techniques),
     ];
     for case in cases() {
         for (check, f) in checks {
