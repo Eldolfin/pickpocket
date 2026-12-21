@@ -1,4 +1,4 @@
-import { api, type Health, type JobEvent, type Page, type QueuedJob, type Song, type Stage, type VersionInfo } from './api'
+import { api, type Health, type JobEvent, type Page, type QueuedJob, type Song, type Stage, type Updates, type VersionInfo } from './api'
 import { askPermission, notifyFinished } from './notify'
 
 // ---------------------------------------------------------------- routing (#/, #/song/<id>[/<tab>[/<page>]], #/about)
@@ -117,17 +117,20 @@ const finished = (stage: JobState['stage']) => stage === 'done' || stage === 'er
 
 // ---------------------------------------------------------------- the queue
 
-export const queue = $state({ jobs: [] as QueuedJob[], adding: false, error: null as string | null })
+export const queue = $state({ jobs: [] as QueuedJob[], adding: false, error: null as string | null, updates: null as Updates | null })
 
 /** Reload the queue and follow the running job, unless the followed one is still going. */
 export async function refreshQueue() {
   const before = queue.jobs
   queue.jobs = await api.jobs()
-  notifyFinished(before, queue.jobs, (song) => go(`#/song/${song}`))
+  api.updates().then((u) => (queue.updates = u), () => {})
+  // automatic updates run in the background: no notifications, not followed
+  const asked = (jobs: QueuedJob[]) => jobs.filter((j) => !j.update)
+  notifyFinished(asked(before), asked(queue.jobs), (song) => go(`#/song/${song}`))
   // a job finished that we weren't following: its song changed
   if (queue.jobs.some((j) => j.status !== 'queued' && j.status !== 'running' && before.find((b) => b.job === j.job)?.status === 'running'))
     refreshLibrary()
-  const running = queue.jobs.find((j) => j.status === 'running')
+  const running = queue.jobs.find((j) => j.status === 'running' && !j.update)
   if (running && running.job !== job.id && (!job.id || finished(job.stage) || !queue.jobs.some((j) => j.job === job.id)))
     follow(running)
 }
@@ -158,6 +161,12 @@ export async function submit(urls: string[], { force = false, playlist = false }
 }
 
 export const startJob = (url: string, force = false) => submit([url], { force })
+
+/** Turn the automatic updates of songs made by an older version on or off. */
+export async function setUpdates(enabled: boolean) {
+  queue.updates = await api.setUpdates(enabled)
+  await refreshQueue()
+}
 
 export async function removeJob(id: string) {
   await api.removeJob(id)

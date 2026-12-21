@@ -30,3 +30,7 @@ pub mod techniques;
 pub mod timing;
 pub mod typst;
 pub mod video;
+
+/// Version of the processing code (a hash of it, see `build.rs`): recorded in each
+/// song's `meta.json`, songs made by another version are re-processed.
+pub const PIPELINE_VERSION: &str = env!("VTT_PIPELINE_VERSION");

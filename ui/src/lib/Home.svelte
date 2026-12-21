@@ -186,7 +186,7 @@
 {#if job.stage}
   <JobProgress />
 {/if}
-{#if others}
+{#if others || queue.updates?.pending}
   <Queue />
 {/if}
 

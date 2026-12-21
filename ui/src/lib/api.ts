@@ -27,6 +27,8 @@ export type Song = {
   added: number // Unix seconds
   favorite: boolean
   tags: string[]
+  /** A newer reading of the video (history version id), not applied because the tab was edited by hand. */
+  newer_reading?: string | null
 }
 
 export type Page = {
@@ -116,7 +118,11 @@ export type JobEvent =
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 
-export type QueuedJob = { job: string; song: string; url: string; title: string; status: JobStatus; error: string | null }
+/** `update`: an automatic update of a library song to the running pipeline version. */
+export type QueuedJob = { job: string; song: string; url: string; title: string; status: JobStatus; error: string | null; update?: boolean }
+
+/** Automatic updates of songs made by an older pipeline version. `locked`: turned off on the server. */
+export type Updates = { enabled: boolean; locked: boolean; version: string; pending: number }
 
 export type Dependency = {
   name: string
@@ -199,6 +205,9 @@ export const api = {
   removeJob: (job: string) => fetch(`/api/jobs/${job}`, { method: 'DELETE' }).then(json<{}>),
   clearJobs: () => fetch('/api/jobs', { method: 'DELETE' }).then(json<{}>),
   health: () => fetch('/api/health').then(json<Health>),
+  updates: () => fetch('/api/updates').then(json<Updates>),
+  setUpdates: (enabled: boolean) => put('/api/updates', { enabled }).then(json<Updates>),
+  dismissReading: (id: string) => fetch(`/api/songs/${id}/newer-reading`, { method: 'DELETE' }).then(json<{}>),
   appVersion: () => fetch('/api/version').then(json<VersionInfo>),
   saveLibrary: (id: string, lib: { favorite: boolean; tags: string[] }) =>
     put(`/api/songs/${id}/library`, lib).then(json<{ favorite: boolean; tags: string[] }>),
