@@ -1,9 +1,13 @@
 <script lang="ts">
   import { Check, CircleAlert, Loader2, RefreshCw, TriangleAlert, X } from 'lucide-svelte'
   import { onMount } from 'svelte'
-  import { go, refreshHealth, system } from './state.svelte'
+  import { appVersion, go, refreshHealth, refreshVersion, system } from './state.svelte'
+  import VersionBadge from './VersionBadge.svelte'
 
-  onMount(refreshHealth)
+  onMount(() => {
+    refreshHealth()
+    refreshVersion()
+  })
 
   const when = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
   const secs = (s: number) => (s < 60 ? `${s.toFixed(s < 10 ? 1 : 0)}s` : `${Math.floor(s / 60)}m${String(Math.round(s % 60)).padStart(2, '0')}s`)
@@ -18,7 +22,7 @@
         {#if system.health}<span class="text-fg-3">Version <span class="font-mono tabular-nums">{system.health.version}</span>, OCR: {system.health.ocr}</span>{/if}
       </p>
     </div>
-    <button class="btn-ghost" onclick={refreshHealth} disabled={system.loading}>
+    <button class="btn-ghost" onclick={() => (refreshHealth(), refreshVersion())} disabled={system.loading}>
       {#if system.loading}<Loader2 size={16} class="animate-spin text-fg-2" />{:else}<RefreshCw size={16} class="text-fg-2" />{/if} Check again
     </button>
   </div>
@@ -26,6 +30,13 @@
   {#if system.error}
     <div class="mb-4 flex items-start gap-2 rounded-xl border border-negative/30 bg-negative/10 p-3 text-sm text-fg">
       <TriangleAlert size={16} class="mt-0.5 shrink-0 text-negative" /> Could not check: {system.error}
+    </div>
+  {/if}
+
+  {#if appVersion.info?.commit}
+    <div class="panel mb-4 px-4 py-3.5">
+      <h2 class="mb-1.5 text-xs font-medium tracking-wide text-fg-3 uppercase">Running build</h2>
+      <VersionBadge full />
     </div>
   {/if}
 

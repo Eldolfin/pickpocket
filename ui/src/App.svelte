@@ -7,7 +7,8 @@
   import Palette from './lib/Palette.svelte'
   import Shortcuts from './lib/Shortcuts.svelte'
   import SongView from './lib/SongView.svelte'
-  import { go, isPlaylist, isVideo, job, library, queue, refreshHealth, refreshLibrary, refreshQueue, route, submit, system } from './lib/state.svelte'
+  import VersionBadge from './lib/VersionBadge.svelte'
+  import { go, isPlaylist, isVideo, job, library, queue, refreshHealth, refreshLibrary, refreshQueue, refreshVersion, route, submit, system } from './lib/state.svelte'
   import { cycleTheme, setTheme, theme } from './lib/theme.svelte'
 
   const themeLabel = $derived({ system: 'Theme: system', light: 'Theme: light', dark: 'Theme: dark' }[theme.pref])
@@ -85,7 +86,13 @@
     // keep the queue fresh and follow whichever job is running, on every page
     refreshQueue()
     const t = setInterval(() => refreshQueue().catch(() => {}), 3000)
-    return () => clearInterval(t)
+    // the running commit, and whether master has moved on (the deploy watcher polls every 30 s)
+    refreshVersion()
+    const tv = setInterval(refreshVersion, 15000)
+    return () => {
+      clearInterval(t)
+      clearInterval(tv)
+    }
   })
 </script>
 
@@ -136,4 +143,8 @@
       <Home />
     {/if}
   </main>
+
+  <footer class="mt-12 flex justify-end">
+    <VersionBadge />
+  </footer>
 </div>

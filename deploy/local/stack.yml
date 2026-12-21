@@ -19,8 +19,11 @@ services:
     environment:
       RUST_LOG: info
       VTT_YTDLP_UPDATE: "1"
+      # deploy.sh's view of master (latest commit, building / failed), for the UI
+      VTT_DEPLOY_STATUS: /status/deploy.json
     volumes:
       - ${VTT_DATA:?set VTT_DATA}/work:/work
+      - ${VTT_DATA}/status:/status:ro
       - cache:/cache
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8737/api/songs"] # cheap; /api/health runs every dependency
