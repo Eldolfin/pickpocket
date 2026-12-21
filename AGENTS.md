@@ -26,7 +26,7 @@ up to date.
   `.worktrees/issue-<n>-<slug>` (from `origin/master`), launched in a Rex session (one tab
   per agent) so the user can watch. `ui/node_modules` in a worktree is a symlink to the
   shared `/Users/oscar/Code/video-to-tab-rust/ui/node_modules`.
-- Agents implement, validate locally, push, open a PR ("Closes #n"), write
+- Agents implement, push, open a PR ("Closes #n"), write
   `DONE <pr>` to `.worktrees/.status/<branch>` and stop. They don't merge and don't
   resolve conflicts with other PRs.
 - The coordinator merges: as many PRs as possible at once into a local `master`
@@ -34,14 +34,18 @@ up to date.
   combined result, rebuilds the embedded UI, pushes. Fetch each branch right before
   merging it (agents sometimes push again after saying they're done).
 
-## Checks (GitHub Actions has no credit: validate locally)
+## Checks (GitHub Actions has no credit: validate locally, on master only)
 
-- Rust: each worktree builds in its own `target/` (a target dir shared between worktrees
-  is unsafe: cargo can reuse artifacts built from another worktree's sources, so tests
-  silently run the wrong code). Limit parallelism instead: `export CARGO_BUILD_JOBS=3`,
-  then `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`,
-  `cargo test --release`.
-- UI: `cd ui && npm run check && npm run build`. No `npm install` in worktrees.
+- Agents don't build: no cargo (build/check/clippy/test) and no `npm run build` in agent
+  worktrees. The machine is small (6 cores, 8 GB, little disk): parallel builds stall it
+  and every worktree's `target/` costs GBs. `cargo fmt` and `cd ui && npm run check` are
+  fine.
+- The coordinator merges the branch into `.worktrees/_master` and compiles there with its
+  warm cache (`CARGO_TARGET_DIR=target-master`): `cargo fmt --all --check`,
+  `cargo clippy --all-targets -- -D warnings`, `cargo test --release`,
+  `cd ui && npm run check && npm run build`. Errors go back to the agent; measurements
+  agents need (accuracy, timings) are run there too. Don't share a target dir between
+  worktrees (cargo can reuse artifacts built from another worktree's sources).
 - `crates/vtt-server/web/` (the embedded UI build) is only committed by the coordinator
   on `master`, after merging; PRs must not change it (it's the main source of conflicts).
 - Keep PR diffs focused on their issue: no drive-by refactors or reformatting.

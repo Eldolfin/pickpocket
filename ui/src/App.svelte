@@ -3,7 +3,9 @@
   import { onMount } from 'svelte'
   import About from './lib/About.svelte'
   import { handleShortcut, openPalette, palette, registerActions, shortcutHint } from './lib/actions.svelte'
+  import { APP_NAME } from './lib/brand'
   import Home from './lib/Home.svelte'
+  import Logo from './lib/Logo.svelte'
   import Palette from './lib/Palette.svelte'
   import Shortcuts from './lib/Shortcuts.svelte'
   import SongView from './lib/SongView.svelte'
@@ -103,12 +105,8 @@
 <div class="mx-auto flex min-h-screen max-w-7xl flex-col px-4 pb-16 sm:px-6">
   <header class="flex h-16 items-center justify-between gap-2">
     <button class="flex items-center gap-2.5 rounded-lg" onclick={() => go('#/')}>
-      <!-- mark: a strip of tab staff, the thing the app reads -->
-      <svg viewBox="0 0 24 24" class="size-6" aria-hidden="true">
-        <rect width="24" height="24" rx="6" class="fill-accent" />
-        <path d="M5 7.5h14M5 10.5h14M5 13.5h14M5 16.5h14" stroke="#12110f" stroke-width="1.25" stroke-linecap="round" />
-      </svg>
-      <span class="text-base font-medium whitespace-nowrap">video <span class="text-fg-3">→</span> tab</span>
+      <Logo class="h-5 w-auto" reading={!!job.stage && job.stage !== 'done' && job.stage !== 'error'} />
+      <span class="font-mono text-[15px] font-semibold tracking-tight whitespace-nowrap lowercase">{APP_NAME}</span>
     </button>
     <nav class="flex items-center gap-2">
       {#if job.stage && job.stage !== 'done' && job.stage !== 'error' && route.current.name !== 'home'}

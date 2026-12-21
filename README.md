@@ -1,8 +1,11 @@
-# video-to-tab
+# <img src="ui/public/favicon.svg" width="34" align="top" alt=""> Pickpocket
 
-Turns a YouTube guitar tutorial that shows tab on screen into a printable tab (PDF,
-engraved with Typst and [`fretwork`](https://typst.app/universe/package/fretwork)),
-and gives you a web UI to fix it and practise with it. Runs locally.
+Lifts the tab out of a guitar video. Turns a YouTube guitar tutorial that shows tab on
+screen into a printable tab (PDF, engraved with Typst and
+[`fretwork`](https://typst.app/universe/package/fretwork)), and gives you a web UI to fix
+it and practise with it. Runs locally.
+
+(The binary, crates and repository are still called `video-to-tab`.)
 
 <a href="docs/demo/demo.mp4"><picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/demo/demo-light.webp">

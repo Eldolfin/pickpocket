@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Check, CircleAlert, Loader2, RefreshCw, TriangleAlert, X } from 'lucide-svelte'
   import { onMount } from 'svelte'
+  import { APP_NAME } from './brand'
   import { appVersion, go, refreshHealth, refreshVersion, system } from './state.svelte'
   import VersionBadge from './VersionBadge.svelte'
 
@@ -18,7 +19,7 @@
     <div>
       <h1 class="text-2xl font-medium tracking-tight">System</h1>
       <p class="mt-1 text-sm text-fg-2">
-        The programs video-to-tab relies on.
+        The programs {APP_NAME} relies on.
         {#if system.health}<span class="text-fg-3">Version <span class="font-mono tabular-nums">{system.health.version}</span>, OCR: {system.health.ocr}</span>{/if}
       </p>
     </div>

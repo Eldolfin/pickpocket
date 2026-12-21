@@ -3,9 +3,9 @@
   import { onMount } from 'svelte'
   import { api, exportUrl, fmtTime, type Song } from './api'
   import ChannelAvatar from './ChannelAvatar.svelte'
+  import HeroEye from './HeroEye.svelte'
   import JobProgress from './JobProgress.svelte'
   import Queue from './Queue.svelte'
-  import TabSample from './TabSample.svelte'
   import { allTags, go, isPlaylist, isVideo, job, library, queue, refreshLibrary, setLibrary, submit } from './state.svelte'
 
   let url = $state('')
@@ -172,14 +172,7 @@
   </div>
 
   <figure class="hidden lg:block">
-    <div class="rounded-2xl bg-paper p-6 text-[#1f1b16] shadow-[0_8px_24px_rgb(0_0_0/0.35)]">
-      <div class="mb-3 flex items-baseline justify-between text-xs">
-        <span class="font-medium">Intro</span>
-        <span class="font-mono text-[#7b7266] tabular-nums">bars 1–2</span>
-      </div>
-      <TabSample />
-    </div>
-    <figcaption class="mt-3 text-sm text-fg-3">Read from the strip on screen, engraved with Typst</figcaption>
+    <HeroEye excited={valid} />
   </figure>
 </section>
 
