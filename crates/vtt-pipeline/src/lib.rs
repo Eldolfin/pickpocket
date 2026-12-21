@@ -35,6 +35,10 @@ use vtt_typst as typst;
 
 pub use vtt_events::load_meta;
 
+/// Version of the processing code (a hash of it, see `build.rs`): recorded in each
+/// song's `meta.json`, songs made by another version are re-processed.
+pub const PIPELINE_VERSION: &str = env!("VTT_PIPELINE_VERSION");
+
 /// Any pipeline failure, as a message.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -60,8 +64,31 @@ from_err!(
 
 pub type Emit<'a> = &'a mut dyn FnMut(Event);
 
+/// How a run treats a song that is already there.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Options {
+    /// An automatic update of a library song to a newer [`crate::PIPELINE_VERSION`]
+    /// (not asked by the user): the sheet header set by the user is kept, a tab edited
+    /// by hand stays current (the new reading only goes into the history, see
+    /// [`SongMeta::newer_reading`]), and a failure leaves the song as it was (marked
+    /// with [`SongMeta::update_failed`]).
+    pub update: bool,
+}
+
 /// Download + pages + OCR + PDF. Returns the song directory.
 pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, PipelineError> {
+    run_with(url, out, ocr, Options::default(), emit)
+}
+
+/// [`run`] with [`Options`]. What is kept in the song directory is reused: the video
+/// isn't downloaded again, nor the audio onsets found again.
+pub fn run_with(
+    url: &str,
+    out: &Path,
+    ocr: &dyn Ocr,
+    opts: Options,
+    emit: Emit,
+) -> Result<PathBuf, PipelineError> {
     emit(Event::progress(Stage::Download, 0.0));
     let eta = StageEta::start(None);
     let video = download::download(url, out, 1080, &mut |f| {
@@ -100,9 +127,20 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
         status: "processing".into(),
         added,
         favorite: previous.favorite,
-        tags: previous.tags,
+        tags: previous.tags.clone(),
         ..Default::default()
     };
+    let previous_tab = std::fs::read_to_string(work.join("tab.txt")).ok();
+    if opts.update {
+        // what the user set stays
+        meta.title = previous.title.clone();
+        meta.music = previous.music.clone();
+        meta.arranged = previous.arranged.clone();
+        meta.tempo = previous.tempo;
+        meta.time = previous.time.clone();
+        meta.tuning = previous.tuning.clone();
+        meta.capo = previous.capo;
+    }
     write_meta(&work, &meta)?;
     emit(Event::done(
         Stage::Download,
@@ -110,8 +148,20 @@ pub fn run(url: &str, out: &Path, ocr: &dyn Ocr, emit: Emit) -> Result<PathBuf, 
             meta: Box::new(meta.clone()),
         },
     ));
-    match process(&video, out, &work, &mut meta, ocr, emit) {
+    match process(&video, out, &work, &mut meta, ocr, opts, emit) {
         Ok(()) => Ok(work),
+        Err(e) if opts.update => {
+            // leave the song as it was, and don't try this version again
+            if let Some(text) = previous_tab {
+                std::fs::write(work.join("tab.txt"), text)?;
+            }
+            let previous = SongMeta {
+                update_failed: crate::PIPELINE_VERSION.to_string(),
+                ..previous
+            };
+            write_meta(&work, &previous)?;
+            Err(e)
+        }
         Err(e) => {
             meta.status = "error".into();
             meta.error = Some(Some(errors::explain(&e.to_string()).to_string()));
@@ -159,6 +209,7 @@ fn process(
     work: &Path,
     meta: &mut SongMeta,
     ocr: &dyn Ocr,
+    opts: Options,
     emit: Emit,
 ) -> Result<(), PipelineError> {
     let pages_eta = StageEta::start(Some(video.duration * eta::PAGES_PER_VIDEO_SECOND));
@@ -234,18 +285,49 @@ fn process(
     } else {
         read_pages(&pages, work, ocr, &learn::load(out))?
     };
-    history::record(work, &text, history::Kind::Ocr)?;
+    let reading = history::record(work, &text, history::Kind::Ocr)?;
     let n_bars = text.lines().filter(|l| l.starts_with("bar")).count();
     emit(Event::done(Stage::Ocr, Detail::Bars { bars: n_bars }));
 
+    let edited = if opts.update {
+        edited_tab(work, reading.as_ref(), &text)
+    } else {
+        None
+    };
+    // a hand-edited tab stays current, the new reading waits in the history
+    meta.newer_reading = edited.as_ref().and(reading).map(|v| v.id);
+    let text = edited.unwrap_or(text);
+
     emit(Event::progress(Stage::Pdf, 0.0).with_eta(Some(eta::PDF_SECONDS * speed)));
     let error = build(work, &text)?;
+    meta.pipeline = crate::PIPELINE_VERSION.to_string();
     meta.status = if error.is_none() { "done" } else { "error" }.into();
     meta.warnings = Some(warnings);
     meta.error = Some(error.clone());
     write_meta(work, meta)?;
     emit(Event::done(Stage::Pdf, Detail::Pdf { error }));
     Ok(())
+}
+
+/// The tab as the user left it, when it was edited by hand, i.e. it differs from the
+/// previous reading of the video (or there is none to compare with), and from the new
+/// `reading` (`text`, recorded as that version if new). Taken from the history, which
+/// records every tab before it is overwritten and every saved edit, so an edit saved
+/// while the run was going is kept too.
+fn edited_tab(work: &Path, reading: Option<&history::Version>, text: &str) -> Option<String> {
+    let older: Vec<_> = history::list(work)
+        .into_iter()
+        .filter(|v| Some(&v.id) != reading.map(|r| &r.id))
+        .collect();
+    let current = history::read(work, &older.first()?.id)?;
+    if current == text {
+        return None;
+    }
+    let last_reading = older
+        .iter()
+        .find(|v| v.kind == history::Kind::Ocr)
+        .and_then(|v| history::read(work, &v.id));
+    (last_reading.as_deref() != Some(current.as_str())).then_some(current)
 }
 
 /// OCR all page strips (`learned`: digit samples from manual corrections); save
@@ -467,4 +549,49 @@ pub fn pdf_name(meta: &SongMeta) -> String {
             &meta.title
         })
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::edited_tab;
+    use vtt_history::{self as history, Kind};
+
+    #[test]
+    fn hand_edits_are_told_apart_from_readings() {
+        let w = std::env::temp_dir().join(format!("vtt-pipeline-edited-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&w);
+        std::fs::create_dir_all(&w).unwrap();
+        let read = |text: &str| history::record(&w, text, Kind::Ocr).unwrap();
+
+        // nothing before: the reading is taken
+        let v = read("bar 1: 0/1\n");
+        assert_eq!(edited_tab(&w, v.as_ref(), "bar 1: 0/1\n"), None);
+        // the tab is still the previous reading: the new one is taken
+        let v = read("bar 1: 1/1\n");
+        assert_eq!(edited_tab(&w, v.as_ref(), "bar 1: 1/1\n"), None);
+        // edited by hand: kept
+        history::record(&w, "bar 1: 2/1\n", Kind::Edit).unwrap();
+        let v = read("bar 1: 3/1\n");
+        assert_eq!(
+            edited_tab(&w, v.as_ref(), "bar 1: 3/1\n").as_deref(),
+            Some("bar 1: 2/1\n")
+        );
+        // the new reading is the edit: nothing to keep
+        history::record(&w, "bar 1: 4/1\n", Kind::Edit).unwrap();
+        let v = read("bar 1: 4/1\n");
+        assert_eq!(v, None);
+        assert_eq!(edited_tab(&w, v.as_ref(), "bar 1: 4/1\n"), None);
+        let _ = std::fs::remove_dir_all(&w);
+
+        // a tab from before the history (only kept as a backup): kept
+        std::fs::create_dir_all(&w).unwrap();
+        std::fs::write(w.join("tab.txt"), "bar 1: 5/1\n").unwrap();
+        history::backup(&w).unwrap();
+        let v = read("bar 1: 6/1\n");
+        assert_eq!(
+            edited_tab(&w, v.as_ref(), "bar 1: 6/1\n").as_deref(),
+            Some("bar 1: 5/1\n")
+        );
+        let _ = std::fs::remove_dir_all(&w);
+    }
 }

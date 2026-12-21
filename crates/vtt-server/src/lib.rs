@@ -29,6 +29,13 @@
 //!   start): pipeline events (`{stage, progress, eta?, ...}`), then `{"stage": "done"}`,
 //!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_events::errors`) or
 //!   `{"stage": "cancelled"}`
+//! - automatic updates: songs made by an older pipeline version (`vtt_pipeline::PIPELINE_VERSION`,
+//!   in their `meta.json`) are processed again, one at a time when no other job waits,
+//!   reusing their video (jobs with `update: true`); a hand-edited tab stays current
+//!   and the song's `newer_reading` names the new reading in its history.
+//!   `GET /api/updates` (`{enabled, locked, version, pending}`), `PUT /api/updates`
+//!   (`{enabled}`, saved in `<work>/settings.json`; `VTT_AUTO_UPDATE=0` turns them off
+//!   for good: `locked`), `DELETE /api/songs/{id}/newer-reading` (dismiss it)
 //! - `GET /api/version`: the commit the server was built from, and the deploy
 //!   watcher's status (latest `master`, building / failed) when there is one
 //! - `GET /api/health`: status and versions of the external dependencies (ffmpeg,
@@ -48,10 +55,10 @@ use futures_util::stream::{self, Stream};
 use include_dir::{Dir, include_dir};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use tokio::sync::watch;
 use vtt_download as download;
 use vtt_events::errors;
@@ -86,6 +93,8 @@ struct Job {
     song_id: String,
     /// From the playlist, then from the video's metadata once downloaded.
     title: Mutex<String>,
+    /// An automatic update to the running pipeline version (see [`next_update`]).
+    update: bool,
     status: Mutex<Status>,
     error: Mutex<Option<String>>,
     events: Mutex<Vec<Value>>,
@@ -93,12 +102,13 @@ struct Job {
 }
 
 impl Job {
-    fn new(url: String, song_id: String, title: String) -> Arc<Self> {
+    fn new(url: String, song_id: String, title: String, update: bool) -> Arc<Self> {
         Arc::new(Job {
             id: new_job_id(),
             url,
             song_id,
             title: Mutex::new(title),
+            update,
             status: Mutex::new(Status::Queued),
             error: Mutex::default(),
             events: Mutex::default(),
@@ -166,6 +176,7 @@ impl Job {
             "title": self.title.lock().unwrap().clone(),
             "status": self.status(),
             "error": self.error.lock().unwrap().clone(),
+            "update": self.update,
         })
     }
 }
@@ -177,7 +188,18 @@ struct AppState {
     /// Every job of this session, in submission order.
     jobs: Mutex<Vec<Arc<Job>>>,
     /// To the worker thread, which runs jobs one at a time (they're CPU heavy).
-    queue: mpsc::Sender<Arc<Job>>,
+    queue: mpsc::Sender<Work>,
+    /// Automatic updates of songs made by an older pipeline version are on.
+    updates: Mutex<bool>,
+    /// Turned off by `VTT_AUTO_UPDATE`, can't be turned on.
+    updates_locked: bool,
+}
+
+/// A message to the worker thread.
+enum Work {
+    Job(Arc<Job>),
+    /// Look for something to do (automatic updates were turned on).
+    Wake,
 }
 
 type Shared = Arc<AppState>;
@@ -209,19 +231,23 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
     std::fs::create_dir_all(work)?;
     let work = work.canonicalize()?;
     let (queue, rx) = mpsc::channel();
-    {
-        let (work, ocr) = (work.clone(), ocr.to_string());
-        // ends when the router (and so the sender) is dropped
-        std::thread::Builder::new()
-            .name("vtt-jobs".into())
-            .spawn(move || worker(rx, &work, &ocr))?;
-    }
+    let updates_locked = std::env::var("VTT_AUTO_UPDATE")
+        .is_ok_and(|v| ["0", "false", "off", "no"].contains(&v.trim().to_lowercase().as_str()));
     let state = Arc::new(AppState {
+        updates: Mutex::new(!updates_locked && load_settings(&work).auto_update),
+        updates_locked,
         work,
         ocr: ocr.to_string(),
         jobs: Mutex::default(),
         queue,
     });
+    {
+        let (weak, ocr) = (Arc::downgrade(&state), ocr.to_string());
+        // ends when the router (and so the sender) is dropped
+        std::thread::Builder::new()
+            .name("vtt-jobs".into())
+            .spawn(move || worker(rx, weak, &ocr))?;
+    }
     Ok(Router::new()
         .route("/api/songs", get(songs))
         .route("/api/songs/{id}", get(song).delete(delete_song))
@@ -229,6 +255,7 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .route("/api/songs/{id}/meta", put(save_meta))
         .route("/api/songs/{id}/library", put(save_library))
         .route("/api/songs/{id}/checked", put(save_checked))
+        .route("/api/songs/{id}/newer-reading", delete(dismiss_reading))
         .route("/api/songs/{id}/download", get(download_pdf))
         .route("/api/songs/{id}/export", get(export_song))
         .route("/api/export", get(export_library))
@@ -246,6 +273,7 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .route("/api/jobs", get(list_jobs).post(start).delete(clear_jobs))
         .route("/api/jobs/{id}", delete(remove_job))
         .route("/api/jobs/{id}/events", get(events))
+        .route("/api/updates", get(get_updates).put(set_updates))
         .route("/api/health", get(health_check))
         .route("/api/version", get(version))
         .fallback(static_file)
@@ -346,6 +374,11 @@ impl AppState {
         fill_channel(d, &mut meta);
         if meta.added == 0 {
             meta.added = added_fallback(d);
+        }
+        if let Some(id) = &meta.newer_reading
+            && history::read(d, id).is_none_or(|t| t == read_text(&d.join("tab.txt")))
+        {
+            meta.newer_reading = None;
         }
         let mut v = serde_json::to_value(meta).unwrap_or_else(|_| json!({}));
         let extra = json!({
@@ -613,6 +646,8 @@ async fn restore_version(
     let text = history::read(&d, &version).ok_or_else(|| ApiError::not_found("no such version"))?;
     history::backup(&d).map_err(ApiError::internal)?;
     history::record(&d, &text, history::Kind::Restore).map_err(ApiError::internal)?;
+    // the newer reading was looked at
+    clear_newer_reading(&d)?;
     learn_from(&s.work, &d, &text).await;
     let error = build(d.clone(), text.clone()).await?;
     Ok(Json(
@@ -748,6 +783,23 @@ async fn save_checked(
     let text = serde_json::to_string(&conf).map_err(ApiError::internal)?;
     std::fs::write(&path, text).map_err(ApiError::internal)?;
     Ok(Json(json!({ "checked": body.checked })))
+}
+
+fn clear_newer_reading(d: &Path) -> ApiResult<()> {
+    let mut meta = pipeline::load_meta(d);
+    if meta.newer_reading.take().is_some() {
+        pipeline::write_meta(d, &meta).map_err(ApiError::internal)?;
+    }
+    Ok(())
+}
+
+/// Dismiss the notice of a newer reading of the video (the tab stays as it is).
+async fn dismiss_reading(
+    State(s): State<Shared>,
+    UrlPath(id): UrlPath<String>,
+) -> ApiResult<Json<Value>> {
+    clear_newer_reading(&s.song_dir(&id)?)?;
+    Ok(Json(json!({})))
 }
 
 async fn delete_song(
@@ -959,56 +1011,225 @@ async fn start(State(s): State<Shared>, Json(body): Json<JobIn>) -> ApiResult<Js
             out.push(json!({ "job": null, "song": song_id }));
             continue;
         }
-        let job = Job::new(url, song_id.clone(), title);
+        let job = Job::new(url, song_id.clone(), title, false);
         jobs.push(job.clone());
-        s.queue.send(job.clone()).map_err(ApiError::internal)?;
+        s.queue
+            .send(Work::Job(job.clone()))
+            .map_err(ApiError::internal)?;
         out.push(json!({ "job": job.id, "song": song_id }));
     }
     Ok(Json(json!({ "jobs": out })))
 }
 
-/// Runs the queued jobs, one at a time, in order.
-fn worker(rx: mpsc::Receiver<Arc<Job>>, work: &Path, engine: &str) {
-    for job in rx {
-        if !job.begin() {
-            continue; // cancelled
-        }
-        let recorder = Mutex::new(joblog::Recorder::new(&job.url));
-        let run = || -> Result<PathBuf, String> {
-            let ocr = ocr::engine(engine).map_err(|e| e.to_string())?;
-            let mut emit = |e: vtt_events::Event| {
-                recorder.lock().unwrap().observe(&e);
-                job.emit(serde_json::to_value(e).unwrap_or(Value::Null))
-            };
-            pipeline::run(&job.url, work, ocr.as_ref(), &mut emit).map_err(|e| e.to_string())
-        };
-        // a panic must not stop the queue
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
-            .unwrap_or_else(|_| Err("internal error (panic), see the server log".into()));
-        let recorder = recorder.into_inner().unwrap_or_else(|p| p.into_inner());
-        let error = result.as_ref().err().map(|e| errors::explain(e).message);
-        if let Err(e) = joblog::append(work, &recorder.finish(error)) {
-            tracing::warn!("could not record the job: {e}");
-        }
-        match result {
-            Ok(_) => {
-                job.emit(json!({ "stage": "done" }));
-                job.finish(Status::Done);
+/// Runs the queued jobs, one at a time, in order; when none waits, updates a song made
+/// by an older pipeline version, if any (see [`next_update`]).
+fn worker(rx: mpsc::Receiver<Work>, state: Weak<AppState>, engine: &str) {
+    let mut queued = VecDeque::new();
+    // songs whose update was tried in this session
+    let mut tried = HashSet::new();
+    loop {
+        while let Ok(w) = rx.try_recv() {
+            if let Work::Job(j) = w {
+                queued.push_back(j);
             }
-            Err(e) => {
-                tracing::error!("job for {}: {e}", job.url);
-                let explained = errors::explain(&e);
-                *job.error.lock().unwrap() = Some(explained.message.clone());
-                job.emit(json!({
-                    "stage": "error",
-                    "error": explained.message,
-                    "hint": explained.hint,
-                    "details": explained.details,
-                }));
-                job.finish(Status::Error);
+        }
+        let next = queued.pop_front().or_else(|| {
+            let state = state.upgrade()?;
+            next_update(&state, &mut tried)
+        });
+        let Some(job) = next else {
+            // nothing to do: wait (no reference to the state is held, so dropping the
+            // router ends this)
+            match rx.recv() {
+                Ok(Work::Job(j)) => queued.push_back(j),
+                Ok(Work::Wake) => {}
+                Err(_) => return,
+            }
+            continue;
+        };
+        let Some(work) = state.upgrade().map(|s| s.work.clone()) else {
+            return;
+        };
+        run_job(&job, &work, engine);
+        if job.update && job.status() == Status::Done {
+            // done in the background: nothing to look at in the queue
+            if let Some(s) = state.upgrade() {
+                s.jobs.lock().unwrap().retain(|j| j.id != job.id);
             }
         }
     }
+}
+
+fn run_job(job: &Arc<Job>, work: &Path, engine: &str) {
+    if !job.begin() {
+        return; // cancelled
+    }
+    let recorder = Mutex::new(joblog::Recorder::new(&job.url));
+    let run = || -> Result<PathBuf, String> {
+        let ocr = ocr::engine(engine).map_err(|e| e.to_string())?;
+        let mut emit = |e: vtt_events::Event| {
+            recorder.lock().unwrap().observe(&e);
+            job.emit(serde_json::to_value(e).unwrap_or(Value::Null))
+        };
+        let opts = pipeline::Options { update: job.update };
+        pipeline::run_with(&job.url, work, ocr.as_ref(), opts, &mut emit).map_err(|e| e.to_string())
+    };
+    // a panic must not stop the queue
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+        .unwrap_or_else(|_| Err("internal error (panic), see the server log".into()));
+    let recorder = recorder.into_inner().unwrap_or_else(|p| p.into_inner());
+    let error = result.as_ref().err().map(|e| errors::explain(e).message);
+    if let Err(e) = joblog::append(work, &recorder.finish(error)) {
+        tracing::warn!("could not record the job: {e}");
+    }
+    match result {
+        Ok(_) => {
+            job.emit(json!({ "stage": "done" }));
+            job.finish(Status::Done);
+        }
+        Err(e) => {
+            tracing::error!("job for {}: {e}", job.url);
+            let explained = errors::explain(&e);
+            *job.error.lock().unwrap() = Some(explained.message.clone());
+            job.emit(json!({
+                "stage": "error",
+                "error": explained.message,
+                "hint": explained.hint,
+                "details": explained.details,
+            }));
+            job.finish(Status::Error);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- automatic updates
+
+/// `<work>/settings.json`: server settings changed from the UI.
+#[derive(Serialize, Deserialize)]
+struct Settings {
+    /// Update songs made by an older pipeline version.
+    #[serde(default = "yes")]
+    auto_update: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings { auto_update: true }
+    }
+}
+
+const SETTINGS: &str = "settings.json";
+
+fn load_settings(work: &Path) -> Settings {
+    std::fs::read_to_string(work.join(SETTINGS))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// Songs made by another pipeline version that can be updated (their video is kept;
+/// those without one would have to be downloaded again, they're left alone), not
+/// already failed with this version: `(id, url, title)`, favorites first, then the most
+/// recently added.
+fn outdated(work: &Path) -> Vec<(String, String, String)> {
+    let mut songs: Vec<_> = std::fs::read_dir(work)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|d| d.join("meta.json").is_file() && d.join("info.json").is_file())
+        .filter(|d| {
+            std::fs::read_dir(d)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|f| {
+                    f.file_name()
+                        .to_str()
+                        .is_some_and(|n| n.starts_with("video."))
+                })
+        })
+        .filter_map(|d| {
+            let meta = pipeline::load_meta(&d);
+            let current = vtt_pipeline::PIPELINE_VERSION;
+            (meta.pipeline != current && meta.update_failed != current).then_some((name(&d), meta))
+        })
+        .collect();
+    songs.sort_by_key(|(_, m)| (std::cmp::Reverse(m.favorite), std::cmp::Reverse(m.added)));
+    songs
+        .into_iter()
+        .map(|(id, m)| {
+            let url = format!("https://www.youtube.com/watch?v={id}");
+            (id, url, m.title)
+        })
+        .collect()
+}
+
+/// The next song to update as a running job (added to the queue list), if updates are
+/// on and one is left that wasn't tried yet and has no job of its own.
+fn next_update(s: &AppState, tried: &mut HashSet<String>) -> Option<Arc<Job>> {
+    if !*s.updates.lock().unwrap() {
+        return None;
+    }
+    let (url, id, title) = outdated(&s.work).into_iter().find_map(|(id, url, title)| {
+        let busy = s.song_status(&id, Status::Queued) || s.song_status(&id, Status::Running);
+        (!busy && !tried.contains(&id)).then_some((url, id, title))
+    })?;
+    tried.insert(id.clone());
+    tracing::info!(
+        "updating {id} to pipeline version {}",
+        vtt_pipeline::PIPELINE_VERSION
+    );
+    let job = Job::new(url, id, title, true);
+    s.jobs.lock().unwrap().push(job.clone());
+    Some(job)
+}
+
+fn updates_report(s: &AppState) -> Value {
+    let work = s.work.clone();
+    let pending = outdated(&work)
+        .iter()
+        .filter(|(id, ..)| !s.song_status(id, Status::Running))
+        .count();
+    json!({
+        "enabled": *s.updates.lock().unwrap(),
+        "locked": s.updates_locked,
+        "version": vtt_pipeline::PIPELINE_VERSION,
+        "pending": pending,
+    })
+}
+
+async fn get_updates(State(s): State<Shared>) -> ApiResult<Json<Value>> {
+    tokio::task::spawn_blocking(move || Json(updates_report(&s)))
+        .await
+        .map_err(ApiError::internal)
+}
+
+#[derive(Deserialize)]
+struct UpdatesIn {
+    enabled: bool,
+}
+
+async fn set_updates(
+    State(s): State<Shared>,
+    Json(body): Json<UpdatesIn>,
+) -> ApiResult<Json<Value>> {
+    if body.enabled && s.updates_locked {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "Automatic updates are turned off on the server (VTT_AUTO_UPDATE)".into(),
+        ));
+    }
+    let settings = Settings {
+        auto_update: body.enabled,
+    };
+    let text = serde_json::to_string_pretty(&settings).map_err(ApiError::internal)?;
+    std::fs::write(s.work.join(SETTINGS), text).map_err(ApiError::internal)?;
+    *s.updates.lock().unwrap() = body.enabled;
+    if body.enabled {
+        let _ = s.queue.send(Work::Wake);
+    }
+    get_updates(State(s)).await
 }
 
 async fn list_jobs(State(s): State<Shared>) -> Json<Vec<Value>> {
