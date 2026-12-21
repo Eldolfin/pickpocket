@@ -1,4 +1,4 @@
-// CodeMirror 6 support for the `tab.txt` format (see crates/vtt-core/src/tabtext.rs):
+// CodeMirror 6 support for the `tab.txt` format (see crates/vtt-model/src/tabtext.rs):
 // syntax highlighting, section folding, lint and chord-name completion.
 //
 //   == Intro

@@ -22,6 +22,9 @@ up to date.
   ordered by dependencies: cross-cutting changes (restyles, editor rewrites, shared API
   changes) first and alone, then independent issues in parallel. Issues that touch the
   same files go in different waves.
+- The Rust code is one crate per feature (`crates/vtt-*`, table in the README): an issue
+  usually touches one or two crates. Keep new code in the crate of its feature rather
+  than in `vtt-pipeline` or `vtt-server`.
 - One agent per issue, each in its own worktree and branch:
   `.worktrees/issue-<n>-<slug>` (from `origin/master`), launched in a Rex session (one tab
   per agent) so the user can watch. `ui/node_modules` in a worktree is a symlink to the

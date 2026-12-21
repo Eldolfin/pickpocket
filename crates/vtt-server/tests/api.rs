@@ -7,9 +7,10 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use tower::ServiceExt;
-use vtt_core::events::SongMeta;
-use vtt_core::timing::{BarTiming, Timings};
-use vtt_core::{pipeline, typst};
+use vtt_events::SongMeta;
+use vtt_pipeline as pipeline;
+use vtt_timing::{BarTiming, Timings};
+use vtt_typst as typst;
 
 const CASE: &str = "K643ZIiG-18";
 
@@ -562,7 +563,7 @@ async fn export_and_import() {
 
 #[tokio::test]
 async fn corrections_become_samples() {
-    use vtt_core::learn::{self, DigitGlyph, NoteDigits, NoteGlyphs};
+    use vtt_learn::{self as learn, DigitGlyph, NoteDigits, NoteGlyphs};
     let c = client("learn");
     let (work, song) = (c._tmp.0.clone(), c._tmp.0.join(CASE));
     // what the OCR read: bar 1: 6/4 7/3

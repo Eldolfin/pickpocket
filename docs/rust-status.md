@@ -8,10 +8,10 @@ with it below were made before that, and its code is in the git history.
 
 | | |
 |---|---|
-| Workspace | `Cargo.toml`, `crates/vtt-core` (library: the whole pipeline), `crates/vtt-server` (web UI back-end, axum), `crates/vtt-cli` (binary `video-to-tab`) |
+| Workspace | `Cargo.toml`, `crates/vtt-*` (one library crate per pipeline stage, `vtt-pipeline` runs them all), `crates/vtt-server` (web UI back-end, axum), `crates/vtt-cli` (binary `video-to-tab`) |
 | Web UI | `video-to-tab serve [-o work] [--port 8737] [--no-browser]`: same JSON API + server-sent events as the former FastAPI server, Svelte front-end embedded in the binary; API tests in `crates/vtt-server/tests/api.rs` |
 | CLI | `video-to-tab <url> [-o work]`, same outputs as the Python tool (`work/<id>/`: `song.pdf`, `song.typ`, `tab.txt`, `pages.json`, `contact_sheet.jpg`, `ocr_sheet.jpg`, `frames/`, `ocr/`, `preview/`, `meta.json`, `info.json`) |
-| Parity gate | `cargo test` → `crates/vtt-core/tests/cases.rs` (libtest-mimic, one test per case × check: `tabtext`, `typst`, `ocr_notes`, `ocr_chords`, `pages`) walking `tests/cases/*` |
+| Parity gate | `cargo test` → `crates/vtt-pipeline/tests/cases.rs` (libtest-mimic, one test per case × check: `tabtext`, `typst`, `ocr_notes`, `ocr_chords`, `pages`) walking `tests/cases/*` |
 | Result | 30/30 checks pass; 3 of them are marked *known difference* (tesseract version, see below). With the tesseract build the Python tool uses (5.5.4), all 30 pass strictly |
 | Speed | 1.6–1.9× faster than Python on the offline test clips, 2.2–2.9× on full videos (≈ 8–13 s for 2–4 minute 1080p AV1 videos, excluding download) |
 
@@ -83,7 +83,7 @@ sticky eighths), `song_meta` (title/artist cleanup incl. emoji, generic words,
 `(Artist)` titles, ALL-CAPS), `slug`. **`song.typ` identical on all 6 cases.**
 Compilation is in-process with the `typst` 0.15 crates (feature `embedded-typst`, on
 by default): a minimal `World` with the main file, a vendored copy of
-`fretwork 0.2.0` (`crates/vtt-core/vendor/`, EUPL-1.2, embedded with `include_dir!`)
+`fretwork 0.2.0` (`crates/vtt-typst/vendor/`, EUPL-1.2, embedded with `include_dir!`)
 and system + embedded fonts. No typst install or network needed; PDFs compile for all
 cases and Typst errors are reported like the CLI's (`unexpected character`, used by the
 web editor). Without the feature, the `typst` CLI is used.
@@ -183,7 +183,7 @@ ffmpeg is not auto-fetched yet.
 ## Deviations from the plan, and why
 
 - **Tesseract stays the default OCR; `ocrs` is an optional feature** (`--features
-  vtt-core/ocrs`, `--ocr ocrs`). The models download fine (fetched into the cache dir
+  vtt-pipeline/ocrs`, `--ocr ocrs`). The models download fine (fetched into the cache dir
   on first use), but on the cases ocrs is far less accurate for this job: on
   `K643ZIiG-18` 72 of 80 lines differ (zeros read as 8s, bar numbers and chord names
   off) and it is ~3× slower. Matching the tesseract-tuned seeding/thresholds would be

@@ -1,0 +1,21 @@
+[package]
+name = "vtt-bars"
+description = "video-to-tab: strips -> merged bars -> tab"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+vtt-model.workspace = true
+vtt-cv.workspace = true
+vtt-ocr.workspace = true
+vtt-glyphs.workspace = true
+vtt-strip.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+vtt-ocr = { workspace = true, features = ["tesseract"] }
+serde_json.workspace = true

@@ -1,7 +1,10 @@
 # Pipeline
 
-Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-server`
-(web UI back-end), `crates/vtt-cli` (the `video-to-tab` binary).
+One crate per stage (see the table in the README): `vtt-download`, `vtt-pages`,
+`vtt-glyphs` + `vtt-strip` + `vtt-bars`, `vtt-timing`, `vtt-typst`, run by
+`vtt-pipeline`; `vtt-server` is the web UI back-end, `vtt-cli` the `video-to-tab`
+binary. File names below are under `crates/vtt-*/src/` (a crate's main file is its
+`lib.rs`).
 
 1. `download.rs`: yt-dlp, video only, ≤1080p; `info.json` cached so re-runs don't
    touch the network. The audio track is fetched on its own (smallest format), only to
