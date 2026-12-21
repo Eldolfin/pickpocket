@@ -152,6 +152,21 @@ export type Health = {
   recent_jobs: JobRecord[]
 }
 
+export type Commit = { sha: string; subject: string; date: string }
+
+/** Written by deploy/local/deploy.sh (the always-on instance's watcher). */
+export type DeployStatus = {
+  /** Latest commit of master on GitHub, as of `checked` (unix seconds). */
+  latest: Commit
+  checked: number
+  /** Commits of master the running image is behind. */
+  behind: number | null
+  /** What the watcher is doing about `latest`. */
+  state: 'idle' | 'building' | 'deploying' | 'failed'
+}
+
+export type VersionInfo = { commit: Commit | null; dirty: boolean; deploy: DeployStatus | null }
+
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let detail = res.statusText
@@ -184,6 +199,7 @@ export const api = {
   removeJob: (job: string) => fetch(`/api/jobs/${job}`, { method: 'DELETE' }).then(json<{}>),
   clearJobs: () => fetch('/api/jobs', { method: 'DELETE' }).then(json<{}>),
   health: () => fetch('/api/health').then(json<Health>),
+  appVersion: () => fetch('/api/version').then(json<VersionInfo>),
   saveLibrary: (id: string, lib: { favorite: boolean; tags: string[] }) =>
     put(`/api/songs/${id}/library`, lib).then(json<{ favorite: boolean; tags: string[] }>),
   history: (id: string) => fetch(`/api/songs/${id}/history`).then(json<Version[]>),

@@ -29,6 +29,8 @@
 //!   start): pipeline events (`{stage, progress, eta?, ...}`), then `{"stage": "done"}`,
 //!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`) or
 //!   `{"stage": "cancelled"}`
+//! - `GET /api/version`: the commit the server was built from, and the deploy
+//!   watcher's status (latest `master`, building / failed) when there is one
 //! - `GET /api/health`: status and versions of the external dependencies (ffmpeg,
 //!   ffprobe, yt-dlp, deno, tesseract + its English data), with install hints, and
 //!   `recent_jobs`: the last pipeline runs (see `vtt_core::joblog`)
@@ -237,6 +239,7 @@ pub fn app(work: &Path, ocr: &str) -> std::io::Result<Router> {
         .route("/api/jobs/{id}", delete(remove_job))
         .route("/api/jobs/{id}/events", get(events))
         .route("/api/health", get(health_check))
+        .route("/api/version", get(version))
         .fallback(static_file)
         .with_state(state))
 }
@@ -1080,6 +1083,47 @@ async fn health_check(State(s): State<Shared>) -> ApiResult<Json<HealthReport>> 
     .await
     .map_err(ApiError::internal)?;
     Ok(Json(report))
+}
+
+// ---------------------------------------------------------------- version
+
+/// A commit: full sha, subject line, committer date (ISO 8601).
+#[derive(Serialize, serde::Deserialize, Clone)]
+struct Commit {
+    sha: String,
+    subject: String,
+    date: String,
+}
+
+/// What `GET /api/version` returns: the commit this server was built from and, when
+/// it runs as the local always-on instance, the deploy watcher's view of `master`
+/// (written by `deploy/local/deploy.sh` into the file `VTT_DEPLOY_STATUS` names).
+#[derive(Serialize)]
+struct VersionReport {
+    commit: Option<Commit>,
+    /// Built from a checkout with uncommitted changes.
+    dirty: bool,
+    deploy: Option<serde_json::Value>,
+}
+
+fn build_commit() -> Option<Commit> {
+    let sha = env!("VTT_BUILD_COMMIT");
+    (!sha.is_empty()).then(|| Commit {
+        sha: sha.to_string(),
+        subject: env!("VTT_BUILD_SUBJECT").to_string(),
+        date: env!("VTT_BUILD_DATE").to_string(),
+    })
+}
+
+async fn version() -> Json<VersionReport> {
+    let deploy = std::env::var_os("VTT_DEPLOY_STATUS")
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok());
+    Json(VersionReport {
+        commit: build_commit(),
+        dirty: env!("VTT_BUILD_DIRTY") == "true",
+        deploy,
+    })
 }
 
 // ---------------------------------------------------------------- front-end

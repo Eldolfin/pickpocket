@@ -1,4 +1,4 @@
-import { api, type Health, type JobEvent, type Page, type QueuedJob, type Song, type Stage } from './api'
+import { api, type Health, type JobEvent, type Page, type QueuedJob, type Song, type Stage, type VersionInfo } from './api'
 import { askPermission, notifyFinished } from './notify'
 
 // ---------------------------------------------------------------- routing (#/, #/song/<id>[/<tab>[/<page>]], #/about)
@@ -51,6 +51,20 @@ export async function refreshHealth() {
   } finally {
     system.loading = false
   }
+}
+
+// ---------------------------------------------------------------- running version (footer, #/about)
+
+export const appVersion = $state({ info: null as VersionInfo | null })
+export async function refreshVersion() {
+  try {
+    appVersion.info = await api.appVersion()
+  } catch {}
+}
+/** Whether the running build is master's latest commit (null: unknown). */
+export function upToDate(v: VersionInfo | null): boolean | null {
+  if (!v?.commit || !v.deploy) return null
+  return v.deploy.latest.sha === v.commit.sha
 }
 
 // ---------------------------------------------------------------- the followed job (the running one)

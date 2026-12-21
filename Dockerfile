@@ -13,6 +13,8 @@ ARG DEBIAN=trixie
 FROM rust:1-${DEBIAN} AS build
 # `dist` (thin LTO) for published images; `release` links much faster for local deploys
 ARG PROFILE=dist
+# the commit being built, shown in the UI (there's no .git in the build context)
+ARG VTT_COMMIT= VTT_COMMIT_SUBJECT= VTT_COMMIT_DATE=
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libtesseract-dev libleptonica-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
