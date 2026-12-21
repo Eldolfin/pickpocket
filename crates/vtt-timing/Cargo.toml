@@ -1,0 +1,15 @@
+[package]
+name = "vtt-timing"
+description = "video-to-tab: when each bar and note is played (video + audio onsets)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+vtt-model.workspace = true
+vtt-strip.workspace = true
+vtt-bars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "vtt-glyphs"
+description = "video-to-tab: glyph candidates, features and the kNN digit vote"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+vtt-model.workspace = true
+vtt-cv.workspace = true
+vtt-ocr.workspace = true
+rayon.workspace = true
+thiserror.workspace = true
+tracing.workspace = true

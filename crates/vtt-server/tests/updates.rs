@@ -7,8 +7,8 @@ use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
-use vtt_core::events::SongMeta;
-use vtt_core::pipeline;
+use vtt_events::SongMeta;
+use vtt_pipeline as pipeline;
 
 async fn send(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
     let mut req = Request::builder().method(method).uri(uri);
@@ -69,7 +69,7 @@ async fn outdated_songs_are_updated_and_left_alone_on_failure() {
     let (_, u) = send(&app, "GET", "/api/updates", None).await;
     assert_eq!(u["enabled"], false, "{u}");
     assert_eq!(u["pending"], 1, "{u}");
-    assert_eq!(u["version"], vtt_core::PIPELINE_VERSION);
+    assert_eq!(u["version"], vtt_pipeline::PIPELINE_VERSION);
     std::thread::sleep(std::time::Duration::from_millis(200));
     let (_, jobs) = send(&app, "GET", "/api/jobs", None).await;
     assert_eq!(jobs, json!([]));
@@ -96,7 +96,7 @@ async fn outdated_songs_are_updated_and_left_alone_on_failure() {
     assert_eq!(after.status, "done");
     assert_eq!((after.title.as_str(), after.capo), ("My title", 2));
     assert_eq!(after.pipeline, "old");
-    assert_eq!(after.update_failed, vtt_core::PIPELINE_VERSION);
+    assert_eq!(after.update_failed, vtt_pipeline::PIPELINE_VERSION);
     assert_eq!(std::fs::read_to_string(song.join("tab.txt")).unwrap(), TAB);
     let (_, u) = send(&app, "GET", "/api/updates", None).await;
     assert_eq!(u["pending"], 0, "{u}");
