@@ -20,6 +20,10 @@
 //! Digit samples learned from manual corrections ([`crate::learn`]) join the seeds,
 //! with a heavier vote ([`LEARNED_WEIGHT`]).
 //!
+//! A template only takes part in the vote if the other templates support its label
+//! (leave-one-out, [`supported`]): a junk seed (a glyph both OCR modes misread the same
+//! way, a strum arrow read as a digit) can't vouch for itself and for its look-alikes.
+//!
 //! Each label comes with a confidence: the winning label's share of the vote, lowered
 //! when the glyph's own two OCR reads agree on another digit. Notes below
 //! [`UNCERTAIN_BELOW`] are the ones to check first.
@@ -514,6 +518,111 @@ struct Ref<'a> {
     learned: bool,
 }
 
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| *a as f64 * *b as f64)
+        .sum::<f64>() as f32
+}
+
+/// See [`supported`].
+const FEW_LOOKALIKES: usize = 5;
+
+/// Which references take part in the vote: each one is checked against the others
+/// (leave-one-out), so that a junk template can't vouch for itself.
+///
+/// - A seed is dropped when the mean appearance of another label is closer to it than
+///   the mean of its own label (without it), and at least `min_sim` similar: a glyph
+///   tesseract consistently misreads (a "1" on some string read as "4" every time)
+///   forms a cluster of templates that support each other, but still looks like the
+///   average glyph of its true label more than like the average of the label read.
+/// - Then a seed is kept only if one of its 5 most similar other templates (seeds
+///   kept by the first check and learned samples, at least `min_sim` similar) has its
+///   label. Without any, nothing vouches for it: a lone misread (a strum arrow read as
+///   "4") would otherwise label all its look-alikes. A minority label among the
+///   neighbours is enough (a rare digit next to many look-alikes of another one).
+///   Seeds that look like at most [`FEW_LOOKALIKES`] other glyphs (`glyphs`: all the
+///   digit glyphs) are kept anyway: they hardly label anything but themselves, and
+///   both OCR modes agreeing is the best clue there is for an odd glyph (a digit glued
+///   to a slide line).
+/// - A learned sample is checked against the other learned samples only (a correction
+///   is meant to overrule the OCR seeds around it), and kept when none is nearby
+///   (someone checked it).
+fn supported(refs: &[Ref], glyphs: &[&[f32]], min_sim: f32) -> Vec<bool> {
+    // sum and count of the seed appearances of each label
+    let mut classes: Vec<(&str, Vec<f32>, usize)> = vec![];
+    for r in refs.iter().filter(|r| !r.learned) {
+        let i = match classes.iter().position(|c| c.0 == r.label) {
+            Some(i) => i,
+            None => {
+                classes.push((r.label, vec![0.0; r.feat.len()], 0));
+                classes.len() - 1
+            }
+        };
+        let c = &mut classes[i];
+        c.1.iter_mut().zip(r.feat).for_each(|(s, v)| *s += v);
+        c.2 += 1;
+    }
+    let typical: Vec<bool> = refs
+        .par_iter()
+        .map(|r| {
+            if r.learned {
+                return true;
+            }
+            let (mut own, mut best) = (f32::MIN, (f32::MIN, ""));
+            for (label, sum, n) in &classes {
+                let mean: Vec<f32> = if *label == r.label {
+                    if *n == 1 {
+                        continue;
+                    }
+                    sum.iter().zip(r.feat).map(|(s, v)| s - v).collect()
+                } else {
+                    sum.clone()
+                };
+                let norm = dot(&mean, &mean).sqrt();
+                let sim = if norm > 0.0 {
+                    dot(&mean, r.feat) / norm
+                } else {
+                    0.0
+                };
+                if *label == r.label {
+                    own = sim;
+                }
+                if sim > best.0 {
+                    best = (sim, label);
+                }
+            }
+            own >= best.0 || best.0 < min_sim
+        })
+        .collect();
+    (0..refs.len())
+        .into_par_iter()
+        .map(|k| {
+            let r = &refs[k];
+            if !typical[k] {
+                return false;
+            }
+            let mut sims: Vec<(f32, &str)> = refs
+                .iter()
+                .enumerate()
+                .filter(|&(j, o)| j != k && typical[j] && (o.learned || !r.learned))
+                .map(|(_, o)| (dot(r.feat, o.feat), o.label))
+                .filter(|s| s.0 >= min_sim)
+                .collect();
+            sims.sort_by(|a, b| b.0.total_cmp(&a.0));
+            sims.truncate(5);
+            if r.learned {
+                return sims.is_empty() || sims.iter().any(|s| s.1 == r.label);
+            }
+            sims.iter().any(|s| s.1 == r.label) || {
+                // (the glyph itself is among them)
+                let alike = glyphs.iter().filter(|g| dot(r.feat, g) >= min_sim).count();
+                alike <= FEW_LOOKALIKES + 1
+            }
+        })
+        .collect()
+}
+
 /// The vote behind [`knn_label`], over seeds and learned samples (the latter weigh
 /// [`LEARNED_WEIGHT`] times more). Also tells whether a learned sample voted for the
 /// winner.
@@ -521,14 +630,7 @@ fn vote(feat: &[f32], refs: &[Ref], min_sim: f32) -> (String, f32, bool) {
     let mut sims: Vec<(f32, usize)> = refs
         .iter()
         .enumerate()
-        .map(|(k, r)| {
-            let dot: f64 = feat
-                .iter()
-                .zip(r.feat.iter())
-                .map(|(a, b)| *a as f64 * *b as f64)
-                .sum();
-            (dot as f32, k)
-        })
+        .map(|(k, r)| (dot(feat, r.feat), k))
         .collect();
     sims.sort_by(|a, b| b.0.total_cmp(&a.0)); // stable: ties keep seed order
     if sims.first().is_none_or(|s| s.0 < min_sim) {
@@ -605,6 +707,18 @@ pub fn classify_glyphs(
                     learned: true,
                 }),
         )
+        .collect();
+    let feats: Vec<&[f32]> = digit_idx.iter().map(|&i| &glyphs[i].feat[..]).collect();
+    let keep = supported(&refs, &feats, min_sim);
+    tracing::info!(
+        "{} of {} digit templates supported by the others",
+        keep.iter().filter(|&&k| k).count(),
+        refs.len()
+    );
+    let refs: Vec<Ref> = refs
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(r, keep)| keep.then_some(r))
         .collect();
     let labels: Vec<(String, f32, bool)> = digit_idx
         .par_iter()
@@ -713,5 +827,36 @@ mod tests {
         refs.push(r(fixed, "0", true));
         let (label, conf, taught) = vote(&[0.6, 0.8], &refs, 0.75);
         assert_eq!((label.as_str(), conf, taught), ("8", 1.0, false));
+    }
+
+    #[test]
+    fn templates_need_support() {
+        let r = |feat, label, learned| Ref {
+            feat,
+            label,
+            learned,
+        };
+        let (one, b, c): (&[f32], &[f32], &[f32]) =
+            (&[1.0, 0.0, 0.0], &[0.0, 1.0, 0.0], &[0.0, 0.0, 1.0]);
+        // a "1" read as "4" each time it shows up (twice): its copies vouch for each
+        // other, but it looks like the average "1", not like the average "4"
+        let misread: &[f32] = &[0.980_58, 0.196_12, 0.0];
+        let mut refs: Vec<Ref> = (0..6).map(|_| r(one, "1", false)).collect();
+        refs.extend((0..2).map(|_| r(misread, "4", false)));
+        refs.extend((0..6).map(|_| r(b, "4", false)));
+        // a lone "4" nothing else looks like (a strum arrow)
+        refs.push(r(c, "4", false));
+        // a correction among the seeds of another digit
+        refs.push(r(one, "6", true));
+        let mut want = vec![true; 6];
+        want.extend([false; 2]);
+        want.extend([true; 6]);
+        want.extend([false, true]);
+        // the arrow drops out when many glyphs look like it...
+        let glyphs: Vec<&[f32]> = (0..10).map(|_| c).collect();
+        assert_eq!(supported(&refs, &glyphs, 0.75), want);
+        // ...but is kept when it's (nearly) alone of its kind: then it only labels itself
+        want[14] = true;
+        assert_eq!(supported(&refs, &[c, c], 0.75), want);
     }
 }
