@@ -5,6 +5,7 @@
   import ChannelAvatar from './ChannelAvatar.svelte'
   import HeroEye from './HeroEye.svelte'
   import JobProgress from './JobProgress.svelte'
+  import { prefetchSong, prefetchWhenIdle } from './prefetch'
   import Queue from './Queue.svelte'
   import { allTags, go, isPlaylist, isVideo, job, library, queue, refreshLibrary, setLibrary, submit } from './state.svelte'
 
@@ -61,6 +62,14 @@
   const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   const artist = (s: Song) => s.music || s.uploader || ''
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true })
+
+  // the first songs shown are the likeliest to be opened: load them while idle, once
+  let warmed = false
+  $effect(() => {
+    if (warmed || !library.loaded || shown.length === 0) return
+    warmed = true
+    prefetchWhenIdle(shown.filter((s) => s.status !== 'error' && !s.running).slice(0, 6).map((s) => s.id))
+  })
 
   const shown = $derived.by(() => {
     const words = fold(query).split(/\s+/).filter(Boolean)
@@ -261,6 +270,9 @@
         <button
           class="group block size-full overflow-hidden rounded-2xl border border-fg/8 bg-surface text-left transition-colors duration-150 ease-out hover:border-fg/16 hover:bg-raised"
           onclick={() => go(`#/song/${s.id}`)}
+          onpointerenter={() => prefetchSong(s.id)}
+          onfocus={() => prefetchSong(s.id)}
+          ontouchstart={() => prefetchSong(s.id)}
         >
           <div class="relative aspect-video overflow-hidden bg-ink">
             <img src={s.thumbnail} alt="" class="size-full object-cover opacity-90 transition-opacity duration-150 ease-out group-hover:opacity-100" loading="lazy" />
