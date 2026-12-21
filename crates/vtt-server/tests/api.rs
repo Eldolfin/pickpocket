@@ -130,6 +130,22 @@ async fn library_and_song() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(headers[header::CONTENT_TYPE], "image/svg+xml");
+    // cache: revalidated (ETag, 304) without a version key, kept for good with one
+    assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+    let page = format!("/files/{id}/{}", preview[0].as_str().unwrap());
+    let req = Request::get(&page)
+        .header(header::IF_NONE_MATCH, headers[header::ETAG].clone())
+        .body(Body::empty())
+        .unwrap();
+    let res = c.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::NOT_MODIFIED);
+    let (_, _, headers) = c.send("GET", &format!("{page}?v=123"), None).await;
+    assert!(
+        headers[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("immutable")
+    );
     let (status, bytes, headers) = c
         .send("GET", &format!("/api/songs/{id}/download"), None)
         .await;

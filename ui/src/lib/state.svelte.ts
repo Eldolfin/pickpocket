@@ -1,3 +1,4 @@
+import { dropSong } from './prefetch'
 import { api, type Health, type JobEvent, type Page, type QueuedJob, type Song, type Stage, type Updates, type VersionInfo } from './api'
 import { askPermission, notifyFinished } from './notify'
 
@@ -128,8 +129,9 @@ export async function refreshQueue() {
   const asked = (jobs: QueuedJob[]) => jobs.filter((j) => !j.update)
   notifyFinished(asked(before), asked(queue.jobs), (song) => go(`#/song/${song}`))
   // a job finished that we weren't following: its song changed
-  if (queue.jobs.some((j) => j.status !== 'queued' && j.status !== 'running' && before.find((b) => b.job === j.job)?.status === 'running'))
-    refreshLibrary()
+  const ended = queue.jobs.filter((j) => j.status !== 'queued' && j.status !== 'running' && before.find((b) => b.job === j.job)?.status === 'running')
+  for (const j of ended) dropSong(j.song)
+  if (ended.length) refreshLibrary()
   const running = queue.jobs.find((j) => j.status === 'running' && !j.update)
   if (running && running.job !== job.id && (!job.id || finished(job.stage) || !queue.jobs.some((j) => j.job === job.id)))
     follow(running)
@@ -194,6 +196,7 @@ export function follow(q: QueuedJob) {
       if (job.id !== id) return
       if (e.stage === 'done') {
         job.stage = 'done'
+        if (job.song) dropSong(job.song)
         refreshLibrary()
         refreshQueue()
         return

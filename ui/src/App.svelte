@@ -10,6 +10,7 @@
   import Shortcuts from './lib/Shortcuts.svelte'
   import SongView from './lib/SongView.svelte'
   import VersionBadge from './lib/VersionBadge.svelte'
+  import { preconnect } from './lib/prefetch'
   import { go, isPlaylist, isVideo, job, library, queue, refreshHealth, refreshLibrary, refreshQueue, refreshVersion, route, submit, system } from './lib/state.svelte'
   import { cycleTheme, setTheme, theme } from './lib/theme.svelte'
 
@@ -83,6 +84,7 @@
   })
 
   onMount(() => {
+    preconnect()
     // once at start, for the warning dot (the System page re-checks)
     if (route.current.name !== 'about') refreshHealth()
     // keep the queue fresh and follow whichever job is running, on every page

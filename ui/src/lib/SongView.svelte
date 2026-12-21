@@ -10,6 +10,7 @@
   import Fretboard from './Fretboard.svelte'
   import History from './History.svelte'
   import PagesView from './PagesView.svelte'
+  import { dropSong, sheetKey, takeSong } from './prefetch'
   import { YouTubePlayer } from './player.svelte'
   import { faster, nextSection, previousSection, sectionPlayings, sectionStarts, slower, toggleLoop } from './practice'
   import SheetPreview from './SheetPreview.svelte'
@@ -22,15 +23,17 @@
   let { id, tab, page = null }: { id: string; tab: string; page?: number | null } = $props()
   let song = $state<SongDetail | null>(null)
   let error = $state<string | null>(null)
-  let version = $state(Date.now()) // busts the PDF cache after a rebuild
   let editingMeta = $state(false)
   let prompter = $state(false) // the fullscreen teleprompter
   let meta = $state<SongMeta>({ title: '', music: '', arranged: '', tempo: null, time: '4/4', tuning: 'standard', capo: 0 })
   const player = new YouTubePlayer()
 
+  let first = true
   async function load() {
     try {
-      song = await api.song(id)
+      // the first load can come from a prefetch (hover in the library)
+      song = await (first ? takeSong(id) : api.song(id))
+      first = false
       meta = {
         title: song.title,
         music: song.music,
@@ -75,7 +78,6 @@
     })
     editingMeta = false
     await load()
-    version = Date.now()
     if (res.error) error = res.error
   }
 
@@ -268,11 +270,11 @@
 
     <div class="mt-6">
       {#if tab === 'edit'}
-        <Editor {song} {page} {player} onSaved={() => { version = Date.now(); load() }} />
+        <Editor {song} {page} {player} onSaved={() => { dropSong(id); load() }} />
       {:else if tab === 'pages'}
         <PagesView {song} {player} />
       {:else if tab === 'history'}
-        <History {song} onRestored={() => { version = Date.now(); load() }} />
+        <History {song} onRestored={() => { dropSong(id); load() }} />
       {:else}
         <div class="mb-5"><TabPlayer text={song.tab} showTab /></div>
         <div class="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
@@ -281,7 +283,7 @@
             <div class="mt-3"><Fretboard timings={song.timings ?? []} video={player} tuning={song.tuning} capo={song.capo} /></div>
             <div class="mt-3"><BarNav text={song.tab} timings={song.timings ?? []} {player} /></div>
           </div>
-          <SheetPreview song={id} pages={song.preview} {version} />
+          <SheetPreview song={id} pages={song.preview} version={sheetKey(song)} />
         </div>
       {/if}
     </div>
