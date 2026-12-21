@@ -572,6 +572,7 @@ mod tests {
                     string: 2,
                     x: i as f64 * 10.0,
                     tied,
+                    dead: false,
                     bbox: Default::default(),
                     confidence: 1.0,
                     digits: vec![],

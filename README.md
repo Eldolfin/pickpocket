@@ -35,7 +35,8 @@ and gives you a web UI to fix it and practise with it. Runs locally.
 - **Teleprompter** (<kbd>T</kbd>). The tab fullscreen in large type for a music stand,
   following the video or the synth note by note.
 - **Slides, hammer-ons and pull-offs**, read from the slashes and arcs of the video
-  (`sl.` labels help), in the tab text, the sheet, the synth and the fretboard.
+  (`sl.` labels help), in the tab text, the sheet, the synth and the fretboard. Dead
+  notes (`x`) are read from the video, drawn on the sheet and played as a muted click.
 - **Library.** Search, sort, favorites and tags; export/import songs as a zip.
 - Keyboard shortcuts everywhere (<kbd>?</kbd> lists them), a command palette
   (<kbd>⌘K</kbd>), light and dark themes, a System page that checks dependencies.
@@ -95,9 +96,10 @@ latter the `typst` CLI is used).
     bar   2: (7)/3 0/3s 2/3 :|x2
 
 One line per bar, a blank line between video pages (one tab line each). `fret/string`
-(string 1 = high e), `(f/s f/s)` for notes played together, `(f)/s` tied, `@Chord`
-where a chord starts, `|:` and `:|xN` for repeats, and a suffix for slide (`s`, `S`
-shift slide), hammer-on (`h`) or pull-off (`p`) to the next note on that string.
+(string 1 = high e), `(f/s f/s)` for notes played together, `(f)/s` tied, `x/s` a dead
+(muted) note, `@Chord` where a chord starts, `|:` and `:|xN` for repeats, and a suffix
+for slide (`s`, `S` shift slide), hammer-on (`h`) or pull-off (`p`) to the next note on
+that string.
 
 ## Known limitations
 

@@ -208,10 +208,11 @@
       const bar = Number(m[2])
       const bodyStart = lineStart + m[1].length
       const note = (text: string, start: number, ev: number, k: number) => {
-        const nm = text.match(/^\(?(\d+)\)?\/(\d+)$/)
+        const nm = text.match(/^\(?(\d+|x)\)?\/(\d+)$/)
         const key = `${bar}:${ev}:${k}`
         const c = map.get(key)
-        if (nm && c && c.fret === Number(nm[1]) && c.string === Number(nm[2]))
+        const dead = nm?.[1] === 'x'
+        if (nm && c && !!c.dead === dead && c.fret === (dead ? 0 : Number(nm[1])) && c.string === Number(nm[2]))
           marks.push({ from: bodyStart + start, to: bodyStart + start + text.length, confidence: c.confidence, key, token: text, n: c })
       }
       let ev = 0
@@ -517,6 +518,7 @@
         <code>3/2</code> fret 3 on string 2 (1 = high e) ·
         <code>(0/5 2/4)</code> played together ·
         <code class="text-fg-3">(7)/3</code> tied ·
+        <code>x/5</code> dead note ·
         <code>1/3<span class="text-(--syntax-technique)">s</span> 4/3</code> slide (<code class="text-(--syntax-technique)">S</code> shift slide, <code class="text-(--syntax-technique)">h</code> hammer-on, <code class="text-(--syntax-technique)">p</code> pull-off) to the next note on the string ·
         <code class="text-(--syntax-chord)">@Am</code> chord name ·
         <code class="text-(--syntax-repeat)">|:</code> … <code class="text-(--syntax-repeat)">:|x2</code> repeat ·

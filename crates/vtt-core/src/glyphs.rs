@@ -17,8 +17,15 @@
 //! nearest templates (cosine similarity of fixed-scale appearance windows); a low
 //! similarity means junk (clef, line stubs) and leaves the glyph unlabelled.
 //!
+//! Dead notes are told by shape before that: a digit-sized glyph whose line-free ink
+//! lies along both diagonals of its box is an `x` ([`cross_score`]).
+//!
 //! Digit samples learned from manual corrections ([`crate::learn`]) join the seeds,
 //! with a heavier vote ([`LEARNED_WEIGHT`]).
+//!
+//! A template only takes part in the vote if the other templates support its label
+//! (leave-one-out, [`supported`]): a junk seed (a glyph both OCR modes misread the same
+//! way, a strum arrow read as a digit) can't vouch for itself and for its look-alikes.
 //!
 //! Each label comes with a confidence: the winning label's share of the vote, lowered
 //! when the glyph's own two OCR reads agree on another digit. Notes below
@@ -62,6 +69,9 @@ pub struct Glyph {
     pub label: String,
     /// How sure the classification is, 0..=1 (see [`knn_label`]).
     pub confidence: f32,
+    /// How much the line-free ink looks like an `x` (a dead note), 0..=1, see
+    /// [`cross_score`].
+    pub cross: f32,
 }
 
 /// A candidate blob: box and pixel count.
@@ -490,9 +500,64 @@ pub fn find_glyphs(
                 kind,
                 label: String::new(),
                 confidence: 1.0,
+                cross: cross_score(clean, bbox),
             }
         })
         .collect()
+}
+
+/// Score at or above which a digit-sized glyph is read as an `x` (dead note).
+pub const CROSS_MIN: f32 = 0.85;
+
+/// How much the ink of `mask` in box `b` looks like an `x`, 0..=1: the lowest of the
+/// share of its pixels lying along the box diagonals and how much of each diagonal is
+/// inked. 0 for boxes far from square. No digit has both diagonals and nothing else.
+pub fn cross_score(mask: &Mask, b: Rect) -> f32 {
+    let (w, h) = (b.w as f64, b.h as f64);
+    if w < 4.0 || h < 4.0 || !(0.55..=1.6).contains(&(w / h)) {
+        return 0.0;
+    }
+    let ink = |x: i64, y: i64| {
+        x >= 0 && y >= 0 && (x as usize) < mask.w && (y as usize) < mask.h && {
+            mask.get(x as usize, y as usize)
+        }
+    };
+    let (mut n, mut near) = (0usize, 0usize);
+    for y in b.y as i64..b.bottom() as i64 {
+        for x in b.x as i64..b.right() as i64 {
+            if ink(x, y) {
+                let u = (x - b.x as i64) as f64 / (w - 1.0);
+                let v = (y - b.y as i64) as f64 / (h - 1.0);
+                n += 1;
+                if (u - v).abs().min((u + v - 1.0).abs()) < 0.2 {
+                    near += 1;
+                }
+            }
+        }
+    }
+    if n == 0 {
+        return 0.0;
+    }
+    // is there ink around each of a few points along a diagonal
+    let (rx, ry) = ((0.12 * w).max(1.0) as i64, (0.12 * h).max(1.0) as i64);
+    let covered = |anti: bool| {
+        let pts = 12;
+        let hits = (0..pts)
+            .filter(|&k| {
+                let t = 0.1 + 0.8 * k as f64 / (pts - 1) as f64;
+                let u = if anti { 1.0 - t } else { t };
+                let (cx, cy) = (
+                    b.x as i64 + (u * (w - 1.0)).round() as i64,
+                    b.y as i64 + (t * (h - 1.0)).round() as i64,
+                );
+                (cy - ry..=cy + ry).any(|y| (cx - rx..=cx + rx).any(|x| ink(x, y)))
+            })
+            .count();
+        hits as f32 / pts as f32
+    };
+    (near as f32 / n as f32)
+        .min(covered(false))
+        .min(covered(true))
 }
 
 /// 1-based index of the staff line nearest to `y` (first one on ties).
@@ -654,6 +719,111 @@ struct Ref<'a> {
     learned: bool,
 }
 
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| *a as f64 * *b as f64)
+        .sum::<f64>() as f32
+}
+
+/// See [`supported`].
+const FEW_LOOKALIKES: usize = 5;
+
+/// Which references take part in the vote: each one is checked against the others
+/// (leave-one-out), so that a junk template can't vouch for itself.
+///
+/// - A seed is dropped when the mean appearance of another label is closer to it than
+///   the mean of its own label (without it), and at least `min_sim` similar: a glyph
+///   tesseract consistently misreads (a "1" on some string read as "4" every time)
+///   forms a cluster of templates that support each other, but still looks like the
+///   average glyph of its true label more than like the average of the label read.
+/// - Then a seed is kept only if one of its 5 most similar other templates (seeds
+///   kept by the first check and learned samples, at least `min_sim` similar) has its
+///   label. Without any, nothing vouches for it: a lone misread (a strum arrow read as
+///   "4") would otherwise label all its look-alikes. A minority label among the
+///   neighbours is enough (a rare digit next to many look-alikes of another one).
+///   Seeds that look like at most [`FEW_LOOKALIKES`] other glyphs (`glyphs`: all the
+///   digit glyphs) are kept anyway: they hardly label anything but themselves, and
+///   both OCR modes agreeing is the best clue there is for an odd glyph (a digit glued
+///   to a slide line).
+/// - A learned sample is checked against the other learned samples only (a correction
+///   is meant to overrule the OCR seeds around it), and kept when none is nearby
+///   (someone checked it).
+fn supported(refs: &[Ref], glyphs: &[&[f32]], min_sim: f32) -> Vec<bool> {
+    // sum and count of the seed appearances of each label
+    let mut classes: Vec<(&str, Vec<f32>, usize)> = vec![];
+    for r in refs.iter().filter(|r| !r.learned) {
+        let i = match classes.iter().position(|c| c.0 == r.label) {
+            Some(i) => i,
+            None => {
+                classes.push((r.label, vec![0.0; r.feat.len()], 0));
+                classes.len() - 1
+            }
+        };
+        let c = &mut classes[i];
+        c.1.iter_mut().zip(r.feat).for_each(|(s, v)| *s += v);
+        c.2 += 1;
+    }
+    let typical: Vec<bool> = refs
+        .par_iter()
+        .map(|r| {
+            if r.learned {
+                return true;
+            }
+            let (mut own, mut best) = (f32::MIN, (f32::MIN, ""));
+            for (label, sum, n) in &classes {
+                let mean: Vec<f32> = if *label == r.label {
+                    if *n == 1 {
+                        continue;
+                    }
+                    sum.iter().zip(r.feat).map(|(s, v)| s - v).collect()
+                } else {
+                    sum.clone()
+                };
+                let norm = dot(&mean, &mean).sqrt();
+                let sim = if norm > 0.0 {
+                    dot(&mean, r.feat) / norm
+                } else {
+                    0.0
+                };
+                if *label == r.label {
+                    own = sim;
+                }
+                if sim > best.0 {
+                    best = (sim, label);
+                }
+            }
+            own >= best.0 || best.0 < min_sim
+        })
+        .collect();
+    (0..refs.len())
+        .into_par_iter()
+        .map(|k| {
+            let r = &refs[k];
+            if !typical[k] {
+                return false;
+            }
+            let mut sims: Vec<(f32, &str)> = refs
+                .iter()
+                .enumerate()
+                .filter(|&(j, o)| j != k && typical[j] && (o.learned || !r.learned))
+                .map(|(_, o)| (dot(r.feat, o.feat), o.label))
+                .filter(|s| s.0 >= min_sim)
+                .collect();
+            sims.sort_by(|a, b| b.0.total_cmp(&a.0));
+            sims.truncate(5);
+            if r.learned {
+                return sims.is_empty() || sims.iter().any(|s| s.1 == r.label);
+            }
+            sims.iter().any(|s| s.1 == r.label) || {
+                // (the glyph itself is among them)
+                let alike = glyphs.iter().filter(|g| dot(r.feat, g) >= min_sim).count();
+                alike <= FEW_LOOKALIKES + 1
+            }
+        })
+        .collect()
+}
+
 /// The vote behind [`knn_label`], over seeds and learned samples (the latter weigh
 /// [`LEARNED_WEIGHT`] times more). Also tells whether a learned sample voted for the
 /// winner.
@@ -661,14 +831,7 @@ fn vote(feat: &[f32], refs: &[Ref], min_sim: f32) -> (String, f32, bool) {
     let mut sims: Vec<(f32, usize)> = refs
         .iter()
         .enumerate()
-        .map(|(k, r)| {
-            let dot: f64 = feat
-                .iter()
-                .zip(r.feat.iter())
-                .map(|(a, b)| *a as f64 * *b as f64)
-                .sum();
-            (dot as f32, k)
-        })
+        .map(|(k, r)| (dot(feat, r.feat), k))
         .collect();
     sims.sort_by(|a, b| b.0.total_cmp(&a.0)); // stable: ties keep seed order
     if sims.first().is_none_or(|s| s.0 < min_sim) {
@@ -701,16 +864,23 @@ fn vote(feat: &[f32], refs: &[Ref], min_sim: f32) -> (String, f32, bool) {
 }
 
 /// Label digit glyphs in place (kNN over self-labelled seeds and `learned` samples
-/// from manual corrections) and parentheses by shape. Unrecognised glyphs get the
-/// label "".
+/// from manual corrections), dead notes (`x`) and parentheses by shape. Unrecognised
+/// glyphs get the label "".
 pub fn classify_glyphs(
     glyphs: &mut [&mut Glyph],
     ocr: &dyn Ocr,
     min_sim: f32,
     learned: &[Sample],
 ) -> Result<(), NoSeeds> {
+    // an `x` (dead note) is told by its shape, and kept out of the digit vote
+    for g in glyphs.iter_mut() {
+        if g.kind == GlyphKind::Digit && g.cross >= CROSS_MIN {
+            g.label = "x".into();
+            g.confidence = g.cross;
+        }
+    }
     let digit_idx: Vec<usize> = (0..glyphs.len())
-        .filter(|&i| glyphs[i].kind == GlyphKind::Digit)
+        .filter(|&i| glyphs[i].kind == GlyphKind::Digit && glyphs[i].label.is_empty())
         .collect();
     let reads: Vec<(String, String)> = digit_idx
         .par_iter()
@@ -738,6 +908,18 @@ pub fn classify_glyphs(
                     learned: true,
                 }),
         )
+        .collect();
+    let feats: Vec<&[f32]> = digit_idx.iter().map(|&i| &glyphs[i].feat[..]).collect();
+    let keep = supported(&refs, &feats, min_sim);
+    tracing::info!(
+        "{} of {} digit templates supported by the others",
+        keep.iter().filter(|&&k| k).count(),
+        refs.len()
+    );
+    let refs: Vec<Ref> = refs
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(r, keep)| keep.then_some(r))
         .collect();
     let labels: Vec<(String, f32, bool)> = digit_idx
         .par_iter()
@@ -778,6 +960,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cross_shape() {
+        // 18x22 glyphs drawn 2 px thick at (5, 5) in a 30x32 mask
+        let draw = |ink: &dyn Fn(f64, f64) -> bool| {
+            let mut m = Mask::new(30, 32, 1);
+            for y in 0..22 {
+                for x in 0..18 {
+                    let (u, v) = (x as f64 / 17.0, y as f64 / 21.0);
+                    m.set(x + 5, y + 5, 0, ink(u, v));
+                }
+            }
+            m
+        };
+        let b = Rect::new(5, 5, 18, 22);
+        let x = draw(&|u, v| (u - v).abs() < 0.08 || (u + v - 1.0).abs() < 0.08);
+        assert!(cross_score(&x, b) >= CROSS_MIN, "{}", cross_score(&x, b));
+        // a 0 (ring), a 7 (top bar + diagonal), a 4 (diagonal, bar, stem)
+        let zero = draw(&|u, v| !(0.12..=0.88).contains(&u) || !(0.1..=0.9).contains(&v));
+        let seven = draw(&|u, v| v < 0.1 || (u + v - 1.0).abs() < 0.08);
+        let four = draw(&|u, v| {
+            (u + v * 0.7 - 0.7).abs() < 0.08 || (v - 0.7).abs() < 0.06 || (u - 0.7).abs() < 0.07
+        });
+        for (name, m) in [("0", zero), ("7", seven), ("4", four)] {
+            assert!(
+                cross_score(&m, b) < CROSS_MIN,
+                "{name}: {}",
+                cross_score(&m, b)
+            );
+        }
+        // far from square: a 1, a dash
+        assert_eq!(cross_score(&x, Rect::new(5, 5, 8, 22)), 0.0);
+    }
+
+    #[test]
     fn knn_confidence() {
         let (a, b): (&[f32], &[f32]) = (&[1.0, 0.0], &[0.9, 0.435_89]);
         let (label, conf) = knn_label(&[1.0, 0.0], &[a, a, b], &["1", "1", "7"], 0.75);
@@ -813,5 +1028,36 @@ mod tests {
         refs.push(r(fixed, "0", true));
         let (label, conf, taught) = vote(&[0.6, 0.8], &refs, 0.75);
         assert_eq!((label.as_str(), conf, taught), ("8", 1.0, false));
+    }
+
+    #[test]
+    fn templates_need_support() {
+        let r = |feat, label, learned| Ref {
+            feat,
+            label,
+            learned,
+        };
+        let (one, b, c): (&[f32], &[f32], &[f32]) =
+            (&[1.0, 0.0, 0.0], &[0.0, 1.0, 0.0], &[0.0, 0.0, 1.0]);
+        // a "1" read as "4" each time it shows up (twice): its copies vouch for each
+        // other, but it looks like the average "1", not like the average "4"
+        let misread: &[f32] = &[0.980_58, 0.196_12, 0.0];
+        let mut refs: Vec<Ref> = (0..6).map(|_| r(one, "1", false)).collect();
+        refs.extend((0..2).map(|_| r(misread, "4", false)));
+        refs.extend((0..6).map(|_| r(b, "4", false)));
+        // a lone "4" nothing else looks like (a strum arrow)
+        refs.push(r(c, "4", false));
+        // a correction among the seeds of another digit
+        refs.push(r(one, "6", true));
+        let mut want = vec![true; 6];
+        want.extend([false; 2]);
+        want.extend([true; 6]);
+        want.extend([false, true]);
+        // the arrow drops out when many glyphs look like it...
+        let glyphs: Vec<&[f32]> = (0..10).map(|_| c).collect();
+        assert_eq!(supported(&refs, &glyphs, 0.75), want);
+        // ...but is kept when it's (nearly) alone of its kind: then it only labels itself
+        want[14] = true;
+        assert_eq!(supported(&refs, &[c, c], 0.75), want);
     }
 }

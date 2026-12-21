@@ -85,8 +85,8 @@
   })
 
   // ------------------------------------------------------------ dots
-  type Dot = { on: boolean; fret: number; open: boolean; tied: boolean; x: number; glide: boolean }
-  const dots = $state<Dot[]>([1, 2, 3, 4, 5, 6].map(() => ({ on: false, fret: 0, open: false, tied: false, x: LEFT - 10, glide: false })))
+  type Dot = { on: boolean; fret: number; open: boolean; tied: boolean; x: number; glide: boolean; dead: boolean }
+  const dots = $state<Dot[]>([1, 2, 3, 4, 5, 6].map(() => ({ on: false, fret: 0, open: false, tied: false, x: LEFT - 10, glide: false, dead: false })))
   const rings: SVGCircleElement[] = []
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -112,6 +112,9 @@
       if (d.fret !== n.fret) d.fret = n.fret
       if (d.open !== (n.fret === 0)) d.open = n.fret === 0
       if (d.tied !== n.tied) d.tied = n.tied
+      // a dead note: an x where the open string would be (muted, no fret pressed)
+      const dead = !!n.dead
+      if (d.dead !== dead) d.dead = dead
       // a pluck: a ring fading out, on the compositor (not for hammer-ons, pull-offs and
       // legato slides: the string isn't picked again)
       const picked = !n.tied && (!n.into || n.into === 'S')
@@ -168,8 +171,8 @@
     {#each dots as d, i}
       <g class={['dot', d.on && 'on', d.glide && 'glide', still && 'still']} style:transform="translate({d.x}px, {stringY(i + 1)}px)">
         <circle {@attach (el: SVGCircleElement) => void (rings[i] = el)} r="6" class="ring" opacity="0" />
-        <circle r="6" class={[d.tied || d.open ? 'hollow' : 'fill', d.tied && 'tied']} />
-        <text y="2.6" text-anchor="middle" class={d.tied || d.open ? 'num-hollow' : 'num'}>{d.fret}</text>
+        <circle r="6" class={[d.tied || d.open ? 'hollow' : 'fill', d.tied && 'tied', d.dead && 'dead']} />
+        <text y="2.6" text-anchor="middle" class={d.tied || d.open ? 'num-hollow' : 'num'}>{d.dead ? '×' : d.fret}</text>
       </g>
     {/each}
   </svg>
@@ -219,6 +222,9 @@
     fill: var(--color-surface);
     stroke: var(--color-accent);
     stroke-width: 1.4;
+  }
+  .dead {
+    stroke: var(--color-fg-3); /* muted: a click, no pitch */
   }
   .tied {
     stroke-dasharray: 2.5 1.6; /* still ringing from before, not plucked */

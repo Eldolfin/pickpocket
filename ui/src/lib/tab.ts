@@ -6,6 +6,7 @@ export type Note = {
   fret: number
   string: number // 1 = high e
   tied: boolean
+  dead?: boolean // `x/5`: a dead (muted) string, fret 0
   technique?: Technique // `5/3h`: links to the next note on that string
   into?: Technique // the link arriving from the previous note on that string
 }
@@ -39,7 +40,7 @@ export type Score = {
 }
 
 const BAR_LINE = /^(\s*bar\s+(\d+):)(.*)$/
-const TOKEN = /\|:|:\|x(\d+)|@(\S+)|\((\d+)\)\/(\d+)([sShp]?)|(\d+)\/(\d+)([sShp]?)|\(|\)/g
+const TOKEN = /\|:|:\|x(\d+)|@(\S+)|\((\d+)\)\/(\d+)([sShp]?)|(\d+)\/(\d+)([sShp]?)|x\/(\d+)|\(|\)/g
 
 function parseBar(body: string, offset: number, bar: Omit<Bar, 'slots' | 'chords' | 'repeatStart' | 'repeatEnd'>, index: number): Bar {
   const out: Bar = { ...bar, repeatStart: false, repeatEnd: 0, chords: [], slots: [] }
@@ -59,8 +60,11 @@ function parseBar(body: string, offset: number, bar: Omit<Bar, 'slots' | 'chords
       group = null
     } else {
       const tied = m[3] !== undefined
-      const note: Note = { fret: parseInt(tied ? m[3] : m[6]), string: parseInt(tied ? m[4] : m[7]), tied }
-      const technique = (tied ? m[5] : m[8]) as Technique | ''
+      const dead = m[9] !== undefined
+      const note: Note = dead
+        ? { fret: 0, string: parseInt(m[9]), tied: false, dead }
+        : { fret: parseInt(tied ? m[3] : m[6]), string: parseInt(tied ? m[4] : m[7]), tied }
+      const technique = (tied ? m[5] : m[8]) as Technique | undefined
       if (technique) note.technique = technique
       if (note.string < 1 || note.string > 6) continue
       if (group) {

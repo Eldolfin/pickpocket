@@ -222,7 +222,8 @@ pub fn apply(
         }
         let note = &event.notes[n.note];
         let fret = note.fret.to_string();
-        if note.string != n.string || fret.chars().count() != n.digits.len() {
+        // (a dead note has no digits to learn)
+        if note.dead || note.string != n.string || fret.chars().count() != n.digits.len() {
             continue;
         }
         for (i, (glyph, c)) in n.digits.iter().zip(fret.chars()).enumerate() {

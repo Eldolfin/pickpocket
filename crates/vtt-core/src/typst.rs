@@ -90,8 +90,8 @@ macro_rules! re {
 }
 
 re!(BAR_LINE, r"^bar\s+\d+:\s*(.*)");
-re!(NOTE_SPLIT, r"\(\d+\)/\d+|\d+/\d+");
-re!(NOTE, r"^(\()?(\d+)(?:\))?/(\d+)$");
+re!(NOTE_SPLIT, r"\(\d+\)/\d+|(?:\d+|x)/\d+");
+re!(NOTE, r"^(\()?(\d+|x)(?:\))?/(\d+)$");
 re!(REPEAT_END, r":\|x\d+$");
 
 /// A section of the tab text: a name and lines (video pages) of bars (raw contents).
@@ -152,8 +152,10 @@ fn resolve_ties(sections: &mut [Section]) {
                 parts.push(Part::Text(tok[pos..m.start()].to_string()));
                 let c = NOTE.captures(m.as_str()).expect("note");
                 let string = c[3].to_string();
+                // (nothing rings on a dead string to hold)
                 if c.get(1).is_some()
                     && let Some(&prev) = last.get(&string)
+                    && notes[prev].0 != "x"
                 {
                     notes[prev].2.push('~');
                 }
@@ -716,6 +718,21 @@ mod tests {
     }
 
     #[test]
+    fn dead_notes() {
+        // fretwork's `x/5` goes through unchanged; a tie never hangs on a dead string
+        let typ = to_typst(
+            "bar 1: (0/5 x/4) x/6 (x/5 2/3)\nbar 2: (0)/5 (2)/3\n",
+            "t",
+            "",
+            "",
+        );
+        assert!(
+            typ.contains("| e (0/5 x/4) x/6 (x/5 2/3~) | 0/5 2/3"),
+            "{typ}"
+        );
+    }
+
+    #[test]
     fn header() {
         let text = "== Intro\nbar 1: 5/4\n== Verse \"1\"\nbar 2: 7/3\n";
         let typ = to_typst(text, "t", "", "");
@@ -807,6 +824,17 @@ mod compile_tests {
         .unwrap();
         // the slide slashes and arcs are drawn: more paths than without them
         assert!(svg[0].len() > plain[0].len(), "techniques not drawn");
+    }
+
+    #[test]
+    fn dead_notes_compile() {
+        let text = "bar 1: (0/5 x/4 x/3) x/6 (2/4 x/3) 0/5\n";
+        let typ = super::to_typst(text, "t", "", "");
+        let svg = super::compile::svgs(&typ).unwrap_or_else(|e| panic!("{e}\n{typ}"));
+        // the x glyphs replace the zeros: a different drawing than the same notes as 0
+        let zeros =
+            super::compile::svgs(&super::to_typst(&text.replace('x', "0"), "t", "", "")).unwrap();
+        assert_ne!(svg[0], zeros[0], "dead notes drawn as zeros");
     }
 
     #[test]

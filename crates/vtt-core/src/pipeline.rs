@@ -383,7 +383,9 @@ pub fn debug_overlay(img: &Bgr, tab: &StripTab) -> Bgr {
         }
         for ev in &bar.events {
             for nt in &ev.notes {
-                let txt = if nt.tied {
+                let txt = if nt.dead {
+                    "x".to_string()
+                } else if nt.tied {
                     format!("({})", nt.fret)
                 } else {
                     nt.fret.to_string()
