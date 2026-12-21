@@ -1,0 +1,22 @@
+[package]
+name = "vtt-typst"
+description = "video-to-tab: tab text -> Typst -> PDF/SVG"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+include_dir = { version = "0.7.4", optional = true }
+regex.workspace = true
+thiserror.workspace = true
+typst = { version = "0.15.1", optional = true }
+typst-kit = { version = "0.15.1", features = ["embedded-fonts", "scan-fonts"], optional = true }
+typst-layout = { version = "0.15.1", optional = true }
+typst-pdf = { version = "0.15.1", optional = true }
+typst-svg = { version = "0.15.1", optional = true }
+
+[features]
+default = ["embedded-typst"]
+# compile Typst in-process (otherwise the `typst` CLI is used)
+embedded-typst = ["dep:typst", "dep:typst-pdf", "dep:typst-svg", "dep:typst-kit", "dep:typst-layout", "dep:include_dir"]

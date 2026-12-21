@@ -5,8 +5,11 @@
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
-use vtt_core::events::{Detail, Event, Stage};
-use vtt_core::{errors, joblog, ocr, pipeline};
+use vtt_events::errors;
+use vtt_events::joblog;
+use vtt_events::{Detail, Event, Stage};
+use vtt_ocr as ocr;
+use vtt_pipeline as pipeline;
 
 #[derive(Parser)]
 #[command(

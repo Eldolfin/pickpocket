@@ -5,8 +5,11 @@
 //! under it stay dark and are not part of it) and dark blue in others (then the whole
 //! line is).
 
-use crate::cv;
+use crate as cv;
 use crate::image::{Bgr, Mask};
+
+/// Gray level below which a pixel is ink, in strips.
+pub const INK_THRESHOLD: u16 = 190;
 
 /// The blue playhead line.
 pub fn playhead_mask(bgr: &Bgr) -> Mask {

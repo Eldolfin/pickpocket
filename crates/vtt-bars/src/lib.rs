@@ -8,17 +8,14 @@
 //!   over all its readings (see [`vote_bar`]), pages without trustworthy numbers are
 //!   placed by playing order and content (see [`merge_bars`]).
 
-use crate::glyphs::{self, Glyph, GlyphKind, NoSeeds};
-use crate::image::Bgr;
-use crate::learn::Sample;
-use crate::model::{
-    Bar, Confidence, Digit, Event, Note, NoteConfidence, Rect, Tab, TabBar, TabBlock,
-};
-use crate::ocr::Ocr;
-use crate::strip::{self, StripTab};
-use crate::techniques;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use vtt_cv::image::Bgr;
+use vtt_glyphs::{self as glyphs, Glyph, GlyphKind, NoSeeds};
+use vtt_model::{Bar, Confidence, Digit, Event, Note, NoteConfidence, Rect, Tab, TabBar, TabBlock};
+use vtt_ocr::Ocr;
+use vtt_strip::techniques;
+use vtt_strip::{self as strip, StripTab};
 
 /// Text of a bar's content (what `tab.txt` shows after `bar N: `), techniques left
 /// out: pages are matched on their notes (techniques are read less reliably).
@@ -140,7 +137,7 @@ pub enum ReadError {
     #[error("strip {index}: {source}")]
     Staff {
         index: usize,
-        source: crate::geometry::NoStaff,
+        source: vtt_cv::geometry::NoStaff,
     },
     #[error(transparent)]
     NoSeeds(#[from] NoSeeds),
@@ -152,7 +149,7 @@ pub fn read_strips(images: &[Bgr], ocr: &dyn Ocr) -> Result<Vec<StripTab>, ReadE
 }
 
 /// [`read_strips`], with digit samples learned from manual corrections taking part in
-/// the vote (see [`crate::learn`]).
+/// the vote (see `vtt_learn`).
 pub fn read_strips_learned(
     images: &[Bgr],
     ocr: &dyn Ocr,

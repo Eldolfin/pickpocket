@@ -6,26 +6,27 @@
 //!  2. rescale so the staff spacing is ~[`REF_SPACING`] px (all pixel constants were
 //!     tuned at that scale),
 //!  3. find the 6 staff lines, the staff's horizontal extent (anything beside it, like
-//!     a chord diagram box, is ignored), barlines and repeat signs ([`crate::geometry`]),
+//!     a chord diagram box, is ignored), barlines and repeat signs ([`vtt_cv::geometry`]),
 //!  4. erase lines, take connected components inside the staff -> candidate glyphs
-//!     ([`crate::glyphs`]),
+//!     ([`vtt_glyphs`]),
 //!  5. bar numbers: small grey digits above the top line, around each barline,
 //!  6. chord names: bold text row above the bar numbers.
 
-use crate::cv;
-use crate::geometry::{self, NoStaff};
-use crate::glyphs::{self, Glyph};
-use crate::image::{Bgr, Gray};
-use crate::ink;
-use crate::model::{Bar, Rect};
-use crate::ocr::{Ocr, Psm};
+pub mod techniques;
+
 use regex::Regex;
 use std::sync::LazyLock;
+use vtt_cv as cv;
+use vtt_cv::geometry::{self, NoStaff};
+use vtt_cv::image::{Bgr, Gray};
+use vtt_cv::ink;
+use vtt_glyphs::{self as glyphs, Glyph};
+use vtt_model::{Bar, Rect};
+use vtt_ocr::{Ocr, Psm};
 
 /// Staff line spacing (px) all pixel constants were tuned for.
 pub const REF_SPACING: f64 = 21.5;
-/// Gray level below which a pixel is ink, in strips.
-pub const INK_THRESHOLD: u16 = 190;
+pub use vtt_cv::ink::INK_THRESHOLD;
 
 static CHORD_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[A-G][#b]?(m|maj|min|dim|aug|sus|add)?\d{0,2}(sus\d|add\d)?(/[A-G][#b]?)?$")
@@ -151,7 +152,7 @@ pub fn analyse_strip(img: &Bgr, ocr: &dyn Ocr) -> Result<StripTab, NoStaff> {
 /// (shifted right past the clef on the first bar of a page).
 fn read_bar_numbers(
     bars: &mut [Bar],
-    clean: &crate::image::Mask,
+    clean: &vtt_cv::image::Mask,
     gray: &Gray,
     lines: &[f64],
     s: f64,
@@ -207,7 +208,7 @@ fn read_bar_numbers(
 /// notation staff). Returns (box, name) for groups that read as a chord name (which
 /// drops technique marks like "sl.", "P", "H", and noise).
 fn read_chords(
-    ink: &crate::image::Mask,
+    ink: &vtt_cv::image::Mask,
     gray: &Gray,
     lines: &[f64],
     s: f64,

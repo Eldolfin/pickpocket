@@ -6,10 +6,10 @@
 //! test cases' expected outputs, and 5.5.5 read a few glyphs differently).
 
 use super::{Ocr, OcrError, Psm};
-use crate::image::Gray;
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::Mutex;
+use vtt_cv::image::Gray;
 
 #[allow(non_camel_case_types)]
 type TessBaseAPI = c_void;

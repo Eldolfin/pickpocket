@@ -2,7 +2,7 @@
 //! loading/saving through the `image` crate.
 //!
 //! Colour images are kept in **BGR** order, like OpenCV, so the ported kernels in
-//! [`crate::cv`] read exactly like their OpenCV originals.
+//! this crate read exactly like their OpenCV originals.
 
 use std::path::Path;
 

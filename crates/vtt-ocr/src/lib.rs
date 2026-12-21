@@ -4,9 +4,9 @@
 //! single glyphs (`Psm::Char`/`Psm::Word`), bar numbers, chord names and section labels
 //! (`Psm::Line`), optionally restricted to a character whitelist. Digits don't depend
 //! much on the engine: OCR only seeds labels, a nearest-neighbour vote over the whole
-//! video decides (see [`crate::glyphs`]).
+//! video decides (see `vtt_glyphs`).
 
-use crate::image::Gray;
+use vtt_cv::image::Gray;
 
 #[cfg(feature = "ocrs")]
 pub mod ocrs;

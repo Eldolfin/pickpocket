@@ -1,12 +1,18 @@
 //! Rough timings of the hot functions (no external profiler needed).
 //!
-//!     cargo run --release -p vtt-core --example bench -- <video> <strip.webp>
+//!     cargo run --release -p vtt-pipeline --example bench -- <video> <strip.webp>
 
 use std::path::Path;
 use std::time::Instant;
-use vtt_core::image::Gray;
-use vtt_core::ocr::{Ocr, Psm};
-use vtt_core::{cv, geometry, image, ink, pages, strip, video};
+use vtt_cv as cv;
+use vtt_cv::geometry;
+use vtt_cv::image;
+use vtt_cv::image::Gray;
+use vtt_cv::ink;
+use vtt_ocr::{Ocr, Psm};
+use vtt_pages as pages;
+use vtt_pages::video;
+use vtt_strip as strip;
 
 struct NoOcr;
 impl Ocr for NoOcr {

@@ -1,11 +1,13 @@
 //! Debug helper: every glyph candidate of one page of a case, with its label, box, size
 //! relative to the median digit height, and its best template similarity.
 //!
-//!     cargo run --release -p vtt-core --example explain_page -- tests/cases/<id> <page>
+//!     cargo run --release -p vtt-bars --example explain_page -- tests/cases/<id> <page>
 
 use std::path::PathBuf;
-use vtt_core::glyphs::{self, GlyphKind};
-use vtt_core::{bars, image, ocr};
+use vtt_bars as bars;
+use vtt_cv::image;
+use vtt_glyphs::{self as glyphs, GlyphKind};
+use vtt_ocr as ocr;
 
 fn main() {
     let dir = PathBuf::from(std::env::args().nth(1).expect("case directory"));

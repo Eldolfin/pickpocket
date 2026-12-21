@@ -10,11 +10,11 @@
 //!
 //! Both must be clear-cut: a wrong slide in a tab is worse than a missing one.
 
-use crate::cv;
-use crate::image::Mask;
-use crate::ink;
-use crate::model::{Note, Rect, Technique};
-use crate::strip::{INK_THRESHOLD, StripTab};
+use crate::{INK_THRESHOLD, StripTab};
+use vtt_cv as cv;
+use vtt_cv::image::Mask;
+use vtt_cv::ink;
+use vtt_model::{Note, Rect, Technique};
 
 /// A curve found above or below some notes.
 #[derive(Debug, Clone, Copy)]

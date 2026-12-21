@@ -5,10 +5,10 @@
 //! decoding sequentially. ffmpeg's default YUV -> BGR conversion is bit-identical to
 //! OpenCV's `VideoCapture` (both use swscale with the same defaults).
 
-use crate::image::Bgr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use vtt_cv::image::Bgr;
 
 #[derive(Debug, thiserror::Error)]
 pub enum VideoError {

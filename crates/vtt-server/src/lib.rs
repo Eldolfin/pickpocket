@@ -5,9 +5,9 @@
 //! API (used by `ui/src/lib/api.ts`):
 //! - `GET /api/songs`, `GET|DELETE /api/songs/{id}` (the song with its pages, tab text,
 //!   previews and `timings`: when each bar and each of its notes is played, see
-//!   `vtt_core::timing`),
+//!   `vtt_timing`),
 //!   `PUT /api/songs/{id}/tab` (`{text}` -> `{error, preview, learned: {added, removed}}`:
-//!   notes corrected by hand become digit samples, see `vtt_core::learn`),
+//!   notes corrected by hand become digit samples, see `vtt_learn`),
 //!   `PUT /api/songs/{id}/meta`
 //!   (`{title, music, arranged, tempo, time, tuning, capo}`), `GET /api/songs/{id}/download`,
 //!   `PUT /api/songs/{id}/library` (`{favorite, tags}`, no rebuild),
@@ -27,13 +27,13 @@
 //!   `DELETE /api/jobs` (forget finished jobs), `DELETE /api/jobs/{job}` (cancel a queued
 //!   job / forget a finished one), `GET /api/jobs/{job}/events` (SSE, replayed from the
 //!   start): pipeline events (`{stage, progress, eta?, ...}`), then `{"stage": "done"}`,
-//!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_core::errors`) or
+//!   `{"stage": "error", "error", "hint", "details"}` (see `vtt_events::errors`) or
 //!   `{"stage": "cancelled"}`
 //! - `GET /api/version`: the commit the server was built from, and the deploy
 //!   watcher's status (latest `master`, building / failed) when there is one
 //! - `GET /api/health`: status and versions of the external dependencies (ffmpeg,
 //!   ffprobe, yt-dlp, deno, tesseract + its English data), with install hints, and
-//!   `recent_jobs`: the last pipeline runs (see `vtt_core::joblog`)
+//!   `recent_jobs`: the last pipeline runs (see `vtt_events::joblog`)
 //!
 //! Errors are `{"detail": "..."}` with an HTTP status.
 
@@ -53,8 +53,16 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::watch;
-use vtt_core::model::Confidence;
-use vtt_core::{download, errors, health, history, joblog, learn, ocr, pipeline, timing};
+use vtt_download as download;
+use vtt_events::errors;
+use vtt_events::joblog;
+use vtt_history as history;
+use vtt_learn as learn;
+use vtt_model::Confidence;
+use vtt_ocr as ocr;
+use vtt_pipeline as pipeline;
+use vtt_pipeline::health;
+use vtt_timing as timing;
 
 mod backup;
 
@@ -355,7 +363,7 @@ impl AppState {
 
 /// Channel fields missing from `meta.json` (songs made before they were recorded), from
 /// `info.json` when it has them, the uploader's name otherwise.
-fn fill_channel(d: &Path, meta: &mut vtt_core::events::SongMeta) {
+fn fill_channel(d: &Path, meta: &mut vtt_events::SongMeta) {
     if meta.channel.is_empty() || meta.avatar.is_empty() {
         let info: Value = std::fs::read_to_string(d.join("info.json"))
             .ok()
@@ -968,7 +976,7 @@ fn worker(rx: mpsc::Receiver<Arc<Job>>, work: &Path, engine: &str) {
         let recorder = Mutex::new(joblog::Recorder::new(&job.url));
         let run = || -> Result<PathBuf, String> {
             let ocr = ocr::engine(engine).map_err(|e| e.to_string())?;
-            let mut emit = |e: vtt_core::events::Event| {
+            let mut emit = |e: vtt_events::Event| {
                 recorder.lock().unwrap().observe(&e);
                 job.emit(serde_json::to_value(e).unwrap_or(Value::Null))
             };

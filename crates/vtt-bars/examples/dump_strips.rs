@@ -1,12 +1,14 @@
 //! Debug helper: the OCR intermediates of a case's strips as JSON (the format of the
-//! `tests/data/strips/` fixtures), to diff before/after a change.
+//! `crates/vtt-strip/tests/data/strips/` fixtures), to diff before/after a change.
 //!
-//!     cargo run --release -p vtt-core --example dump_strips -- tests/cases/<id> > rs.json
+//!     cargo run --release -p vtt-bars --example dump_strips -- tests/cases/<id> > rs.json
 
 use serde_json::json;
 use std::path::PathBuf;
-use vtt_core::glyphs::GlyphKind;
-use vtt_core::{bars, image, ocr};
+use vtt_bars as bars;
+use vtt_cv::image;
+use vtt_glyphs::GlyphKind;
+use vtt_ocr as ocr;
 
 fn main() {
     let dir = PathBuf::from(std::env::args().nth(1).expect("case directory"));

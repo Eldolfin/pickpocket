@@ -1,7 +1,7 @@
 //! Minimal drawing for the debug sheets (contact sheet, OCR overlays): axis-aligned
 //! lines and rectangles, and text rendered with DejaVu Sans Mono (from `typst-assets`).
 
-use crate::cv;
+use crate as cv;
 use crate::image::Bgr;
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use std::sync::LazyLock;

@@ -1,11 +1,11 @@
-//! The OpenCV ports in `vtt_core::cv` against values dumped from OpenCV 5
+//! The OpenCV ports in `vtt_cv` against values dumped from OpenCV 5
 //! (`tests/data/cv.json`, frozen: made by the former Python tool's
 //! `scripts/dump_cv_vectors.py`, see the git history).
 
 use serde_json::Value;
 use std::sync::LazyLock;
-use vtt_core::cv;
-use vtt_core::image::Img;
+use vtt_cv as cv;
+use vtt_cv::image::Img;
 
 static DATA: LazyLock<Value> = LazyLock::new(|| {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/cv.json");

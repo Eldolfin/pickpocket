@@ -1,7 +1,7 @@
 //! Turn a video processed by the tool (`work/<id>/`) into a test case (`tests/cases/<id>/`).
 //!
 //!     cargo run --release -p vtt-cli -- <url>                       # creates work/<id>/
-//!     cargo run --release -p vtt-core --example make_case -- <id>   # creates tests/cases/<id>/
+//!     cargo run --release -p vtt-pipeline --example make_case -- <id>   # creates tests/cases/<id>/
 //!
 //! The expected outputs are a snapshot of what the tool produces now: review them
 //! (contact_sheet.jpg, ocr_sheet.jpg, the PDF) and fix tab.txt by hand where it's wrong.
@@ -9,7 +9,12 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use vtt_core::{bars, image, ocr, pages, typst, video};
+use vtt_bars as bars;
+use vtt_cv::image;
+use vtt_ocr as ocr;
+use vtt_pages as pages;
+use vtt_pages::video;
+use vtt_typst as typst;
 
 fn main() {
     let id = std::env::args()

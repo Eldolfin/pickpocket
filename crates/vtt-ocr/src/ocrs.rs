@@ -9,13 +9,13 @@
 //! wider margin than [`Psm::Char`].
 
 use super::{Ocr, OcrError, Psm};
-use crate::cv;
-use crate::image::Gray;
 use ocrs::{ImageSource, OcrEngine, OcrEngineParams};
 use rten_imageproc::{RectF, RotatedRect};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use vtt_cv as cv;
+use vtt_cv::image::Gray;
 
 pub struct Ocrs {
     model: PathBuf,
@@ -97,7 +97,7 @@ impl Ocr for Ocrs {
 fn model_path() -> Result<PathBuf, OcrError> {
     let dir = std::env::var_os("VTT_OCRS_MODELS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| crate::download::cache_dir().join("ocrs"));
+        .unwrap_or_else(|| vtt_download::cache_dir().join("ocrs"));
     let path = dir.join("text-recognition.onnx");
     if !path.exists() {
         std::fs::create_dir_all(&dir).map_err(|e| OcrError::Tesseract(e.to_string()))?;

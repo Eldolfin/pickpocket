@@ -2,12 +2,12 @@
 //! their versions (for `GET /api/health` and the UI's about page).
 //!
 //! Nothing is downloaded or installed here: a missing yt-dlp is reported (it is fetched
-//! on first use by [`crate::download`]).
+//! on first use by [`vtt_download`]).
 
-use crate::download;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use vtt_download as download;
 
 /// One external dependency.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -211,7 +211,7 @@ const TESSERACT_HINT: &str = "Install tesseract with its English data: `brew ins
 /// The tesseract library and its English data.
 #[cfg(feature = "tesseract")]
 fn tesseract(required: bool) -> Vec<Dependency> {
-    use crate::ocr::tesseract;
+    use vtt_ocr::tesseract;
     let lib = Dependency {
         name: "tesseract".into(),
         purpose: "OCR library (linked in)".into(),

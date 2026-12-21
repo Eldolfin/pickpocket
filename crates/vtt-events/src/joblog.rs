@@ -2,7 +2,7 @@
 //! first, the last [`KEEP`] kept): per-stage durations, pages and bars found, warnings,
 //! error. Shown on the UI's system page.
 
-use crate::events::{Detail, Event, Stage};
+use crate::{Detail, Event, Stage};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -61,7 +61,7 @@ impl Recorder {
     pub fn new(url: &str) -> Self {
         Self {
             record: JobRecord {
-                song: crate::download::video_id(url).unwrap_or_default(),
+                song: vtt_download::video_id(url).unwrap_or_default(),
                 url: url.into(),
                 started: SystemTime::now()
                     .duration_since(UNIX_EPOCH)

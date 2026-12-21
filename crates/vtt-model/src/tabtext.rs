@@ -17,7 +17,7 @@
 //! slide), `1/3h 4/3` (hammer-on), `4/3p 1/3` (pull-off). A dead (muted) note is
 //! written `x/5`, as in fretwork.
 
-use crate::model::{Tab, TabBar, TabBlock, TabEvent, TabNote, Technique};
+use crate::{Tab, TabBar, TabBlock, TabEvent, TabNote, Technique};
 use std::fmt;
 
 impl fmt::Display for TabNote {
@@ -108,7 +108,7 @@ pub struct ParseError {
 }
 
 /// Parse tab text. Strict about bar contents (unlike the lenient Typst conversion in
-/// [`crate::typst`], which works on the raw bar strings).
+/// `vtt_typst`, which works on the raw bar strings).
 pub fn parse(text: &str) -> Result<Tab, ParseError> {
     let mut tab = Tab::default();
     let mut open = false; // whether bars go to the last block

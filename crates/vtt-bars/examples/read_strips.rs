@@ -1,11 +1,13 @@
 //! Debug helper: read strip images and print the tab text.
 //!
-//!     cargo run --release -p vtt-core --example read_strips -- tests/cases/<id>
+//!     cargo run --release -p vtt-bars --example read_strips -- tests/cases/<id>
 //!
 //! Labels come from the case's `case.json` when there is one.
 
 use std::path::PathBuf;
-use vtt_core::{bars, image, ocr};
+use vtt_bars as bars;
+use vtt_cv::image;
+use vtt_ocr as ocr;
 
 fn main() {
     let dir = PathBuf::from(std::env::args().nth(1).expect("case directory"));

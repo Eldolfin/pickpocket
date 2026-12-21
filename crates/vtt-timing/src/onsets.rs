@@ -1,5 +1,5 @@
 //! Note onsets in the video's audio (`onsets.json`), to time each note of the tab on the
-//! music (see [`crate::timing::refine`]).
+//! music (see [`crate::refine`]).
 //!
 //! The audio is decoded by ffmpeg to mono PCM; the onset strength is the spectral flux
 //! (increase of the log-magnitude spectrum from one short frame to the next, summed

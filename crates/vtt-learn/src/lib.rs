@@ -1,6 +1,6 @@
 //! Learning from manual corrections: when a note read by the OCR is fixed by hand in
 //! `tab.txt`, the glyphs of that note (their appearance vectors, see
-//! [`crate::glyphs::feature`]) are kept with the corrected digits as labelled samples,
+//! `vtt_glyphs::feature`) are kept with the corrected digits as labelled samples,
 //! which then join the kNN digit vote of later runs (on any video: a sample only
 //! counts for glyphs it is among the nearest references of, i.e. the same font).
 //!
@@ -19,13 +19,15 @@
 //! run and position of its glyph: correcting it again replaces it, setting the note
 //! back to what was read removes it. At most [`MAX_SAMPLES`] are kept (oldest dropped).
 
-use crate::bars::Merged;
-use crate::model::{Digit, Tab};
-use crate::tabtext;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
+use vtt_bars::Merged;
+use vtt_model::tabtext;
+use vtt_model::{Digit, Tab, feat_hex};
+
+pub use vtt_model::Sample;
 
 /// The sample store, in the work directory.
 pub const STORE: &str = "glyph-samples.json";
@@ -33,24 +35,6 @@ pub const STORE: &str = "glyph-samples.json";
 pub const DIGITS: &str = "ocr/digits.json";
 /// Maximum number of samples kept.
 pub const MAX_SAMPLES: usize = 5000;
-
-/// A digit glyph labelled by hand.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Sample {
-    /// The corrected digit.
-    pub label: String,
-    #[serde(with = "feat_hex")]
-    pub feat: Vec<f32>,
-    /// Song it comes from.
-    pub song: String,
-    /// Channel of that song (for reference).
-    #[serde(default)]
-    pub channel: String,
-    /// `<run>:<bar>.<event>.<note>.<digit>`: which glyph of which run.
-    pub key: String,
-    /// When it was learned (Unix seconds).
-    pub time: u64,
-}
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Store {
@@ -101,8 +85,8 @@ pub struct Learned {
     pub removed: usize,
 }
 
-/// The glyphs of every note of a tab made by [`crate::bars::format_tab`] from `bars`,
-/// in `tab.txt` order (like [`crate::bars::note_confidences`]).
+/// The glyphs of every note of a tab made by [`vtt_bars::format_tab`] from `bars`,
+/// in `tab.txt` order (like [`vtt_bars::note_confidences`]).
 pub fn note_digits(bars: &Merged, tab: &Tab, run: u64) -> NoteDigits {
     let mut notes = vec![];
     for tab_bar in tab.blocks.iter().flat_map(|b| &b.bars) {
@@ -175,7 +159,7 @@ pub fn learn(work: &Path, song_dir: &Path, text: &str) -> std::io::Result<Learne
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let channel = crate::pipeline::load_meta(song_dir).channel;
+    let channel = vtt_events::load_meta(song_dir).channel;
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut samples = load(work);
     let learned = apply(&mut samples, &digits, &tab, &song, &channel, unix_now());
@@ -272,45 +256,6 @@ fn unix_now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or_default()
-}
-
-/// Appearance vectors as hex bytes (scaled to the largest value, renormalised on
-/// load): a fifth of the size of a JSON float array, and plenty precise for the vote.
-mod feat_hex {
-    use serde::{Deserialize, Deserializer, Serializer, de::Error};
-
-    pub fn serialize<S: Serializer>(feat: &[f32], s: S) -> Result<S::Ok, S::Error> {
-        let max = feat.iter().copied().fold(0.0, f32::max);
-        let mut out = String::with_capacity(feat.len() * 2);
-        for &v in feat {
-            let b = if max > 0.0 {
-                (v.max(0.0) / max * 255.0).round() as u8
-            } else {
-                0
-            };
-            out.push_str(&format!("{b:02x}"));
-        }
-        s.serialize_str(&out)
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f32>, D::Error> {
-        let hex = String::deserialize(d)?;
-        if hex.len() % 2 != 0 {
-            return Err(D::Error::custom("odd-length feature"));
-        }
-        let mut v = (0..hex.len() / 2)
-            .map(|i| {
-                u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)
-                    .map(f32::from)
-                    .map_err(D::Error::custom)
-            })
-            .collect::<Result<Vec<f32>, _>>()?;
-        let norm = v.iter().map(|p| p * p).sum::<f32>().sqrt();
-        if norm > 0.0 {
-            v.iter_mut().for_each(|p| *p /= norm);
-        }
-        Ok(v)
-    }
 }
 
 #[cfg(test)]

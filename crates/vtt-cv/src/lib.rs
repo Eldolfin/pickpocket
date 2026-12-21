@@ -6,6 +6,11 @@
 //! functions. They are unit-tested against values dumped from OpenCV
 //! (`tests/data/cv.json`, dumped from OpenCV 5 by the former Python tool).
 
+pub mod draw;
+pub mod geometry;
+pub mod image;
+pub mod ink;
+
 use crate::image::{Bgr, Gray, Img, Mask};
 
 /// `cvRound` for floats: round half to even (what `saturate_cast` does).

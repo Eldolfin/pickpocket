@@ -11,8 +11,9 @@
 //!   opening; staff-line pixels between close digits by a "nothing above and below"
 //!   test; note stems are shorter vertical strokes running on outside the staff.
 
-use crate::cv::{self, median};
+use crate as cv;
 use crate::image::{Gray, Mask};
+use crate::median;
 
 /// Staff line spacing: median distance between consecutive lines.
 pub fn spacing(lines: &[f64]) -> f64 {

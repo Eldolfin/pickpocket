@@ -4,7 +4,9 @@
 //! - what the OCR reads off a strip image, with pixel positions ([`Note`], [`Event`],
 //!   [`Bar`]), used while reading and merging pages;
 //! - the position-free tab ([`Tab`], [`TabBlock`], [`TabBar`], ...), i.e. the content
-//!   of `tab.txt`, see [`crate::tabtext`].
+//!   of `tab.txt`, see [`tabtext`].
+
+pub mod tabtext;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -62,7 +64,7 @@ pub struct Page {
     /// Section label shown above the tab ("Intro", "Verse 1", ...), may be empty.
     pub label: String,
     /// Playhead track while the page is shown: `[time (s), x]` samples, x as a fraction
-    /// of the strip width (see [`crate::timing`]).
+    /// of the strip width (see `vtt_timing`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub playhead: Vec<[f64; 2]>,
 }
@@ -83,14 +85,14 @@ pub struct Note {
     /// How sure the digit classification is, 0..=1 (lowest of its digits).
     pub confidence: f32,
     /// The fret's digit glyphs, left to right (parentheses excluded), kept so that a
-    /// manual correction can be learned (see [`crate::learn`]).
+    /// manual correction can be learned (see `vtt_learn`).
     pub digits: Vec<Digit>,
-    /// How it runs into the next note on its string (see [`crate::techniques`]).
+    /// How it runs into the next note on its string (see `vtt_strip::techniques`).
     pub technique: Option<Technique>,
 }
 
 /// A digit glyph as classified: its label and appearance vector
-/// ([`crate::glyphs::feature`]).
+/// (`vtt_glyphs::feature`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Digit {
     pub label: String,
@@ -280,7 +282,7 @@ pub struct NoteConfidence {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dead: bool,
     pub confidence: f32,
-    /// Index of the page the note was read on (see [`crate::bars::locate_notes`]).
+    /// Index of the page the note was read on (see `vtt_bars::locate_notes`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<usize>,
     /// Box of the note on that page's strip: x, y, width, height as fractions of the
@@ -297,4 +299,61 @@ pub struct NoteConfidence {
 pub struct Confidence {
     pub threshold: f32,
     pub notes: Vec<NoteConfidence>,
+}
+
+/// A digit glyph labelled by hand.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sample {
+    /// The corrected digit.
+    pub label: String,
+    #[serde(with = "feat_hex")]
+    pub feat: Vec<f32>,
+    /// Song it comes from.
+    pub song: String,
+    /// Channel of that song (for reference).
+    #[serde(default)]
+    pub channel: String,
+    /// `<run>:<bar>.<event>.<note>.<digit>`: which glyph of which run.
+    pub key: String,
+    /// When it was learned (Unix seconds).
+    pub time: u64,
+}
+
+/// Appearance vectors as hex bytes (scaled to the largest value, renormalised on
+/// load): a fifth of the size of a JSON float array, and plenty precise for the vote.
+pub mod feat_hex {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(feat: &[f32], s: S) -> Result<S::Ok, S::Error> {
+        let max = feat.iter().copied().fold(0.0, f32::max);
+        let mut out = String::with_capacity(feat.len() * 2);
+        for &v in feat {
+            let b = if max > 0.0 {
+                (v.max(0.0) / max * 255.0).round() as u8
+            } else {
+                0
+            };
+            out.push_str(&format!("{b:02x}"));
+        }
+        s.serialize_str(&out)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f32>, D::Error> {
+        let hex = String::deserialize(d)?;
+        if hex.len() % 2 != 0 {
+            return Err(D::Error::custom("odd-length feature"));
+        }
+        let mut v = (0..hex.len() / 2)
+            .map(|i| {
+                u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)
+                    .map(f32::from)
+                    .map_err(D::Error::custom)
+            })
+            .collect::<Result<Vec<f32>, _>>()?;
+        let norm = v.iter().map(|p| p * p).sum::<f32>().sqrt();
+        if norm > 0.0 {
+            v.iter_mut().for_each(|p| *p /= norm);
+        }
+        Ok(v)
+    }
 }

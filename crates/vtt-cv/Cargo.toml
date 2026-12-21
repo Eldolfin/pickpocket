@@ -1,0 +1,17 @@
+[package]
+name = "vtt-cv"
+description = "video-to-tab: image container, OpenCV ports, ink masks, staff geometry, debug drawing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+ab_glyph = "0.2.33"
+image.workspace = true
+thiserror.workspace = true
+ttf-parser = "0.25.1"
+typst-assets = { version = "0.15.1", features = ["fonts"] }
+
+[dev-dependencies]
+serde_json.workspace = true

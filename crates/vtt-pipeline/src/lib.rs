@@ -8,28 +8,32 @@
 //! `confidence.json` (per-note OCR confidence), `timings.json` (when each bar and note
 //! is played), `onsets.json` (note attacks heard in the audio, which is not kept),
 //! `song.typ`, `song.pdf`, `preview/page-N.svg`, `history/` (versions of
-//! `tab.txt`, see [`crate::history`]) and `ocr/digits.json` (the glyphs of each note,
-//! to learn from corrections, see [`crate::learn`]; the samples learned are kept in
+//! `tab.txt`, see [`vtt_history`]) and `ocr/digits.json` (the glyphs of each note,
+//! to learn from corrections, see [`vtt_learn`]; the samples learned are kept in
 //! the work directory).
 
-use crate::bars::{self, Merged};
-use crate::download::{self, DownloadedVideo};
-use crate::draw;
-use crate::errors;
-use crate::eta::{self, StageEta};
-use crate::events::{Detail, Event, PageFound, SongMeta, Stage};
-use crate::glyphs::UNCERTAIN_BELOW;
-use crate::history;
-use crate::image::{self, Bgr};
-use crate::learn::{self, Sample};
-use crate::model::Page;
-use crate::ocr::Ocr;
-use crate::onsets;
-use crate::pages;
-use crate::strip::StripTab;
-use crate::timing;
-use crate::typst;
+pub mod health;
+
 use std::path::{Path, PathBuf};
+use vtt_bars::{self as bars, Merged};
+use vtt_cv::draw;
+use vtt_cv::image::{self, Bgr};
+use vtt_download::{self as download, DownloadedVideo};
+use vtt_events::errors;
+use vtt_events::eta::{self, StageEta};
+use vtt_events::{Detail, Event, PageFound, SongMeta, Stage};
+use vtt_glyphs::UNCERTAIN_BELOW;
+use vtt_history as history;
+use vtt_learn::{self as learn, Sample};
+use vtt_model::Page;
+use vtt_ocr::Ocr;
+use vtt_pages as pages;
+use vtt_strip::StripTab;
+use vtt_timing as timing;
+use vtt_timing::onsets;
+use vtt_typst as typst;
+
+pub use vtt_events::load_meta;
 
 /// Any pipeline failure, as a message.
 #[derive(Debug, thiserror::Error)]
@@ -439,24 +443,6 @@ pub fn sheet(meta: &SongMeta) -> typst::Sheet {
         tuning: meta.tuning.clone(),
         capo: meta.capo,
     }
-}
-
-/// `meta.json` of a song directory (defaults when missing).
-pub fn load_meta(work: &Path) -> SongMeta {
-    std::fs::read_to_string(work.join("meta.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| {
-            let name = work
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            SongMeta {
-                id: name.clone(),
-                title: name,
-                ..Default::default()
-            }
-        })
 }
 
 fn unix_now() -> u64 {

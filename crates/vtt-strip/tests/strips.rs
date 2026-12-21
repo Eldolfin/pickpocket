@@ -7,10 +7,11 @@
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use vtt_core::glyphs::GlyphKind;
-use vtt_core::image::Gray;
-use vtt_core::ocr::{Ocr, Psm};
-use vtt_core::{image, strip};
+use vtt_cv::image;
+use vtt_cv::image::Gray;
+use vtt_glyphs::GlyphKind;
+use vtt_ocr::{Ocr, Psm};
+use vtt_strip as strip;
 
 struct NoOcr;
 

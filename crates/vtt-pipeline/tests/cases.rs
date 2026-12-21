@@ -6,9 +6,14 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
-use vtt_core::model::Technique as TabTechnique;
-use vtt_core::ocr::Ocr;
-use vtt_core::{bars, image, ocr, pages, tabtext, typst};
+use vtt_bars as bars;
+use vtt_cv::image;
+use vtt_model::Technique as TabTechnique;
+use vtt_model::tabtext;
+use vtt_ocr as ocr;
+use vtt_ocr::Ocr;
+use vtt_pages as pages;
+use vtt_typst as typst;
 
 #[derive(Debug, Deserialize)]
 #[allow(dead_code)]

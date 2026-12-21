@@ -13,11 +13,13 @@
 //! played. With the audio's onsets ([`crate::onsets`]) the times are then snapped to the
 //! attacks heard ([`refine`]); bars whose notes don't match the audio keep them.
 
-use crate::bars::Merged;
-use crate::model::Page;
+pub mod onsets;
+
 use crate::onsets::Onsets;
-use crate::strip::StripTab;
 use serde::{Deserialize, Serialize};
+use vtt_bars::Merged;
+use vtt_model::Page;
+use vtt_strip::StripTab;
 
 /// One playing of a bar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,7 +58,7 @@ const TAIL: f64 = 0.02;
 const OVERLAP: f64 = 0.005;
 
 /// Timings of all bars kept in the tab (`merged`), in playing order. `pages` and `tabs`
-/// go together, the tabs after [`crate::bars::merge_bars`] (final bar numbers).
+/// go together, the tabs after [`vtt_bars::merge_bars`] (final bar numbers).
 pub fn timings(pages: &[Page], tabs: &[StripTab], merged: &Merged) -> Timings {
     let mut bars: Vec<BarTiming> = pages
         .iter()
@@ -560,14 +562,14 @@ mod tests {
         assert_close(&got[1].3, &[17.0, 18.0, 18.94]);
     }
 
-    fn bar(number: i64, tied: &[bool]) -> crate::model::Bar {
-        let mut b = crate::model::Bar::new(Some(number), 0, 100);
+    fn bar(number: i64, tied: &[bool]) -> vtt_model::Bar {
+        let mut b = vtt_model::Bar::new(Some(number), 0, 100);
         b.events = tied
             .iter()
             .enumerate()
-            .map(|(i, &tied)| crate::model::Event {
+            .map(|(i, &tied)| vtt_model::Event {
                 x: i as f64 * 10.0,
-                notes: vec![crate::model::Note {
+                notes: vec![vtt_model::Note {
                     fret: 3,
                     string: 2,
                     x: i as f64 * 10.0,

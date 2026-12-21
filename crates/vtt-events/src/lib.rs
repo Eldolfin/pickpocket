@@ -2,8 +2,12 @@
 //! same stream. Serialised as JSON for the UI (server-sent events):
 //! `{"stage": "pages", "progress": 0.3, "eta": 4.2, "page": {...}}`.
 
-use crate::model::Page;
+pub mod errors;
+pub mod eta;
+pub mod joblog;
+
 use serde::Serialize;
+use vtt_model::Page;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -130,4 +134,22 @@ impl Event {
         self.eta = eta;
         self
     }
+}
+
+/// `meta.json` of a song directory (defaults when missing).
+pub fn load_meta(work: &std::path::Path) -> SongMeta {
+    std::fs::read_to_string(work.join("meta.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| {
+            let name = work
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            SongMeta {
+                id: name.clone(),
+                title: name,
+                ..Default::default()
+            }
+        })
 }

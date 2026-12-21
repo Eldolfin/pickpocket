@@ -8,8 +8,10 @@
 //! 6 must turn the zeros that look like it into 6s.
 
 use std::path::Path;
-use vtt_core::learn::{self, Sample};
-use vtt_core::{bars, image, ocr};
+use vtt_bars as bars;
+use vtt_cv::image;
+use vtt_learn::{self as learn, Sample};
+use vtt_ocr as ocr;
 
 const CASE: &str = "z6hea9QIsI4";
 
@@ -44,7 +46,7 @@ fn a_correction_applies_to_look_alikes_elsewhere() {
         "expected zeros under another digit, and no 6:\n{text}"
     );
     // the glyphs behind the notes line up with the tab text
-    let n_notes: usize = vtt_core::tabtext::parse(&text)
+    let n_notes: usize = vtt_model::tabtext::parse(&text)
         .unwrap()
         .blocks
         .iter()

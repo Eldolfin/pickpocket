@@ -13,14 +13,16 @@
 //! (a single frame would lose the digits hidden under the playhead). The section label
 //! above the tab is OCR'd on the same frames, with a majority vote.
 
-use crate::cv;
-use crate::geometry::{group_runs, longest_equal_run};
-use crate::image::{self, Bgr, Gray, Img, Mask};
-use crate::ink;
-use crate::model::Page;
-use crate::ocr::{Ocr, Psm};
-use crate::video::{self, Select, VideoError, VideoInfo};
+pub mod video;
+
+use crate::video::{Select, VideoError, VideoInfo};
 use std::path::Path;
+use vtt_cv as cv;
+use vtt_cv::geometry::{group_runs, longest_equal_run};
+use vtt_cv::image::{self, Bgr, Gray, Img, Mask};
+use vtt_cv::ink;
+use vtt_model::Page;
+use vtt_ocr::{Ocr, Psm};
 
 /// How much darker than its surroundings a pixel must be to count as ink.
 const INK_CONTRAST: i16 = 70;
@@ -750,10 +752,10 @@ pub fn contact_sheet(pages: &[Page], path: &Path) -> Result<(), PagesError> {
     let mut rows = vec![];
     for p in pages {
         let img = image::load_bgr(&p.strip)?;
-        let img = crate::draw::resize_to_width(&img, WIDTH);
+        let img = vtt_cv::draw::resize_to_width(&img, WIDTH);
         let mut label = Bgr::filled(WIDTH, 28, 3, 40);
         let text = format!("#{}  {:.1}s - {:.1}s", p.index, p.start, p.end);
-        crate::draw::text(&mut label, &text, 8, 20, 18.0, [255, 255, 255]);
+        vtt_cv::draw::text(&mut label, &text, 8, 20, 18.0, [255, 255, 255]);
         rows.push(label);
         rows.push(img);
     }

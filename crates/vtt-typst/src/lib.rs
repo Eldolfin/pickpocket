@@ -3,7 +3,7 @@
 //! as the hand-written ukulele tabs: one `== Section` + `#tab(...)` per section, one tab
 //! line per video page, `|:` / `:|xN` repeats, `@Chord` names.
 //!
-//! The conversion works on the raw bar strings (not on the parsed [`crate::model::Tab`])
+//! The conversion works on the raw bar strings (not on the parsed `vtt_model::Tab`)
 //! so that hand-edited text with things the parser doesn't know still goes through to
 //! Typst, which reports the errors.
 //!

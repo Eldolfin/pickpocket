@@ -20,7 +20,7 @@
 //! Dead notes are told by shape before that: a digit-sized glyph whose line-free ink
 //! lies along both diagonals of its box is an `x` ([`cross_score`]).
 //!
-//! Digit samples learned from manual corrections ([`crate::learn`]) join the seeds,
+//! Digit samples learned from manual corrections (`vtt_learn`) join the seeds,
 //! with a heavier vote ([`LEARNED_WEIGHT`]).
 //!
 //! A template only takes part in the vote if the other templates support its label
@@ -31,12 +31,11 @@
 //! when the glyph's own two OCR reads agree on another digit. Notes below
 //! [`UNCERTAIN_BELOW`] are the ones to check first.
 
-use crate::cv::{self, Component};
-use crate::image::{Gray, Img, Mask};
-use crate::learn::Sample;
-use crate::model::Rect;
-use crate::ocr::{Ocr, Psm};
 use rayon::prelude::*;
+use vtt_cv::image::{Gray, Img, Mask};
+use vtt_cv::{self as cv, Component};
+use vtt_model::{Rect, Sample};
+use vtt_ocr::{Ocr, Psm};
 
 /// Feature window size (width, height).
 pub const FEAT_W: usize = 20;
@@ -270,7 +269,7 @@ fn is_arrow_head(mask: &Mask, gray: &Gray, b: &Blob, s: f64) -> bool {
             && y >= 0
             && (x as usize) < gray.w
             && (y as usize) < gray.h
-            && u16::from(gray.get(x as usize, y as usize)) < crate::strip::INK_THRESHOLD
+            && u16::from(gray.get(x as usize, y as usize)) < vtt_cv::ink::INK_THRESHOLD
     };
     let rows: Vec<Option<(i64, i64)>> = (b.y..b.y + b.h)
         .map(|y| {

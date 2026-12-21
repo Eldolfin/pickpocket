@@ -1,10 +1,14 @@
 //! Time the stages on every test case.
 //!
-//!     cargo run --release -p vtt-core --example time_cases
+//!     cargo run --release -p vtt-pipeline --example time_cases
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
-use vtt_core::{bars, image, ocr, pages, typst};
+use vtt_bars as bars;
+use vtt_cv::image;
+use vtt_ocr as ocr;
+use vtt_pages as pages;
+use vtt_typst as typst;
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cases");

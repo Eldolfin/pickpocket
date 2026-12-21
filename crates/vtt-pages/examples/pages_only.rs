@@ -1,9 +1,10 @@
 //! Debug helper: run page detection on a video and print the pages (RUST_LOG=info for timings).
 //!
-//!     cargo run --release -p vtt-core --example pages_only -- <video> [out_dir]
+//!     cargo run --release -p vtt-pages --example pages_only -- <video> [out_dir]
 
 use std::path::PathBuf;
-use vtt_core::{ocr, pages};
+use vtt_ocr as ocr;
+use vtt_pages as pages;
 
 fn main() {
     tracing_subscriber::fmt()

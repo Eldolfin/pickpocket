@@ -1,10 +1,13 @@
 //! Debug helper: save the grayscale crop of one glyph (and its OCR input), and print the reads.
 //!
-//!     cargo run --release -p vtt-core --example glyph_crop -- <strip.webp> x y out_prefix
+//!     cargo run --release -p vtt-strip --example glyph_crop -- <strip.webp> x y out_prefix
 
-use vtt_core::glyphs;
-use vtt_core::ocr::Psm;
-use vtt_core::{cv, image, ocr, strip};
+use vtt_cv as cv;
+use vtt_cv::image;
+use vtt_glyphs as glyphs;
+use vtt_ocr as ocr;
+use vtt_ocr::Psm;
+use vtt_strip as strip;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();

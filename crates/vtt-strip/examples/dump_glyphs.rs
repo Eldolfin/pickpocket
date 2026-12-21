@@ -1,11 +1,13 @@
 //! Debug helper: every digit glyph's OCR reads and feature, as JSON.
 //!
-//!     cargo run --release -p vtt-core --example dump_glyphs -- tests/cases/<id> > rs_glyphs.json
+//!     cargo run --release -p vtt-strip --example dump_glyphs -- tests/cases/<id> > rs_glyphs.json
 
 use serde_json::json;
 use std::path::PathBuf;
-use vtt_core::glyphs::{self, GlyphKind};
-use vtt_core::{image, ocr, strip};
+use vtt_cv::image;
+use vtt_glyphs::{self as glyphs, GlyphKind};
+use vtt_ocr as ocr;
+use vtt_strip as strip;
 
 fn main() {
     let dir = PathBuf::from(std::env::args().nth(1).expect("case directory"));
