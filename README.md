@@ -1,4 +1,4 @@
-# <img src="ui/public/favicon.svg" width="34" align="top" alt=""> Pickpocket
+# <img src="ui/public/logo.svg" width="40" align="top" alt=""> Pickpocket
 
 Lifts the tab out of a guitar video. Turns a YouTube guitar tutorial that shows tab on
 screen into a printable tab (PDF, engraved with Typst and
