@@ -437,14 +437,21 @@ pub fn refine(
                 out.bars += 1;
             }
         }
-        let mut last = s;
+        // the bar starts with its first note when heard a little early
+        let start = notes.first().map_or(s, |&n| n.min(s));
+        let mut last = start;
         for t in &mut notes {
             last = t.clamp(last, end.max(last));
             *t = round2(last);
         }
+        if let Some(prev) = bars.last_mut()
+            && prev.end > round2(start)
+        {
+            prev.end = round2(start);
+        }
         bars.push(BarTiming {
             bar: p.bar,
-            start: round2(s),
+            start: round2(start),
             end: round2(end),
             page: p.page,
             notes,
@@ -573,8 +580,8 @@ fn typical_duration(plays: &[Playing]) -> f64 {
 /// downbeat. Tabs space notes roughly by duration but lay out the margins around the
 /// barlines their own way, so the notes are placed relative to each other: the first
 /// one on the downbeat (unless it's far from the barline: a rest first), the last one
-/// lasting about as long as a typical gap between notes (bounded by the space left
-/// before the barline).
+/// lasting as long as a typical gap between notes (the space before the barline says
+/// little: tabs pad it their own way).
 fn offsets(p: &Playing) -> Vec<f64> {
     const MARGIN: f64 = 0.12;
     let x = &p.x;
@@ -584,7 +591,7 @@ fn offsets(p: &Playing) -> Vec<f64> {
     let lead = if first > 0.3 { first - MARGIN } else { 0.0 };
     let mut gaps: Vec<f64> = x.windows(2).map(|w| (w[1] - w[0]).max(0.0)).collect();
     let tail = match median(&mut gaps) {
-        Some(g) if g > 0.0 => (1.0 - last).clamp(0.8 * g, 2.5 * g),
+        Some(g) if g > 0.0 => g,
         _ => (1.0 - last).max(0.1),
     };
     let total = lead + (last - first).max(0.0) + tail;
@@ -638,7 +645,8 @@ fn search(plays: &[Playing], duration: f64, field: Option<&Field>) -> Vec<(f64, 
     let durations: Vec<f64> = (0..nd)
         .map(|i| duration * ((i as f64 - TEMPO_STEPS as f64) * TEMPO_STEP).exp())
         .collect();
-    let origin = |b: usize| plays[b].downbeat - WINDOW;
+    // on one grid for all bars, so that bar ends land on the next bar's starts
+    let origin = |b: usize| ((plays[b].downbeat - WINDOW) / STEP).floor() * STEP;
     let at = |b: usize, s: usize| origin(b) + s as f64 * STEP;
     let local = |b: usize, f: &[f64]| -> Vec<f64> {
         let p = &plays[b];

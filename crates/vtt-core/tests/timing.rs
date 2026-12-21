@@ -130,13 +130,13 @@ fn check(id: &str, max_bar: f64, max_note: f64) {
 /// is found, the image's times are off by up to two seconds.
 #[test]
 fn sliding_tab() {
-    check("z6hea9QIsI4", 0.35, 0.35);
+    check("z6hea9QIsI4", 0.05, 0.05);
 }
 
 /// A yunus guitarist video: pages switch, a playhead is found.
 #[test]
 fn switching_pages() {
-    check("K_PrJNNpZLY", 0.1, 0.2);
+    check("K_PrJNNpZLY", 0.05, 0.05);
 }
 
 /// Another yunus guitarist video (no hand-annotated truth): re-timing keeps every bar
