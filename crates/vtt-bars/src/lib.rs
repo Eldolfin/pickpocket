@@ -12,7 +12,9 @@ use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use vtt_cv::image::Bgr;
 use vtt_glyphs::{self as glyphs, Glyph, GlyphKind, NoSeeds};
-use vtt_model::{Bar, Confidence, Digit, Event, Note, NoteConfidence, Rect, Tab, TabBar, TabBlock};
+use vtt_model::{
+    Bar, Confidence, Digit, Event, Note, NoteConfidence, Rect, Sample, Tab, TabBar, TabBlock,
+};
 use vtt_ocr::Ocr;
 use vtt_strip::techniques;
 use vtt_strip::{self as strip, StripTab};

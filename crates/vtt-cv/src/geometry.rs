@@ -21,7 +21,7 @@ pub fn spacing(lines: &[f64]) -> f64 {
 }
 
 /// Groups of sorted indices where consecutive members are at most `gap` apart.
-pub(crate) fn group_runs(idx: impl IntoIterator<Item = usize>, gap: usize) -> Vec<Vec<usize>> {
+pub fn group_runs(idx: impl IntoIterator<Item = usize>, gap: usize) -> Vec<Vec<usize>> {
     let mut groups: Vec<Vec<usize>> = vec![];
     for i in idx {
         match groups.last_mut() {
@@ -34,7 +34,7 @@ pub(crate) fn group_runs(idx: impl IntoIterator<Item = usize>, gap: usize) -> Ve
 
 /// The longest run of (approximately) equally spaced values in `centers`, trying every
 /// pair as the first two members (`min_d`: smallest spacing, `tol`: tolerance).
-pub(crate) fn longest_equal_run(centers: &[f64], min_d: f64, tol: f64) -> Vec<f64> {
+pub fn longest_equal_run(centers: &[f64], min_d: f64, tol: f64) -> Vec<f64> {
     let mut best: Vec<f64> = vec![];
     for i in 0..centers.len() {
         for j in i + 1..centers.len() {
