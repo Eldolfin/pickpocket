@@ -3,8 +3,11 @@
 //! Candidates are connected components of the line-free ink mask, with two repairs:
 //! digits on adjacent strings can touch (big fonts), so tall blobs are cut between the
 //! lines; slides/ties drawn as thin lines can glue neighbouring digits, so wide blobs
-//! are cut where a column holds almost no ink. Size filters drop stem fragments, time
-//! signatures and clef letters; taller thin blobs are parentheses of tied notes, smaller
+//! are cut where a column holds almost no ink, slide slashes touching digits are cut
+//! off ([`cut_slash`]), and so are arc ends making a digit too tall ([`trim_tails`]).
+//! The heads of strum arrows are dropped ([`is_arrow_head`]). Size filters drop stem
+//! fragments, time signatures and clef letters; taller thin blobs are parentheses of
+//! tied notes, smaller
 //! ones marks (slide lines, tie ends: [`GlyphKind::Mark`]). A glyph's appearance
 //! ignores the glyphs on other strings next to it (big fonts reach into the window).
 //!
@@ -139,6 +142,187 @@ fn is_stroke(mask: &Mask, b: &Blob, s: f64) -> bool {
     n > 0 && 20 * thin >= 17 * n && hi - lo < max_w
 }
 
+/// A blob wider than a digit, split around the slide slashes glued to it (the slashes
+/// are dropped). A slash shows as at least 0.25 spacing of consecutive columns holding
+/// one short run of ink each, steadily moving up or down; a digit's columns hold two
+/// runs or a tall one, except flat strokes (the bar of a 5 or a 7), which don't move.
+/// Then what is left of a staff line where a slash ran along it is trimmed off the
+/// pieces' ends (see [`trim_line_ends`]).
+fn cut_slash(mask: &Mask, b: Blob, lines: &[f64], s: f64) -> Vec<Blob> {
+    if (b.w as f64) < 0.9 * s || b.h as f64 > 1.3 * s {
+        return vec![b];
+    }
+    let cols = column_runs(mask, &b);
+    let mut slash = vec![false; cols.len()];
+    let mut i = 0;
+    while i < cols.len() {
+        let thin = |c: Option<(i64, i64, usize)>| {
+            c.is_some_and(|(y0, y1, n)| (y1 - y0 + 1) as usize == n && (n as f64) <= 0.3 * s)
+        };
+        if !thin(cols[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < cols.len() && thin(cols[i]) {
+            i += 1;
+        }
+        let ys: Vec<f64> = cols[start..i]
+            .iter()
+            .flatten()
+            .map(|&(y0, y1, _)| (y0 + y1) as f64 / 2.0)
+            .collect();
+        let travel = (ys[ys.len() - 1] - ys[0]).abs();
+        let (lo, hi) = ys
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(l, h), &y| (l.min(y), h.max(y)));
+        if (ys.len() as f64) >= 0.25 * s && travel >= 0.2 * s && hi - lo <= travel + 2.0 {
+            slash[start..i].iter_mut().for_each(|v| *v = true);
+        }
+    }
+    let mut pieces = vec![];
+    let mut start = None;
+    for cx in 0..=b.w {
+        if cx < b.w && !slash[cx as usize] {
+            start.get_or_insert(cx);
+        } else if let Some(st) = start.take()
+            && let Some(piece) = tight_blob(mask, b.x + st, b.y, b.x + cx, b.y + b.h)
+        {
+            pieces.extend(trim_line_ends(mask, piece, lines, s));
+        }
+    }
+    pieces
+}
+
+/// A blob too tall for a digit without the thin tail it may have at its top or
+/// bottom (rows holding one run of at most 0.12 spacing: the end of an arc or a slash
+/// touching a digit), if that makes it shorter than `max_h`.
+fn trim_tails(mask: &Mask, b: Blob, max_h: f64, s: f64) -> Option<Blob> {
+    let thin = |y: i64| {
+        let xs: Vec<i64> = (b.x..b.x + b.w)
+            .filter(|&x| mask.get(x as usize, y as usize))
+            .collect();
+        match (xs.first(), xs.last()) {
+            (Some(&a), Some(&z)) => {
+                (z - a + 1) as usize == xs.len() && ((z - a + 1) as f64) <= 0.12 * s
+            }
+            _ => true,
+        }
+    };
+    let (mut y0, mut y1) = (b.y, b.y + b.h);
+    while ((y1 - y0) as f64) >= max_h {
+        if thin(y0) {
+            y0 += 1;
+        } else if thin(y1 - 1) {
+            y1 -= 1;
+        } else {
+            return None;
+        }
+    }
+    tight_blob(mask, b.x, y0, b.x + b.w, y1)
+}
+
+/// Each column of a blob: first and last row holding ink, and how many do.
+fn column_runs(mask: &Mask, b: &Blob) -> Vec<Option<(i64, i64, usize)>> {
+    (b.x..b.x + b.w)
+        .map(|x| {
+            let ys: Vec<i64> = (b.y..b.y + b.h)
+                .filter(|&y| mask.get(x as usize, y as usize))
+                .collect();
+            Some((*ys.first()?, *ys.last()?, ys.len()))
+        })
+        .collect()
+}
+
+/// A piece cut off a slash, without the bit of staff line it may still hold at its
+/// left or right end: at least 0.2 spacing of columns whose ink all lies within 0.25
+/// spacing of a line (a digit reaches further). Only for pieces wider than a digit.
+fn trim_line_ends(mask: &Mask, b: Blob, lines: &[f64], s: f64) -> Option<Blob> {
+    if (b.w as f64) < 0.7 * s {
+        return Some(b);
+    }
+    let cols = column_runs(mask, &b);
+    let on_line = |c: &Option<(i64, i64, usize)>| match *c {
+        None => true,
+        Some((y0, y1, _)) => lines
+            .iter()
+            .any(|&l| y0 as f64 >= l - 0.25 * s && y1 as f64 <= l + 0.25 * s),
+    };
+    let left = cols.iter().take_while(|c| on_line(c)).count();
+    let right = cols.iter().rev().take_while(|c| on_line(c)).count();
+    let min = (0.2 * s).ceil() as usize;
+    let x0 = b.x + if left >= min { left as i64 } else { 0 };
+    let x1 = b.x + b.w - if right >= min { right as i64 } else { 0 };
+    if x0 >= x1 {
+        return None;
+    }
+    tight_blob(mask, x0, b.y, x1, b.y + b.h)
+}
+
+/// Whether a blob is one half of the head of a strum arrow: the shaft (a long vertical
+/// line, erased with the barlines, also through the head) runs along one side of it in
+/// the strip, from its apex on through its base for at least 1.2 spacings more, and
+/// its rows reach that side, growing from the apex to the base. Left
+/// in, each half would pass for a digit (a 4 or a 1).
+fn is_arrow_head(mask: &Mask, gray: &Gray, b: &Blob, s: f64) -> bool {
+    let dark = |x: i64, y: i64| {
+        x >= 0
+            && y >= 0
+            && (x as usize) < gray.w
+            && (y as usize) < gray.h
+            && u16::from(gray.get(x as usize, y as usize)) < crate::strip::INK_THRESHOLD
+    };
+    let rows: Vec<Option<(i64, i64)>> = (b.y..b.y + b.h)
+        .map(|y| {
+            let xs: Vec<i64> = (b.x..b.x + b.w)
+                .filter(|&x| mask.get(x as usize, y as usize))
+                .collect();
+            Some((*xs.first()?, *xs.last()?))
+        })
+        .collect();
+    if rows.iter().any(Option::is_none) {
+        return false;
+    }
+    let rows: Vec<(i64, i64)> = rows.into_iter().flatten().collect();
+    let widths: Vec<i64> = rows.iter().map(|r| r.1 - r.0 + 1).collect();
+    // (the base's corner may be cut off: its last two rows don't count)
+    let n = widths.len().saturating_sub(2);
+    let grows = widths[..n].windows(2).all(|w| w[1] + 1 >= w[0]);
+    let shrinks = widths[widths.len() - n..]
+        .windows(2)
+        .all(|w| w[1] <= w[0] + 1);
+    let (top, bottom) = (b.y, b.y + b.h);
+    let most = |n: usize| n * 4 >= rows.len() * 3;
+    for (sx, touches) in [
+        (
+            b.x - 1,
+            most(rows.iter().filter(|r| r.0 <= b.x + 1).count()),
+        ),
+        (
+            b.x + b.w,
+            most(rows.iter().filter(|r| r.1 >= b.x + b.w - 2).count()),
+        ),
+    ] {
+        let Some(x) = [sx, if sx < b.x { sx - 1 } else { sx + 1 }]
+            .into_iter()
+            .find(|&x| (top..bottom).all(|y| dark(x, y)))
+        else {
+            continue;
+        };
+        let below = (bottom..).take_while(|&y| dark(x, y)).take(200).count();
+        let above = (0..top).rev().take_while(|&y| dark(x, y)).take(200).count();
+        // (the apex, on the shaft, sticks out a little)
+        let (long, short) = (1.2 * s, 0.5 * s);
+        if touches
+            && ((grows && below as f64 >= long && (above as f64) < short)
+                || (shrinks && above as f64 >= long && (below as f64) < short))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// Glyph candidates in a cleaned (line-free) ink mask. `gray` is the strip at the same
 /// scale (for features and OCR crops), `x_range` the columns read (glyph centres
 /// strictly inside: after the clef, within the staff).
@@ -177,6 +361,11 @@ pub fn find_glyphs(
             unglued.push(b);
         }
     }
+    // a slide's slash touching the digits it joins: cut it off
+    let unglued: Vec<Blob> = unglued
+        .into_iter()
+        .flat_map(|b| cut_slash(clean, b, lines, s))
+        .collect();
     // tall blobs: cut between the staff lines (stacked digits touching, a digit glued to
     // a tie or a stem), unless they span 2.5+ spacings and are wider than digits: a time
     // signature, left whole, then dropped
@@ -247,7 +436,8 @@ pub fn find_glyphs(
                 && 0.18 * s < w
                 && w < 1.2 * s // thinner = stem fragment
                 && 0.45 * s < h
-                && h < 1.3 * s;
+                && h < 1.3 * s
+                && !is_arrow_head(clean, gray, &b, s);
             ok.then_some((b, cx, cy))
         })
         .collect();
@@ -259,6 +449,17 @@ pub fn find_glyphs(
     let found: Vec<(Rect, u8, GlyphKind, f64, f64)> = comps
         .into_iter()
         .filter_map(|(b, cx, cy)| {
+            // too tall for a digit, maybe because of the end of an arc touching it
+            let (b, cx, cy) = if b.h as f64 >= 1.15 * digit_h && b.w as f64 >= 0.4 * s {
+                let t = trim_tails(clean, b, 1.05 * digit_h, s)?;
+                (
+                    t,
+                    t.x as f64 + t.w as f64 / 2.0,
+                    t.y as f64 + t.h as f64 / 2.0,
+                )
+            } else {
+                (b, cx, cy)
+            };
             let (w, h) = (b.w as f64, b.h as f64);
             let kind = if h > 1.15 * digit_h && w < 0.4 * s {
                 GlyphKind::Paren // taller than digits and thin

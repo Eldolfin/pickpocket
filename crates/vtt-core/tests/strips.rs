@@ -89,7 +89,25 @@ fn geometry_matches_fixtures() {
                 .iter()
                 .map(|g| serde_json::json!([g[0], g[1], g[2]]))
                 .collect();
-            assert_eq!(glyphs, want_glyphs, "{at}: glyphs");
+            // Since the Python reference, the OCR cuts slide slashes and arc ends off the
+            // digits they touch (so it finds digits the reference lost) and drops small
+            // fragments (arrow heads, bits of slide lines: well under a digit's height, or
+            // slivers a few pixels wide). So each reference glyph must be found, as is or
+            // cut (a glyph inside it on the same string), unless it's such a fragment. The
+            // tab read from the glyphs is checked in cases.rs.
+            let rect =
+                |g: &Value| -> [i64; 4] { std::array::from_fn(|i| g[0][i].as_i64().unwrap()) };
+            let inside = |a: &Value, b: &Value| {
+                let ([ax, ay, aw, ah], [bx, by, bw, bh]) = (rect(a), rect(b));
+                a[1] == b[1] && ax >= bx && ay >= by && ax + aw <= bx + bw && ay + ah <= by + bh
+            };
+            let small = |g: &Value| rect(g)[3] < 15 || rect(g)[2] <= 6;
+            for w in &want_glyphs {
+                assert!(
+                    small(w) || glyphs.iter().any(|g| inside(g, w)),
+                    "{at}: lost glyph {w:?}"
+                );
+            }
         }
     }
 }

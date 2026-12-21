@@ -16,12 +16,18 @@ use crate::model::{
 };
 use crate::ocr::Ocr;
 use crate::strip::{self, StripTab};
+use crate::techniques;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Text of a bar's content (what `tab.txt` shows after `bar N: `).
+/// Text of a bar's content (what `tab.txt` shows after `bar N: `), techniques left
+/// out: pages are matched on their notes (techniques are read less reliably).
 pub fn bar_text(bar: &Bar) -> String {
-    bar.to_tab().content()
+    let mut tab = bar.to_tab();
+    for n in tab.events.iter_mut().flat_map(|e| &mut e.notes) {
+        n.technique = None;
+    }
+    tab.content()
 }
 
 /// Turn classified glyphs into notes/events per bar (in place).
@@ -42,7 +48,7 @@ pub fn build_bars(tab: &mut StripTab) {
             None => tokens.push(vec![g]),
         }
     }
-    let notes: Vec<Note> = tokens
+    let mut notes: Vec<Note> = tokens
         .iter()
         .filter_map(|tok| {
             let text: String = tok.iter().map(|g| g.label.as_str()).collect();
@@ -67,6 +73,7 @@ pub fn build_bars(tab: &mut StripTab) {
                         feat: g.feat.clone(),
                     })
                     .collect(),
+                technique: None,
             })
         })
         .collect();
@@ -77,6 +84,8 @@ pub fn build_bars(tab: &mut StripTab) {
                 .iter()
                 .any(|nt| (b.x0 as f64) < nt.x && nt.x < b.x1 as f64)
     });
+    let ranges: Vec<(i32, i32)> = tab.bars.iter().map(|b| (b.x0, b.x1)).collect();
+    techniques::detect(tab, &mut notes, &ranges);
     // bars on a page are consecutive: fix misread numbers by voting on the offset
     let offsets: Vec<i64> = tab
         .bars
@@ -187,7 +196,7 @@ pub fn merge_bars(tabs: &mut [StripTab]) -> (Merged, Vec<(i64, usize)>) {
         for bar in &tab.bars {
             let Some(n) = bar.number else { continue };
             *shown.entry(n).or_default() += 1;
-            match merged.get(&n) {
+            match merged.get_mut(&n) {
                 None => {
                     merged.insert(n, bar.clone());
                 }
@@ -200,6 +209,10 @@ pub fn merge_bars(tabs: &mut [StripTab]) -> (Merged, Vec<(i64, usize)>) {
     for (n, bar) in merged.iter_mut() {
         if let Some(rs) = readings.get(n).filter(|rs| rs.len() > 1) {
             *bar = vote_bar(rs);
+            let text = bar_text(bar);
+            for r in rs.iter().filter(|r| bar_text(r) == text) {
+                add_techniques(bar, r);
+            }
         }
     }
     let mut start = None;
@@ -310,6 +323,22 @@ fn vote_bar(readings: &[Bar]) -> Bar {
         }
     }
     bar
+}
+
+/// Techniques seen on another reading of the same bar (same notes), where the first
+/// reading has none: a slash or arc can be clearer on one page than on another.
+fn add_techniques(first: &mut Bar, other: &Bar) {
+    for (ev, oev) in first.events.iter_mut().zip(&other.events) {
+        for nt in &mut ev.notes {
+            if nt.technique.is_none() {
+                nt.technique = oev
+                    .notes
+                    .iter()
+                    .find(|o| (o.string, o.fret) == (nt.string, nt.fret))
+                    .and_then(|o| o.technique);
+            }
+        }
+    }
 }
 
 /// Fix bar numbers, which are tiny and often misread (57 -> 37, 18 -> 0) or missing.
@@ -493,6 +522,7 @@ mod tests {
                         x: i as f64 * 10.0,
                         tied: false,
                         dead: false,
+                        technique: None,
                         bbox: Rect::default(),
                         confidence,
                         digits: vec![],

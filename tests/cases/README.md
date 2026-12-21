@@ -10,12 +10,14 @@ can be reused if the implementation changes (e.g. a rewrite in another language)
 | `strips/page_NNN.webp` | lossless strip image of each page (per-pixel median of a few frames), input of the OCR step |
 | `tab.txt` | expected tab text (output of OCR, input of the Typst step), see below |
 | `song.typ` | expected Typst source generated from `tab.txt` |
-| `techniques.json` | optional: expected slides, hammer-ons and pull-offs, see below (not read by the OCR yet) |
+| `techniques.json` | optional: expected slides, hammer-ons and pull-offs, see below (precision/recall measured by the `ocr_techniques` test) |
 
 `tab.txt` format: `== Section` headings, then one line per bar `bar N: <events>`, a
 blank line between video pages (each becomes one tab line). An event is `fret/string`
 (string 1 = high e), `(f/s f/s ...)` for notes played together, `(f)/s` for a tied
-note, `x/s` for a dead (muted) note, `@Chord ` before the event where a chord name starts. A bar starting a repeat
+note, `x/s` for a dead (muted) note, `@Chord ` before the event where a chord name
+starts, a suffix `s`/`S`/`h`/`p` (`1/3s 4/3`) for a slide, shift slide, hammer-on or
+pull-off to the next note on that string. A bar starting a repeat
 begins with `|:`, one ending it ends with `:|xN`. Each bar appears once even if the
 video shows it again for a repeat.
 
@@ -39,7 +41,7 @@ changes the bars of `tab.txt`, renumber this file too.
 | case | style | verified |
 |---|---|---|
 | `K643ZIiG-18` The Winner Takes It All | page flips, light-blue playhead, section labels | `tab.txt` checked by hand |
-| `TFFwfZXMnS0` Nothing Else Matters | techniques (slides, H/P, bends), dense chords | snapshot; a few notes after slides are wrong; `techniques.json` |
+| `TFFwfZXMnS0` Nothing Else Matters | techniques (slides, H/P, bends), dense chords | snapshot; `techniques.json` |
 | `DzH7sJITEMU` Beautiful in White | 2019-20 style: stems, dark-blue playhead, time signature changes | snapshot |
 | `D4JwjgR0MZk` Someone You Loved | serif labels on white boxes ("Reff"), lyrics | snapshot |
 | `c5RGKOY4Uyw` River Flows In You | 720p | snapshot |
