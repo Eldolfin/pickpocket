@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Archive, Download, ExternalLink, FileText, Fullscreen, History as HistoryIcon, Layers, Loader2, Pencil, RotateCcw, Star, Trash2, TriangleAlert } from 'lucide-svelte'
+  import { Archive, Download, ExternalLink, FileText, Fullscreen, History as HistoryIcon, Layers, Loader2, Pencil, RefreshCw, RotateCcw, Star, Trash2, TriangleAlert, X } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
   import { openPalette, registerActions, shortcutHint } from './actions.svelte'
@@ -48,6 +48,13 @@
     load()
     if (!library.loaded) refreshLibrary() // for tag suggestions
   })
+
+  /** Hide the notice of a newer reading of the video (the tab stays as it is). */
+  async function dismissReading() {
+    if (!song) return
+    song.newer_reading = null
+    await api.dismissReading(id).catch(() => {})
+  }
 
   async function saveLibrary(lib: { favorite: boolean; tags: string[] }) {
     if (!song) return
@@ -224,6 +231,14 @@
       </div>
     </section>
 
+    {#if song.newer_reading}
+      <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-accent/25 bg-accent/8 p-3 text-sm text-fg">
+        <RefreshCw size={16} class="shrink-0 text-accent" />
+        <span class="min-w-0 flex-1">A newer reading of the video is available. Your edited tab stays current; compare them in the history.</span>
+        <button class="btn-ghost h-8 px-3 text-xs" onclick={() => go(`#/song/${id}/history`)}><HistoryIcon size={14} class="text-fg-2" /> Compare</button>
+        <button class="grid size-8 place-items-center rounded-lg text-fg-3 transition-colors duration-150 ease-out hover:bg-raised hover:text-fg" title="Dismiss" aria-label="Dismiss" onclick={dismissReading}><X size={16} /></button>
+      </div>
+    {/if}
     {#each song.warnings ?? [] as w}
       <div class="mt-4 flex items-start gap-2 rounded-xl border border-accent/25 bg-accent/8 p-3 text-sm text-fg"><TriangleAlert size={16} class="mt-0.5 shrink-0 text-accent" />{w}</div>
     {/each}

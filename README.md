@@ -66,6 +66,10 @@ libtesseract-dev tesseract-ocr pkg-config`):
 you what's missing.
 
 `serve` options: `-o <work dir>` (default `work`), `--host`, `--port`, `--no-browser`.
+When the processing code changes (a hash of it, recorded in each song's `meta.json`),
+`serve` processes library songs again, one at a time after your own jobs, reusing their
+video; a tab you edited stays current and the new reading goes into its history. Turn
+this off in the queue, or for good with `VTT_AUTO_UPDATE=0`.
 To keep an instance running that follows `master` (Docker Swarm, blue/green updates),
 see [`deploy/local`](deploy/local/README.md).
 

@@ -66,6 +66,17 @@ pub struct SongMeta {
     /// Library: user tags (e.g. "learning", "mastered").
     #[serde(default)]
     pub tags: Vec<String>,
+    /// The [`crate::PIPELINE_VERSION`] that made the song's outputs (empty: older than
+    /// when it was recorded).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pipeline: String,
+    /// A pipeline version whose automatic update of the song failed (not retried).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub update_failed: String,
+    /// A reading of the video (a `history/` version id) newer than the tab, which was
+    /// edited by hand and so stayed current, until the user looks at it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer_reading: Option<String>,
 }
 
 /// What happened, besides progress.
