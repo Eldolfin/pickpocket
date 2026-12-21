@@ -1,4 +1,4 @@
-// Parse `tab.txt` (see crates/vtt-core/src/typst.rs for the format) into bars of note
+// Parse `tab.txt` (see crates/vtt-typst/src/lib.rs for the format) into bars of note
 // slots, plus the playing order with repeats expanded. Lenient like the Rust side:
 // tokens it doesn't know are ignored.
 
