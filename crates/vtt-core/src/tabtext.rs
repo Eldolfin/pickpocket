@@ -14,14 +14,17 @@
 //! before the event where a chord name starts. A bar starting a repeat begins with
 //! `|:`, one ending it ends with `:|xN`. A note can end with a technique linking it to
 //! the next note on its string, as in fretwork: `1/3s 4/3` (slide), `1/3S 4/3` (shift
-//! slide), `1/3h 4/3` (hammer-on), `4/3p 1/3` (pull-off).
+//! slide), `1/3h 4/3` (hammer-on), `4/3p 1/3` (pull-off). A dead (muted) note is
+//! written `x/5`, as in fretwork.
 
 use crate::model::{Tab, TabBar, TabBlock, TabEvent, TabNote, Technique};
 use std::fmt;
 
 impl fmt::Display for TabNote {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.tied {
+        if self.dead {
+            write!(f, "x/{}", self.string)?;
+        } else if self.tied {
             write!(f, "({})/{}", self.fret, self.string)?;
         } else {
             write!(f, "{}/{}", self.fret, self.string)?;
@@ -204,10 +207,22 @@ fn parse_note(s: &str) -> Result<TabNote, String> {
             format!("unknown technique {s:?} (s: slide, S: shift slide, h: hammer-on, p: pull-off)")
         })?),
     };
+    let dead = fret == "x";
+    if dead && tied {
+        return Err(format!("a dead note can't be tied: {s:?}"));
+    }
+    if dead && technique.is_some() {
+        return Err(format!("a dead note can't slide, hammer or pull: {s:?}"));
+    }
     Ok(TabNote {
-        fret: fret.parse().map_err(|_| bad())?,
+        fret: if dead {
+            0
+        } else {
+            fret.parse().map_err(|_| bad())?
+        },
         string: string.parse().map_err(|_| bad())?,
         tied,
+        dead,
         technique,
     })
 }
@@ -294,6 +309,26 @@ mod tests {
         assert!(parse_bar("1/3x").is_err());
         assert!(parse_bar("1/3hh").is_err());
         assert!(parse_bar("1/s").is_err());
+    }
+
+    #[test]
+    fn dead_notes() {
+        let text = "bar   1: (0/5 x/4 x/3) x/6 (x)/2 0/5\n";
+        assert!(parse(text).is_err()); // can't be tied
+        let text = "bar   1: (0/5 x/4 x/3) x/6 1/3h 3/3 0/5\n";
+        let tab = parse(text).unwrap();
+        let ev = &tab.blocks[0].bars[0].events;
+        assert!(!ev[0].notes[0].dead);
+        assert!(ev[0].notes[1].dead && ev[0].notes[2].dead);
+        assert_eq!((ev[0].notes[1].fret, ev[0].notes[1].string), (0, 4));
+        assert!(ev[1].notes[0].dead);
+        assert_eq!(ev[1].notes[0].string, 6);
+        assert!(!ev[2].notes[0].dead);
+        assert_eq!(tab.to_string(), text);
+        assert!(parse_bar("x/3h 4/3").is_err());
+        assert!(parse_bar("X/3").is_err());
+        assert!(parse_bar("x/").is_err());
+        assert!(parse_bar("xx/3").is_err());
     }
 
     #[test]

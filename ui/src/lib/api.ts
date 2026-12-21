@@ -50,6 +50,7 @@ export type NoteConfidence = {
   note: number
   fret: number
   string: number
+  dead?: boolean // a dead note (`x`, fret 0)
   confidence: number
   page?: number
   bbox?: [number, number, number, number]
@@ -176,7 +177,7 @@ export const api = {
     put(`/api/songs/${id}/meta`, meta).then(json<{ error: string | null }>),
   /** Mark a note of confidence.json as checked (review mode). */
   checkNote: (id: string, n: NoteConfidence, checked = true) =>
-    put(`/api/songs/${id}/checked`, { bar: n.bar, event: n.event, note: n.note, fret: n.fret, string: n.string, checked }).then(
+    put(`/api/songs/${id}/checked`, { bar: n.bar, event: n.event, note: n.note, fret: n.fret, string: n.string, dead: n.dead, checked }).then(
       json<{ checked: boolean }>,
     ),
   jobs: () => fetch('/api/jobs').then(json<QueuedJob[]>),

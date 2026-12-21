@@ -12,14 +12,16 @@ const TICK = 25 // ms between scheduler runs
 
 const buffers = new Map<number, AudioBuffer>()
 
-/** Karplus-Strong pluck of a MIDI note, rendered once and cached. */
-function pluck(ctx: AudioContext, midi: number): AudioBuffer {
-  const cached = buffers.get(midi)
+/** Karplus-Strong pluck of a MIDI note, rendered once and cached. `muted`: a dead note,
+ * the string damped by the fretting hand: a short dull click. */
+function pluck(ctx: AudioContext, midi: number, muted = false): AudioBuffer {
+  const key = muted ? -midi : midi
+  const cached = buffers.get(key)
   if (cached) return cached
   const sr = ctx.sampleRate
   const freq = 440 * 2 ** ((midi - 69) / 12)
-  const t60 = Math.min(5, 3.2 * (110 / freq) ** 0.5) // low strings ring longer
-  const dur = Math.min(4, t60)
+  const t60 = muted ? 0.05 : Math.min(5, 3.2 * (110 / freq) ** 0.5) // low strings ring longer
+  const dur = muted ? 0.08 : Math.min(4, t60)
   const len = Math.floor(sr * dur)
   const out = new Float32Array(len)
   const period = sr / freq
@@ -30,7 +32,7 @@ function pluck(ctx: AudioContext, midi: number): AudioBuffer {
   let lp = 0
   let mean = 0
   for (let i = 0; i < init; i++) {
-    lp += 0.5 * (Math.random() * 2 - 1 - lp)
+    lp += (muted ? 0.2 : 0.5) * (Math.random() * 2 - 1 - lp)
     out[i] = lp
     mean += lp / init
   }
@@ -43,11 +45,11 @@ function pluck(ctx: AudioContext, midi: number): AudioBuffer {
     const b = out[i0 - 1] * (1 - f) + out[i0] * f
     out[n] = decay * 0.5 * (a + b)
   }
-  const fade = Math.min(len, Math.floor(sr * 0.05))
+  const fade = Math.min(len, Math.floor(sr * (muted ? 0.03 : 0.05)))
   for (let i = 0; i < fade; i++) out[len - 1 - i] *= i / fade
   const buf = ctx.createBuffer(1, len, sr)
   buf.copyToChannel(out, 0)
-  buffers.set(midi, buf)
+  buffers.set(key, buf)
   return buf
 }
 
@@ -203,6 +205,17 @@ class Player {
       for (const n of slot.notes) {
         if (n.tied) continue // still ringing from before
         const s = n.string - 1
+        if (n.dead) {
+          // a muted click, and the string stops ringing
+          this.damp(s, this.nextTime)
+          const src = ctx.createBufferSource()
+          src.buffer = pluck(ctx, TUNING[s], true)
+          const g = ctx.createGain()
+          g.gain.value = 0.4
+          src.connect(g).connect(this.out)
+          src.start(this.nextTime)
+          continue
+        }
         if (n.into && this.ringing[s] && this.link(s, n.into, TUNING[s] + n.fret, step)) continue
         this.damp(s, this.nextTime)
         const src = ctx.createBufferSource()

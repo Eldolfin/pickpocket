@@ -15,7 +15,7 @@ can be reused if the implementation changes (e.g. a rewrite in another language)
 `tab.txt` format: `== Section` headings, then one line per bar `bar N: <events>`, a
 blank line between video pages (each becomes one tab line). An event is `fret/string`
 (string 1 = high e), `(f/s f/s ...)` for notes played together, `(f)/s` for a tied
-note, `@Chord ` before the event where a chord name starts. A bar starting a repeat
+note, `x/s` for a dead (muted) note, `@Chord ` before the event where a chord name starts. A bar starting a repeat
 begins with `|:`, one ending it ends with `:|xN`. Each bar appears once even if the
 video shows it again for a repeat.
 
@@ -47,8 +47,8 @@ changes the bars of `tab.txt`, renumber this file too.
 | `8kkMcTtLUyM` Zombie | hammer-ons (`H`), `sl.` slides | snapshot, `techniques.json` |
 | `UVSQrHJj06Q` Still Loving You | `H`, `P`, `sl.` slides, repeated pages | snapshot, `techniques.json` |
 | `AA1j5TaqRYs` The Unforgiven | `H` and `sl.` on most bars, strum arrows | snapshot (arrows / `H` read as 4), `techniques.json` |
-| `2SnwOmYZ84E` Just The Two Of Us (Kenneth Acoustic) | scrolling tab, grace-note slides, unlabelled arcs | snapshot (bars of repeated windows merged), `techniques.json` |
-| `z6hea9QIsI4` Flower In A Hurricane (Kenneth Acoustic) | chord diagram box beside the staff, pages starting mid-system (no clef), big digits touching across strings, dead notes (`x`) | snapshot, spot-checked against the strips; known wrong: dead notes missing, the tied last notes (`(2/3 11/2)`); `techniques.json` |
+| `2SnwOmYZ84E` Just The Two Of Us (Kenneth Acoustic) | scrolling tab, grace-note slides, unlabelled arcs, dead notes (`x`) | snapshot (bars of repeated windows merged), `techniques.json` |
+| `z6hea9QIsI4` Flower In A Hurricane (Kenneth Acoustic) | chord diagram box beside the staff, pages starting mid-system (no clef), big digits touching across strings, dead notes (`x`) | snapshot, spot-checked against the strips; known wrong: the tied last notes (`(2/3 11/2)`); `techniques.json` |
 
 No Easy FingerStyle (ChaNyle) case with techniques yet: its videos that use them
 (Canon in D, My Heart Will Go On, Desperado...) use the compact cream layout (two

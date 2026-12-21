@@ -77,6 +77,8 @@ pub struct Note {
     pub x: f64,
     /// Written "(7)": continuation of a previous note.
     pub tied: bool,
+    /// Written "x": a dead (muted) string, `fret` is 0.
+    pub dead: bool,
     pub bbox: Rect,
     /// How sure the digit classification is, 0..=1 (lowest of its digits).
     pub confidence: f32,
@@ -164,6 +166,7 @@ impl Bar {
                             fret: n.fret,
                             string: n.string,
                             tied: n.tied,
+                            dead: n.dead,
                             technique: None,
                         })
                         .collect(),
@@ -215,6 +218,9 @@ pub struct TabNote {
     pub fret: u32,
     pub string: u8,
     pub tied: bool,
+    /// Written `x/5`: a dead (muted) string, a percussive click; `fret` is 0.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dead: bool,
     /// Written `5/3h`: a link to the next note played on that string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub technique: Option<Technique>,
@@ -268,6 +274,9 @@ pub struct NoteConfidence {
     pub note: usize,
     pub fret: u32,
     pub string: u8,
+    /// A dead note (`x`, `fret` 0).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dead: bool,
     pub confidence: f32,
     /// Index of the page the note was read on (see [`crate::bars::locate_notes`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]

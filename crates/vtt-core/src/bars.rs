@@ -47,18 +47,21 @@ pub fn build_bars(tab: &mut StripTab) {
         .filter_map(|tok| {
             let text: String = tok.iter().map(|g| g.label.as_str()).collect();
             let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-            let fret = digits.parse().ok()?;
+            // a lone `x`: dead note (an x glued to digits is junk: keep the digits)
+            let dead = text == "x";
+            let fret = if dead { 0 } else { digits.parse().ok()? };
             let bbox = Rect::union(tok.iter().map(|g| g.bbox));
             Some(Note {
                 fret,
                 string: tok[0].string,
                 x: bbox.x as f64 + bbox.w as f64 / 2.0,
-                tied: text.contains('(') || text.contains(')'),
+                tied: !dead && (text.contains('(') || text.contains(')')),
+                dead,
                 bbox,
                 confidence: tok.iter().map(|g| g.confidence).fold(1.0, f32::min),
                 digits: tok
                     .iter()
-                    .filter(|g| g.kind == GlyphKind::Digit)
+                    .filter(|g| g.kind == GlyphKind::Digit && g.label != "x")
                     .map(|g| Digit {
                         label: g.label.clone(),
                         feat: g.feat.clone(),
@@ -305,6 +308,7 @@ pub fn note_confidences(bars: &Merged, tab: &Tab) -> Confidence {
                     note: k,
                     fret: nt.fret,
                     string: nt.string,
+                    dead: nt.dead,
                     // two decimals are plenty
                     confidence: (nt.confidence * 100.0).round() / 100.0,
                     page: None,
@@ -343,7 +347,7 @@ pub fn locate_notes(conf: &mut Confidence, tabs: &[StripTab], pages: &[usize]) {
         let (Some(note), Some(&page)) = (note, pages.get(i)) else {
             continue;
         };
-        if (note.fret, note.string) != (nc.fret, nc.string) {
+        if (note.fret, note.string, note.dead) != (nc.fret, nc.string, nc.dead) {
             continue;
         }
         let (w, h) = (tabs[i].image.w as f32, tabs[i].image.h as f32);

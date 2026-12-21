@@ -11,7 +11,7 @@
 //!   `PUT /api/songs/{id}/meta`
 //!   (`{title, music, arranged, tempo, time, tuning, capo}`), `GET /api/songs/{id}/download`,
 //!   `PUT /api/songs/{id}/library` (`{favorite, tags}`, no rebuild),
-//!   `PUT /api/songs/{id}/checked` (`{bar, event, note, fret, string, checked}`: a note
+//!   `PUT /api/songs/{id}/checked` (`{bar, event, note, fret, string, dead?, checked}`: a note
 //!   of `confidence.json` checked in the review mode, no rebuild)
 //! - backup (zip of `<id>/...` song folders, without the video): `GET /api/songs/{id}/export`,
 //!   `GET /api/export` (whole library), `POST /api/import?replace=<bool>` (the zip as the
@@ -696,6 +696,8 @@ struct CheckedIn {
     note: usize,
     fret: u32,
     string: u8,
+    #[serde(default)]
+    dead: bool,
     #[serde(default = "yes")]
     checked: bool,
 }
@@ -720,8 +722,15 @@ async fn save_checked(
         .notes
         .iter_mut()
         .find(|n| {
-            (n.bar, n.event, n.note, n.fret, n.string)
-                == (body.bar, body.event, body.note, body.fret, body.string)
+            (n.bar, n.event, n.note, n.fret, n.string, n.dead)
+                == (
+                    body.bar,
+                    body.event,
+                    body.note,
+                    body.fret,
+                    body.string,
+                    body.dead,
+                )
         })
         .ok_or_else(|| ApiError::not_found("no such note"))?;
     note.checked = body.checked;
