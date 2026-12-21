@@ -34,8 +34,8 @@ and gives you a web UI to fix it and practise with it. Runs locally.
   included).
 - **Teleprompter** (<kbd>T</kbd>). The tab fullscreen in large type for a music stand,
   following the video or the synth note by note.
-- **Slides, hammer-ons and pull-offs** in the tab text, the sheet, the synth and the
-  fretboard (typed by hand for now, the OCR doesn't read them).
+- **Slides, hammer-ons and pull-offs**, read from the slashes and arcs of the video
+  (`sl.` labels help), in the tab text, the sheet, the synth and the fretboard.
 - **Library.** Search, sort, favorites and tags; export/import songs as a zip.
 - Keyboard shortcuts everywhere (<kbd>?</kbd> lists them), a command palette
   (<kbd>⌘K</kbd>), light and dark themes, a System page that checks dependencies.
@@ -103,8 +103,9 @@ shift slide), hammer-on (`h`) or pull-off (`p`) to the next note on that string.
 
 - Rhythm is not read: every note is an eighth note.
 - Tab that scrolls continuously (e.g. Kenneth Acoustic) is not supported.
-- A few notes right after slide marks can be missed or misread; chord names are
-  sometimes misread (`Em` → `E`).
+- A few notes touching slide or arc marks can be missed or misread; chord names are
+  sometimes misread (`Em` → `E`). A slide whose slash isn't found reads as a
+  hammer-on or pull-off when an arc joins the notes, or not at all.
 - OCR results depend slightly on the tesseract version (expected outputs were checked
   with 5.5.4 and 5.5.5; see `known_difference` in `crates/vtt-core/tests/cases.rs`).
 

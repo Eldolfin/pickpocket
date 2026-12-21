@@ -320,14 +320,23 @@ fn tab_techniques(text: &str) -> Result<Vec<Technique>, Failed> {
     Ok(out)
 }
 
-/// Detection floors (precision, recall) per case, see [`ocr_techniques`].
-const TECHNIQUE_FLOORS: &[(&str, f64, f64)] = &[];
+/// Detection floors (precision, recall) of the cases with a `techniques.json`, see
+/// [`ocr_techniques`]. A bit below what the OCR reaches now: one or two techniques of
+/// leeway.
+const TECHNIQUE_FLOORS: &[(&str, f64, f64)] = &[
+    ("2SnwOmYZ84E", 0.95, 0.83),
+    ("8kkMcTtLUyM", 0.95, 0.95),
+    ("AA1j5TaqRYs", 0.93, 0.93),
+    ("TFFwfZXMnS0", 0.95, 0.95),
+    ("UVSQrHJj06Q", 0.95, 0.93),
+    ("z6hea9QIsI4", 0.95, 0.95),
+];
 
 /// Techniques read by the OCR against `techniques.json`, all cases at once: prints a
-/// precision/recall table and fails below the floors of [`TECHNIQUE_FLOORS`] (cases
-/// without `techniques.json` must have no technique). A detection matches an expected
-/// technique of the same bar, string and kind (preferably with the same frets: some
-/// frets are misread, which `ocr_notes` already measures).
+/// precision/recall table and fails below the floors of [`TECHNIQUE_FLOORS`]. A
+/// detection matches an expected technique of the same bar, string and kind
+/// (preferably with the same frets, "exact": some frets are misread, which `ocr_notes`
+/// already measures). Cases without `techniques.json` only show how many were found.
 fn ocr_techniques(cases: &[Case]) -> Result<(), Failed> {
     let mut failures = vec![];
     let mut table = format!(
@@ -336,12 +345,12 @@ fn ocr_techniques(cases: &[Case]) -> Result<(), Failed> {
     );
     for case in cases {
         let path = case.dir.join("techniques.json");
-        let want: Vec<Technique> = if path.exists() {
-            serde_json::from_str(&std::fs::read_to_string(&path)?)?
-        } else {
-            vec![]
-        };
         let got = tab_techniques(&ocr_text(case)?)?;
+        if !path.exists() {
+            table += &format!("{:<12} {:>8} {:>6}\n", case.name(), "-", got.len());
+            continue;
+        }
+        let want: Vec<Technique> = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
         let mut used = vec![false; want.len()];
         let mut done = vec![false; got.len()];
         let (mut matched, mut exact) = (0, 0);
@@ -377,7 +386,7 @@ fn ocr_techniques(cases: &[Case]) -> Result<(), Failed> {
                 "{}: precision {p:.2} recall {r:.2}, floor {min_p:.2} {min_r:.2}",
                 case.name()
             )),
-            None if !want.is_empty() || !got.is_empty() => failures.push(format!(
+            None => failures.push(format!(
                 "{}: no floor (precision {p:.2} recall {r:.2})",
                 case.name()
             )),

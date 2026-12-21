@@ -13,8 +13,11 @@ Cargo workspace: `crates/vtt-core` (the pipeline as a library), `crates/vtt-serv
    frames, ignoring the moving playhead and highlight), one median strip image per
    page, OCR of the section label.
 3. `strip.rs`, `geometry.rs`, `glyphs.rs`, `bars.rs`: per strip: staff lines,
-   barlines, repeat signs, glyph candidates, bar numbers, chord names; digits of the
-   whole video classified together (tesseract seeds + nearest-neighbour vote); bars
+   barlines, repeat signs, glyph candidates (slide slashes, arc ends and strum arrows
+   glued to digits are cut off), bar numbers, chord names; digits of the whole video
+   classified together (tesseract seeds + nearest-neighbour vote); `techniques.rs`:
+   slides (a slash between two notes of a string), hammer-ons and pull-offs (an arc
+   over them, an `sl.` label above it makes it a slide); bars
    merged across pages by number, with playing-order checks. Writes `tab.txt`, and
    `confidence.json`: each note's confidence (share of the kNN vote, lowered when
    tesseract's own reads disagree), the page it was read on and its box on the strip;

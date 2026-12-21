@@ -190,12 +190,12 @@ pub fn merge_bars(tabs: &mut [StripTab]) -> (Merged, Vec<(i64, usize)>) {
         for bar in &tab.bars {
             let Some(n) = bar.number else { continue };
             *shown.entry(n).or_default() += 1;
-            match merged.get(&n) {
+            match merged.get_mut(&n) {
                 None => {
                     merged.insert(n, bar.clone());
                 }
                 Some(m) if bar_text(m) != bar_text(bar) => conflicts.push((n, i)),
-                Some(_) => {}
+                Some(m) => add_techniques(m, bar),
             }
         }
     }
@@ -209,6 +209,22 @@ pub fn merge_bars(tabs: &mut [StripTab]) -> (Merged, Vec<(i64, usize)>) {
         }
     }
     (merged, conflicts)
+}
+
+/// Techniques seen on another reading of the same bar (same notes), where the first
+/// reading has none: a slash or arc can be clearer on one page than on another.
+fn add_techniques(first: &mut Bar, other: &Bar) {
+    for (ev, oev) in first.events.iter_mut().zip(&other.events) {
+        for nt in &mut ev.notes {
+            if nt.technique.is_none() {
+                nt.technique = oev
+                    .notes
+                    .iter()
+                    .find(|o| (o.string, o.fret) == (nt.string, nt.fret))
+                    .and_then(|o| o.technique);
+            }
+        }
+    }
 }
 
 /// Fix bar numbers, which are tiny and often misread (57 -> 37, 18 -> 0) or missing.
