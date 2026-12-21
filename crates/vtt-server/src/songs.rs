@@ -460,6 +460,8 @@ pub(crate) async fn download_pdf(
 pub(crate) async fn files(
     State(s): State<Shared>,
     UrlPath((id, path)): UrlPath<(String, String)>,
+    uri: Uri,
+    req: axum::http::HeaderMap,
 ) -> ApiResult<Response> {
     let d = s.song_dir(&id)?;
     let f = d
@@ -469,5 +471,38 @@ pub(crate) async fn files(
     if !f.starts_with(&d) || f == d || !f.is_file() {
         return Err(ApiError::not_found("Not Found"));
     }
-    file_response(&f, &[(header::CACHE_CONTROL, "no-cache".into())])
+    // `?v=<key>` names one version of the file (the UI changes the key when the file
+    // changes, e.g. sheet pages after a rebuild): the browser can keep it for good, so
+    // prefetched pages are reused. Without a key, revalidate.
+    let versioned = uri
+        .query()
+        .is_some_and(|q| q.split('&').any(|kv| kv.starts_with("v=")));
+    let cache = if versioned { IMMUTABLE } else { "no-cache" };
+    // revalidation is a 304 when the file didn't change (size + modification time)
+    let etag = std::fs::metadata(&f).ok().map(|m| {
+        let t = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos());
+        format!("\"{:x}-{t:x}\"", m.len())
+    });
+    if let Some(e) = &etag
+        && req
+            .get(header::IF_NONE_MATCH)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.split(',').any(|t| t.trim() == e))
+    {
+        return Ok((
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, e.clone()),
+                (header::CACHE_CONTROL, cache.into()),
+            ],
+        )
+            .into_response());
+    }
+    let mut headers = vec![(header::CACHE_CONTROL, cache.into())];
+    headers.extend(etag.map(|e| (header::ETAG, e)));
+    file_response(&f, &headers)
 }

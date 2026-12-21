@@ -243,13 +243,30 @@ fn open_url(url: &str) {
 
 // ---------------------------------------------------------------- front-end
 
+/// `Cache-Control` of files whose URL changes whenever their content does.
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+
 async fn static_file(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
     match WEB.get_file(path) {
         Some(f) => {
             let mime = mime_guess::from_path(path).first_or_octet_stream();
-            ([(header::CONTENT_TYPE, mime.to_string())], f.contents()).into_response()
+            // Vite's hashed bundles never change under a name; the rest (index.html,
+            // icons, manifest) must be revalidated so a deploy shows up at once
+            let cache = if path.starts_with("assets/") {
+                IMMUTABLE
+            } else {
+                "no-cache"
+            };
+            (
+                [
+                    (header::CONTENT_TYPE, mime.to_string()),
+                    (header::CACHE_CONTROL, cache.to_string()),
+                ],
+                f.contents(),
+            )
+                .into_response()
         }
         None => ApiError::not_found("Not Found").into_response(),
     }
