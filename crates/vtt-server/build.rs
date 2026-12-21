@@ -22,11 +22,7 @@ fn main() {
     }
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let (sha, subject, date) = match env("VTT_COMMIT") {
-        Some(sha) => (
-            Some(sha),
-            env("VTT_COMMIT_SUBJECT"),
-            env("VTT_COMMIT_DATE"),
-        ),
+        Some(sha) => (Some(sha), env("VTT_COMMIT_SUBJECT"), env("VTT_COMMIT_DATE")),
         None => (
             git(&["rev-parse", "HEAD"]),
             git(&["log", "-1", "--format=%s"]),
@@ -35,8 +31,17 @@ fn main() {
     };
     let dirty = env("VTT_COMMIT").is_none()
         && git(&["status", "--porcelain", "--untracked-files=no"]).is_some();
-    println!("cargo:rustc-env=VTT_BUILD_COMMIT={}", sha.unwrap_or_default());
-    println!("cargo:rustc-env=VTT_BUILD_SUBJECT={}", subject.unwrap_or_default());
-    println!("cargo:rustc-env=VTT_BUILD_DATE={}", date.unwrap_or_default());
+    println!(
+        "cargo:rustc-env=VTT_BUILD_COMMIT={}",
+        sha.unwrap_or_default()
+    );
+    println!(
+        "cargo:rustc-env=VTT_BUILD_SUBJECT={}",
+        subject.unwrap_or_default()
+    );
+    println!(
+        "cargo:rustc-env=VTT_BUILD_DATE={}",
+        date.unwrap_or_default()
+    );
     println!("cargo:rustc-env=VTT_BUILD_DIRTY={dirty}");
 }
