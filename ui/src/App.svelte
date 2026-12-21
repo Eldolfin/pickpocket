@@ -105,7 +105,7 @@
 <div class="mx-auto flex min-h-screen max-w-7xl flex-col px-4 pb-16 sm:px-6">
   <header class="flex h-16 items-center justify-between gap-2">
     <button class="flex items-center gap-2.5 rounded-lg" onclick={() => go('#/')}>
-      <Logo class="h-5 w-auto" reading={!!job.stage && job.stage !== 'done' && job.stage !== 'error'} />
+      <Logo class="h-7 w-auto" reading={!!job.stage && job.stage !== 'done' && job.stage !== 'error'} />
       <span class="font-mono text-[15px] font-semibold tracking-tight whitespace-nowrap lowercase">{APP_NAME}</span>
     </button>
     <nav class="flex items-center gap-2">
