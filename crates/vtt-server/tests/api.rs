@@ -327,6 +327,7 @@ async fn bar_timings() {
             page: 0,
             notes: vec![0.6, 1.4],
         }],
+        ..Default::default()
     };
     let song = std::env::temp_dir()
         .join(format!("vtt-server-timings-{}", std::process::id()))

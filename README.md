@@ -85,10 +85,15 @@ Output in `work/<video id>/`:
 | `tab.txt` | the tab as text (format below) |
 | `meta.json` | title, artist, tempo, time signature, tuning, capo, tags |
 | `confidence.json` | OCR confidence of each note, where it was read, which were checked |
-| `timings.json` | when each bar and note is played in the video |
-| `onsets.json` | note attacks heard in the audio (used to refine the timings) |
+| `timings.json` | when each bar and note is played in the video, timed on the audio |
+| `onsets.json` | note attacks heard in the audio (the rhythm the timings follow) |
+| `video_timings.json` | when the video's image shows each bar (coarse anchors, the fallback without audio) |
 | `contact_sheet.jpg`, `ocr_sheet.jpg` | detected pages, and what was read under each strip |
 | `history/` | every version of `tab.txt` |
+
+`video-to-tab retime work/<video id>...` times the bars of existing songs again
+(after a timing improvement or a `tab.txt` edit) from their files: no download, no
+OCR. The web UI does it by itself when a song's timings are from an older version.
 
 Options: `RUST_LOG=info` for stage timings, `--log-format json` (or
 `VTT_LOG_FORMAT=json`, also for `serve`) for JSON logs, `--ocr ocrs` for a pure-Rust

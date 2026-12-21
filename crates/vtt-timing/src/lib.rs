@@ -1,25 +1,40 @@
 //! When each bar is played in the video (`timings.json`), so the UI can seek the video to
 //! a bar and highlight the bar being played.
 //!
-//! Per page, the playhead track recorded during page detection ([`Page::playhead`]: time,
-//! x) is turned into a piecewise-linear map from strip x to time, anchored at the page's
-//! start (staff start) and end (staff end); without a usable track the page time is
-//! spread linearly over the staff. A page played more than once in a row (a repeat
-//! without a page flip) shows as several passes of the playhead, each giving the bars it
-//! covers one occurrence.
+//! Two sources: the video's image and its audio. The audio leads; the image gives the
+//! order of the bars, where the notes sit in each bar, and coarse times.
 //!
-//! Each note (event) of a bar gets a time the same way, from its x on the strip: tabs
-//! space notes roughly by duration, and the playhead crosses each note when it's
-//! played. With the audio's onsets ([`crate::onsets`]) the times are then snapped to the
-//! attacks heard ([`refine`]); bars whose notes don't match the audio keep them.
+//! From the image ([`video_timings`], kept in `video_timings.json`): per page, the
+//! playhead track recorded during page detection ([`Page::playhead`]: time, x) is turned
+//! into a piecewise-linear map from strip x to time, anchored at the page's start (staff
+//! start) and end (staff end); without a usable track the page time is spread linearly
+//! over the staff (rough: tabs that scroll or slide between pages are shown longer or
+//! shorter than they're played). A page played more than once in a row (a repeat
+//! without a page flip) shows as several passes of the playhead, each giving the bars it
+//! covers one occurrence. Each note (event) of a bar gets a time the same way, from its
+//! x on the strip.
+//!
+//! With the audio's onsets ([`crate::onsets`]), [`refine`] then times the bars on the
+//! music: bars last about the same time (tempo continuity), notes sit in their bar as on
+//! the strip, and each plucked note should fall on an onset heard. A dynamic programming
+//! search over every bar's start and duration finds the timing that best explains the
+//! onsets, staying near the image's times (loosely when they come without a playhead);
+//! then each note is snapped to its onset. Without usable audio (none, talking, a
+//! backing track that doesn't follow the tab), the image's times are kept, only
+//! smoothed to a steady tempo.
 
 pub mod onsets;
 
 use crate::onsets::Onsets;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use vtt_bars::Merged;
-use vtt_model::Page;
+use vtt_model::{Confidence, Page, Tab};
 use vtt_strip::StripTab;
+
+/// Version of the timing written in `timings.json`: songs timed by an older one are
+/// re-timed from their files (see `vtt_pipeline::retime`).
+pub const VERSION: u32 = 2;
 
 /// One playing of a bar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,7 +56,177 @@ pub struct BarTiming {
 /// All bar playings of a song, in playing order (`timings.json`).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Timings {
+    /// [`VERSION`] of the timing that wrote it (0: older).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub version: u32,
     pub bars: Vec<BarTiming>,
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+/// A bar playing as the video's image shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VideoBar {
+    #[serde(flatten)]
+    pub timing: BarTiming,
+    /// Where each event sits in the bar, as a fraction of the bar's width (barline to
+    /// barline).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub x: Vec<f64>,
+    /// The times follow a playhead seen in the video (else they are only the page's
+    /// time spread over the staff).
+    #[serde(default)]
+    pub playhead: bool,
+}
+
+/// The bar playings of a song as the video's image shows them, in playing order
+/// (`video_timings.json`): what [`refine`] starts from.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct VideoTimings {
+    pub bars: Vec<VideoBar>,
+}
+
+impl VideoTimings {
+    /// Rebuilt from a `timings.json` written before `video_timings.json` existed.
+    /// `positions` ([`strip_positions`]) gives where the notes sit on the strips; for
+    /// bars without them, they are read back from the note times. `pages` tells which
+    /// pages had a playhead.
+    pub fn from_timings(timings: &Timings, pages: &[Page], positions: &Positions) -> Self {
+        let bars = timings
+            .bars
+            .iter()
+            .map(|b| {
+                let n = b.notes.len();
+                let x = match positions.get(&b.bar) {
+                    Some((page, xs)) if xs.len() == n && n > 0 => {
+                        // up to the next bar's first note, if on the same strip
+                        let next = positions
+                            .get(&(b.bar + 1))
+                            .filter(|(p, next)| p == page && !next.is_empty())
+                            .map(|(_, next)| next[0] - xs[0]);
+                        let mut gaps: Vec<f64> = xs.windows(2).map(|w| w[1] - w[0]).collect();
+                        let span = xs[n - 1] - xs[0] + median(&mut gaps).unwrap_or(0.0);
+                        let width = next.filter(|w| *w > 0.0).unwrap_or(span);
+                        if width > 0.0 {
+                            xs.iter().map(|x| ((x - xs[0]) / width).max(0.0)).collect()
+                        } else {
+                            vec![]
+                        }
+                    }
+                    // from the times, the first note on the downbeat (the bar's start
+                    // can be the page's, long before)
+                    _ => match b.notes.first() {
+                        Some(&first) if b.end > first => b
+                            .notes
+                            .iter()
+                            .map(|t| ((t - first) / (b.end - first)).clamp(0.0, 1.0))
+                            .collect(),
+                        _ => vec![],
+                    },
+                };
+                let playhead = pages
+                    .iter()
+                    .find(|p| p.index == b.page)
+                    .is_some_and(|p| !passes(&p.playhead).is_empty());
+                VideoBar {
+                    timing: b.clone(),
+                    x,
+                    playhead,
+                }
+            })
+            .collect();
+        Self { bars }
+    }
+
+    /// The image's times as they are.
+    pub fn to_timings(&self) -> Timings {
+        Timings {
+            version: 0,
+            bars: self.bars.iter().map(|b| b.timing.clone()).collect(),
+        }
+    }
+}
+
+/// Where the events of each bar sit on a strip: bar number -> (page index, x of each
+/// event as a fraction of the strip's width).
+pub type Positions = BTreeMap<i64, (usize, Vec<f64>)>;
+
+/// The [`Positions`] of the notes read (`confidence.json`: their boxes on the strip
+/// they were read on). Bars with an event without a box are left out.
+pub fn strip_positions(confidence: &Confidence) -> Positions {
+    // bar -> page, per event (sum of x, count)
+    let mut acc: BTreeMap<i64, (usize, Vec<(f64, usize)>)> = BTreeMap::new();
+    let mut incomplete = vec![];
+    for n in &confidence.notes {
+        let (Some(page), Some(b)) = (n.page, n.bbox) else {
+            incomplete.push(n.bar);
+            continue;
+        };
+        let (_, events) = acc.entry(n.bar).or_insert((page, vec![]));
+        if events.len() <= n.event {
+            events.resize(n.event + 1, (0.0, 0));
+        }
+        events[n.event].0 += (b[0] + b[2] / 2.0) as f64;
+        events[n.event].1 += 1;
+    }
+    acc.into_iter()
+        .filter(|(bar, (_, events))| !incomplete.contains(bar) && events.iter().all(|e| e.1 > 0))
+        .map(|(bar, (page, events))| {
+            let xs = events.iter().map(|e| e.0 / e.1 as f64).collect();
+            (bar, (page, xs))
+        })
+        .collect()
+}
+
+/// What [`refine`] needs to know of a bar of the tab.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BarInfo {
+    /// Per event: whether a note is plucked (not only tied ones), so heard.
+    pub plucked: Vec<bool>,
+    /// Starts or ends a repeat.
+    pub repeat: bool,
+}
+
+/// [`BarInfo`] by bar number.
+pub type BarInfos = BTreeMap<i64, BarInfo>;
+
+/// The [`BarInfo`]s of bars read from the strips.
+pub fn infos_from_merged(merged: &Merged) -> BarInfos {
+    merged
+        .iter()
+        .map(|(&n, b)| {
+            let info = BarInfo {
+                plucked: b
+                    .events
+                    .iter()
+                    .map(|e| e.notes.iter().any(|n| !n.tied))
+                    .collect(),
+                repeat: b.repeat_start || b.repeat_end,
+            };
+            (n, info)
+        })
+        .collect()
+}
+
+/// The [`BarInfo`]s of a tab (`tab.txt`, maybe edited).
+pub fn infos_from_tab(tab: &Tab) -> BarInfos {
+    tab.blocks
+        .iter()
+        .flat_map(|b| &b.bars)
+        .map(|b| {
+            let info = BarInfo {
+                plucked: b
+                    .events
+                    .iter()
+                    .map(|e| e.notes.iter().any(|n| !n.tied))
+                    .collect(),
+                repeat: b.repeat_start || b.repeat_end.is_some(),
+            };
+            (b.number, info)
+        })
+        .collect()
 }
 
 /// A sample further than this (fraction of the width) from both neighbours, on the same
@@ -57,31 +242,33 @@ const TAIL: f64 = 0.02;
 /// Bars must overlap a pass by this much (fraction of the width) to be played in it.
 const OVERLAP: f64 = 0.005;
 
-/// Timings of all bars kept in the tab (`merged`), in playing order. `pages` and `tabs`
-/// go together, the tabs after [`vtt_bars::merge_bars`] (final bar numbers).
-pub fn timings(pages: &[Page], tabs: &[StripTab], merged: &Merged) -> Timings {
-    let mut bars: Vec<BarTiming> = pages
+/// Image timings of all bars kept in the tab (`merged`), in playing order. `pages` and
+/// `tabs` go together, the tabs after [`vtt_bars::merge_bars`] (final bar numbers).
+pub fn video_timings(pages: &[Page], tabs: &[StripTab], merged: &Merged) -> VideoTimings {
+    let mut bars: Vec<VideoBar> = pages
         .iter()
         .zip(tabs)
         .flat_map(|(p, t)| page_timings(p, t))
-        .filter(|b| merged.contains_key(&b.bar))
+        .filter(|b| merged.contains_key(&b.timing.bar))
         .map(|mut b| {
             // a page that reads the bar differently: spread the notes kept evenly
-            let n = merged[&b.bar].events.len();
-            if b.notes.len() != n {
-                b.notes = (0..n)
-                    .map(|i| round2(b.start + (b.end - b.start) * i as f64 / n as f64))
+            let n = merged[&b.timing.bar].events.len();
+            if b.timing.notes.len() != n {
+                let t = &mut b.timing;
+                t.notes = (0..n)
+                    .map(|i| round2(t.start + (t.end - t.start) * i as f64 / n as f64))
                     .collect();
+                b.x = (0..n).map(|i| i as f64 / n as f64).collect();
             }
             b
         })
         .collect();
-    bars.sort_by(|a, b| a.start.total_cmp(&b.start)); // stable
-    Timings { bars }
+    bars.sort_by(|a, b| a.timing.start.total_cmp(&b.timing.start)); // stable
+    VideoTimings { bars }
 }
 
-/// Timings of the numbered bars of one page.
-pub fn page_timings(page: &Page, tab: &StripTab) -> Vec<BarTiming> {
+/// Image timings of the numbered bars of one page.
+pub fn page_timings(page: &Page, tab: &StripTab) -> Vec<VideoBar> {
     let w = tab.image.w.max(1) as f64;
     let staff = (tab.staff_x.0 as f64 / w, tab.staff_x.1 as f64 / w);
     let numbered: Vec<_> = tab.bars.iter().filter(|b| b.number.is_some()).collect();
@@ -93,130 +280,518 @@ pub fn page_timings(page: &Page, tab: &StripTab) -> Vec<BarTiming> {
         .iter()
         .map(|b| b.events.iter().map(|e| e.x / w).collect())
         .collect();
+    let playhead = !passes(&page.playhead).is_empty();
     bar_note_times(page.start, page.end, &page.playhead, staff, &bars, &notes)
         .into_iter()
-        .map(|(bar, start, end, notes)| BarTiming {
-            bar,
-            start: round2(start),
-            end: round2(end),
-            page: page.index,
-            notes: notes.into_iter().map(round2).collect(),
+        .map(|(bar, start, end, times)| {
+            let b = numbered.iter().find(|b| b.number == Some(bar));
+            let x = b
+                .map(|b| {
+                    let w = (b.x1 - b.x0).max(1) as f64;
+                    b.events.iter().map(|e| (e.x - b.x0 as f64) / w).collect()
+                })
+                .unwrap_or_default();
+            VideoBar {
+                timing: BarTiming {
+                    bar,
+                    start: round2(start),
+                    end: round2(end),
+                    page: page.index,
+                    notes: times.into_iter().map(round2).collect(),
+                },
+                x,
+                playhead,
+            }
         })
         .collect()
 }
 
 /// How far (s) from its expected time an onset can be a note's attack.
 const MATCH_WINDOW: f64 = 0.12;
-/// Largest offset between the audio and the playhead looked for (s), and the
-/// tolerance used to score an offset.
-const MAX_OFFSET: f64 = 0.3;
-const OFFSET_TOLERANCE: f64 = 0.04;
-/// Below this share of notes near an onset at the best offset, the audio is not used
-/// (no audio, talking, backing track...).
-const MIN_AUDIO_MATCH: f64 = 0.25;
-/// Share of a bar's plucked notes that must match an onset for its times to be refined.
+/// Below this share of plucked notes on an onset, the audio is not used (no audio,
+/// talking, backing track...).
+const MIN_AUDIO_MATCH: f64 = 0.3;
+/// Share of a bar's plucked notes that must match an onset for them to be snapped.
 const MIN_BAR_MATCH: f64 = 0.5;
+
+/// Resolution of the bar start search (s), and how far from the image's time a bar
+/// can start.
+const STEP: f64 = 0.02;
+const WINDOW: f64 = 4.0;
+/// Bar durations searched: steps of this (log) around the typical one, this many each
+/// way (x0.6 to x1.65), and by at most this many steps from one bar to the next.
+const TEMPO_STEP: f64 = 0.02;
+const TEMPO_STEPS: usize = 25;
+const MAX_TEMPO_CHANGE: usize = 3;
+/// Cost of a tempo change of [`TEMPO_STEP`] between two bars.
+const TEMPO_COST: f64 = 0.4;
+/// Cost of a pause between two bars (the next one starts later than the tempo says),
+/// and of anything else (the next bar starting before the previous one ends).
+const BREAK_COST: f64 = 4.0;
+const ESCAPE_COST: f64 = 30.0;
+/// How far a note can be from an onset to be on it (s, gaussian sigma), and how much
+/// a weak onset counts (strength 0) compared to a strong one (1).
+const ONSET_SIGMA: f64 = 0.04;
+const WEAK_ONSET: f64 = 0.4;
+/// How far a bar start can be from the image's time (s, sigma), with or without a
+/// playhead seen in the video, and the cost of one sigma.
+const PRIOR_PLAYHEAD: f64 = 0.4;
+const PRIOR_PAGE: f64 = 1.5;
+const PRIOR_COST: f64 = 0.5;
 
 /// What [`refine`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Refined {
-    /// Audio time minus playhead time (s).
-    pub offset: f64,
-    /// Bar playings refined, out of `total`.
+    /// Whether the audio was used.
+    pub audio: bool,
+    /// Plucked notes on an onset, out of `notes`.
+    pub matched: usize,
+    pub notes: usize,
+    /// Bar playings whose notes were snapped to the onsets, out of `total`.
     pub bars: usize,
     pub total: usize,
+    /// Typical bar duration found (s).
+    pub bar_duration: f64,
 }
 
-/// Snap the note times of `timings` to the onsets of the audio: a global offset
-/// between the audio and the playhead first (the one putting the most notes next to an
-/// onset), then per bar playing, a monotonic matching of its plucked notes (not only
-/// tied ones) to the onsets nearby (dynamic programming, like DTW); notes without an
-/// onset are placed between the matched ones. Bars where less than half the notes
-/// match keep their times (the fallback for noisy audio), and so does everything if
-/// the audio doesn't follow the tab at all. `merged` gives which notes are plucked.
-pub fn refine(timings: &mut Timings, merged: &Merged, onsets: &Onsets) -> Refined {
+/// A bar playing being timed.
+#[derive(Debug, Clone)]
+struct Playing {
+    bar: i64,
+    page: usize,
+    start: f64,
+    end: f64,
+    /// When the image has its downbeat: its first note, if any.
+    downbeat: f64,
+    /// Event positions in the bar (fractions), and which are plucked.
+    x: Vec<f64>,
+    plucked: Vec<bool>,
+    playhead: bool,
+}
+
+/// Time the bars of `video` (the image's timings) on the audio's `onsets`, for the bars
+/// of the tab (`infos`; all of `video` when empty). See the module doc.
+pub fn refine(
+    video: &VideoTimings,
+    infos: &BarInfos,
+    onsets: Option<&Onsets>,
+) -> (Timings, Refined) {
+    let plays = playings(video, infos);
     let mut out = Refined {
-        total: timings.bars.len(),
+        total: plays.len(),
         ..Default::default()
     };
-    let times: Vec<f64> = onsets.onsets.iter().map(|o| o[0]).collect();
-    if times.is_empty() || times.windows(2).any(|w| w[1] < w[0]) {
-        return out;
+    if plays.is_empty() {
+        return (
+            Timings {
+                version: VERSION,
+                bars: vec![],
+            },
+            out,
+        );
     }
-    let plucked = |b: &BarTiming| -> Vec<bool> {
-        match merged.get(&b.bar) {
-            Some(bar) if bar.events.len() == b.notes.len() => bar
-                .events
-                .iter()
-                .map(|e| e.notes.iter().any(|n| !n.tied))
-                .collect(),
-            _ => vec![true; b.notes.len()],
-        }
-    };
-    let expected: Vec<f64> = timings
-        .bars
+    let onsets: Vec<[f64; 2]> = onsets
+        .map(|o| o.onsets.clone())
+        .filter(|o| !o.is_empty() && o.windows(2).all(|w| w[0][0] <= w[1][0]))
+        .unwrap_or_default();
+    let times: Vec<f64> = onsets.iter().map(|o| o[0]).collect();
+    let strength: Vec<f64> = onsets.iter().map(|o| o[1]).collect();
+    let field = Field::new(&onsets);
+    let duration = typical_duration(&plays);
+    out.bar_duration = round2(duration);
+    out.notes = plays
         .iter()
-        .flat_map(|b| {
-            b.notes
+        .map(|p| p.plucked.iter().filter(|&&q| q).count())
+        .sum();
+    let mut placed = search(&plays, duration, (!times.is_empty()).then_some(&field));
+    let on = plays
+        .iter()
+        .zip(&placed)
+        .flat_map(|(p, &(s, d))| {
+            let f = offsets(p);
+            p.plucked
                 .iter()
-                .zip(plucked(b))
-                .filter(|(_, p)| *p)
-                .map(|(t, _)| *t)
+                .zip(f)
+                .filter(|(q, _)| **q)
+                .map(move |(_, f)| s + d * f)
                 .collect::<Vec<_>>()
         })
-        .collect();
-    if expected.is_empty() {
-        return out;
+        .filter(|&t| field.at(t) > 0.5)
+        .count();
+    out.audio = out.notes > 0 && on as f64 >= MIN_AUDIO_MATCH * out.notes as f64;
+    if !out.audio && !times.is_empty() {
+        placed = search(&plays, duration, None);
     }
-    // the offset putting the notes closest to onsets (each note scores 1 on an onset,
-    // down to 0 at the tolerance); the smallest one on ties
-    let steps = (MAX_OFFSET * 100.0).round() as i64;
-    let (_, offset, hits) = (-steps..=steps)
-        .map(|k| {
-            let off = k as f64 / 100.0;
-            let (mut score, mut hits) = (0.0, 0);
-            for &e in &expected {
-                if let Some(d) = nearest(&times, e + off).filter(|&d| d <= OFFSET_TOLERANCE) {
-                    score += 1.0 - d / OFFSET_TOLERANCE;
-                    hits += 1;
+    let mut bars: Vec<BarTiming> = vec![];
+    for (k, (p, &(s, d))) in plays.iter().zip(&placed).enumerate() {
+        // until the next bar, if it follows on
+        let end = match placed.get(k + 1) {
+            Some(&(next, _)) if (next - (s + d)).abs() < 1.5 * STEP => next,
+            _ => s + d,
+        };
+        let expected: Vec<f64> = offsets(p).iter().map(|f| s + d * f).collect();
+        let mut notes = expected.clone();
+        if out.audio {
+            let (found, snapped) = snap(&expected, &p.plucked, s, end, &times, &strength);
+            out.matched += found;
+            if let Some(n) = snapped {
+                notes = n;
+                out.bars += 1;
+            }
+        }
+        // the bar starts with its first note when heard a little early
+        let start = notes.first().map_or(s, |&n| n.min(s));
+        let mut last = start;
+        for t in &mut notes {
+            last = t.clamp(last, end.max(last));
+            *t = round2(last);
+        }
+        if let Some(prev) = bars.last_mut()
+            && prev.end > round2(start)
+        {
+            prev.end = round2(start);
+        }
+        bars.push(BarTiming {
+            bar: p.bar,
+            start: round2(start),
+            end: round2(end),
+            page: p.page,
+            notes,
+        });
+    }
+    (
+        Timings {
+            version: VERSION,
+            bars,
+        },
+        out,
+    )
+}
+
+/// The bar playings of `video` kept in the tab, in playing order, without the copies
+/// of a bar shown on two pages (tabs that scroll or slide show the bars at a page's
+/// edge twice): a bar going back in the order is a repeat only if the tab marks one or
+/// a playhead was seen playing it again.
+fn playings(video: &VideoTimings, infos: &BarInfos) -> Vec<Playing> {
+    let mut plays: Vec<Playing> = video
+        .bars
+        .iter()
+        .filter(|b| infos.is_empty() || infos.contains_key(&b.timing.bar))
+        .map(|b| {
+            let t = &b.timing;
+            let plucked = match infos.get(&t.bar) {
+                Some(i) => i.plucked.clone(),
+                None => vec![true; t.notes.len().max(b.x.len())],
+            };
+            let n = plucked.len();
+            let x = if b.x.len() == n {
+                b.x.clone()
+            } else if t.notes.len() == n && t.end > t.start {
+                t.notes
+                    .iter()
+                    .map(|n| ((n - t.start) / (t.end - t.start)).clamp(0.0, 1.0))
+                    .collect()
+            } else {
+                (0..n).map(|i| i as f64 / n as f64).collect()
+            };
+            let downbeat = match t.notes.first() {
+                Some(&n) if n >= t.start && n <= t.end => n,
+                _ => t.start,
+            };
+            Playing {
+                bar: t.bar,
+                page: t.page,
+                start: t.start,
+                downbeat,
+                end: t.end.max(t.start),
+                x,
+                plucked,
+                playhead: b.playhead,
+            }
+        })
+        .collect();
+    plays.sort_by(|a, b| a.start.total_cmp(&b.start)); // stable
+    let mut lengths: Vec<f64> = plays.iter().map(|p| p.end - p.start).collect();
+    let median = median(&mut lengths).unwrap_or(0.0);
+    let longest = |bar: i64| {
+        plays
+            .iter()
+            .filter(|p| p.bar == bar)
+            .map(|p| p.end - p.start)
+            .fold(0.0, f64::max)
+    };
+    // a bar barely seen on a page, shown longer elsewhere
+    let keep: Vec<bool> = plays
+        .iter()
+        .map(|p| {
+            let len = p.end - p.start;
+            len >= 0.25 * median || len >= longest(p.bar)
+        })
+        .collect();
+    let repeat = |a: i64, b: i64| infos.range(a..=b).any(|(_, i)| i.repeat);
+    let mut out: Vec<Playing> = vec![];
+    for (p, keep) in plays.into_iter().zip(keep) {
+        if !keep {
+            continue;
+        }
+        if let Some(last) = out.last()
+            && p.bar <= last.bar
+            && !(p.playhead && last.playhead)
+            && !repeat(p.bar, last.bar)
+        {
+            continue;
+        }
+        out.push(p);
+    }
+    out
+}
+
+fn median(v: &mut [f64]) -> Option<f64> {
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by(f64::total_cmp);
+    Some(v[v.len() / 2])
+}
+
+/// The typical bar duration of the image's timings: how fast the bars go by over a few
+/// bars (a page's time is right on average even when it's wrong bar by bar).
+fn typical_duration(plays: &[Playing]) -> f64 {
+    let n = plays.len();
+    let k = n.saturating_sub(1).min(8);
+    let mut slopes: Vec<f64> = if k == 0 {
+        vec![]
+    } else {
+        (0..n - k)
+            .map(|i| (plays[i + k].downbeat - plays[i].downbeat) / k as f64)
+            .filter(|d| *d > 0.0)
+            .collect()
+    };
+    let mut lengths: Vec<f64> = plays
+        .iter()
+        .map(|p| p.end - p.start)
+        .filter(|d| *d > 0.0)
+        .collect();
+    median(&mut slopes)
+        .or_else(|| median(&mut lengths))
+        .unwrap_or(2.0)
+        .max(0.3)
+}
+
+/// When each event of a bar starts, as a fraction of the bar's duration from its
+/// downbeat. Tabs space notes roughly by duration but lay out the margins around the
+/// barlines their own way, so the notes are placed relative to each other: the first
+/// one on the downbeat (unless it's far from the barline: a rest first), the last one
+/// lasting as long as a typical gap between notes (the space before the barline says
+/// little: tabs pad it their own way).
+fn offsets(p: &Playing) -> Vec<f64> {
+    const MARGIN: f64 = 0.12;
+    let x = &p.x;
+    let (Some(&first), Some(&last)) = (x.first(), x.last()) else {
+        return vec![];
+    };
+    let lead = if first > 0.3 { first - MARGIN } else { 0.0 };
+    let mut gaps: Vec<f64> = x.windows(2).map(|w| (w[1] - w[0]).max(0.0)).collect();
+    let tail = match median(&mut gaps) {
+        Some(g) if g > 0.0 => g,
+        _ => (1.0 - last).max(0.1),
+    };
+    let total = lead + (last - first).max(0.0) + tail;
+    x.iter()
+        .map(|x| ((lead + x - first) / total).max(0.0))
+        .collect()
+}
+
+/// How much an onset is heard at each time: 1 on a strong onset, less on weak ones,
+/// fading over [`ONSET_SIGMA`].
+struct Field {
+    values: Vec<f32>,
+}
+
+impl Field {
+    const RES: f64 = 0.01;
+
+    fn new(onsets: &[[f64; 2]]) -> Self {
+        let end = onsets.last().map_or(0.0, |o| o[0]) + 1.0;
+        let mut values = vec![0f32; (end / Self::RES) as usize + 1];
+        let reach = (3.0 * ONSET_SIGMA / Self::RES).ceil() as i64;
+        for o in onsets {
+            let w = WEAK_ONSET + (1.0 - WEAK_ONSET) * o[1].clamp(0.0, 1.0);
+            let c = (o[0] / Self::RES).round() as i64;
+            for i in (c - reach).max(0)..=(c + reach).min(values.len() as i64 - 1) {
+                let d = (i as f64 * Self::RES - o[0]) / ONSET_SIGMA;
+                let v = (w * (-0.5 * d * d).exp()) as f32;
+                let slot = &mut values[i as usize];
+                *slot = slot.max(v);
+            }
+        }
+        Self { values }
+    }
+
+    fn at(&self, t: f64) -> f64 {
+        let i = (t / Self::RES).round();
+        if i < 0.0 {
+            return 0.0;
+        }
+        self.values.get(i as usize).copied().unwrap_or(0.0) as f64
+    }
+}
+
+/// Start and duration of each bar playing: the dynamic programming search over (start,
+/// duration) of each bar in turn, the next bar starting when the previous one ends (or
+/// later, at a cost). Costs: plucked notes off the onsets (when `field` is given), tempo
+/// changes, and distance from the image's times.
+fn search(plays: &[Playing], duration: f64, field: Option<&Field>) -> Vec<(f64, f64)> {
+    let ns = (2.0 * WINDOW / STEP).round() as usize + 1;
+    let nd = 2 * TEMPO_STEPS + 1;
+    let durations: Vec<f64> = (0..nd)
+        .map(|i| duration * ((i as f64 - TEMPO_STEPS as f64) * TEMPO_STEP).exp())
+        .collect();
+    // on one grid for all bars, so that bar ends land on the next bar's starts
+    let origin = |b: usize| ((plays[b].downbeat - WINDOW) / STEP).floor() * STEP;
+    let at = |b: usize, s: usize| origin(b) + s as f64 * STEP;
+    let local = |b: usize, f: &[f64]| -> Vec<f64> {
+        let p = &plays[b];
+        let sigma = if p.playhead {
+            PRIOR_PLAYHEAD
+        } else {
+            PRIOR_PAGE
+        };
+        let mut cost = vec![0.0; ns * nd];
+        for s in 0..ns {
+            let t = at(b, s);
+            let z = ((t - p.downbeat) / sigma).abs();
+            let prior = PRIOR_COST * if z < 1.0 { 0.5 * z * z } else { z - 0.5 };
+            for (i, d) in durations.iter().enumerate() {
+                let mut c = prior;
+                if let Some(field) = field {
+                    for (k, f) in f.iter().enumerate() {
+                        if p.plucked[k] {
+                            c += 1.0 - field.at(t + d * f);
+                        }
+                    }
+                }
+                cost[s * nd + i] = c;
+            }
+        }
+        cost
+    };
+    const NONE: u32 = u32::MAX;
+    let mut back: Vec<Vec<u32>> = Vec::with_capacity(plays.len());
+    let mut cost = local(0, &offsets(&plays[0]));
+    back.push(vec![NONE; ns * nd]);
+    for (b, play) in plays.iter().enumerate().skip(1) {
+        let here = local(b, &offsets(play));
+        let mut best = vec![f64::INFINITY; ns * nd];
+        let mut from = vec![NONE; ns * nd];
+        // pauses: the best way to have ended by each start of this bar
+        let mut ended = vec![(f64::INFINITY, NONE); ns];
+        let mut escape = (f64::INFINITY, NONE);
+        for s in 0..ns {
+            for i in 0..nd {
+                let c = cost[s * nd + i];
+                if !c.is_finite() {
+                    continue;
+                }
+                let state = (s * nd + i) as u32;
+                if c < escape.0 {
+                    escape = (c, state);
+                }
+                let next = (at(b - 1, s) + durations[i] - origin(b)) / STEP;
+                let n = next.round();
+                if n >= 0.0 && (n as usize) < ns {
+                    let n = n as usize;
+                    let lo = i.saturating_sub(MAX_TEMPO_CHANGE);
+                    let hi = (i + MAX_TEMPO_CHANGE).min(nd - 1);
+                    for j in lo..=hi {
+                        let dj = (j as f64 - i as f64).abs();
+                        let v = c + TEMPO_COST * dj * dj;
+                        if v < best[n * nd + j] {
+                            best[n * nd + j] = v;
+                            from[n * nd + j] = state;
+                        }
+                    }
+                }
+                let e = next.ceil().max(0.0) as usize;
+                if e < ns && c < ended[e].0 {
+                    ended[e] = (c, state);
                 }
             }
-            (score, off, hits)
-        })
-        .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.abs().total_cmp(&a.1.abs())))
-        .unwrap_or((0.0, 0.0, 0));
-    if (hits as f64) < MIN_AUDIO_MATCH * expected.len() as f64 {
-        return out;
+        }
+        for s in 1..ns {
+            if ended[s - 1].0 < ended[s].0 {
+                ended[s] = ended[s - 1];
+            }
+        }
+        for (s, &(ended_cost, ended_from)) in ended.iter().enumerate() {
+            for j in 0..nd {
+                let k = s * nd + j;
+                if ended_cost + BREAK_COST < best[k] {
+                    best[k] = ended_cost + BREAK_COST;
+                    from[k] = ended_from;
+                }
+                if escape.0 + ESCAPE_COST < best[k] {
+                    best[k] = escape.0 + ESCAPE_COST;
+                    from[k] = escape.1;
+                }
+                best[k] += here[k];
+            }
+        }
+        cost = best;
+        back.push(from);
     }
-    out.offset = offset;
-    for b in &mut timings.bars {
-        let plucked = plucked(b);
-        let notes: Vec<(usize, f64)> = (0..b.notes.len())
-            .filter(|&i| plucked[i])
-            .map(|i| (i, b.notes[i] + offset))
-            .collect();
-        if notes.is_empty() {
-            continue;
+    let mut state = (0..ns * nd)
+        .min_by(|&a, &b| cost[a].total_cmp(&cost[b]))
+        .unwrap_or(0) as u32;
+    let mut out = vec![(0.0, 0.0); plays.len()];
+    for b in (0..plays.len()).rev() {
+        let (s, i) = (state as usize / nd, state as usize % nd);
+        out[b] = (at(b, s), durations[i]);
+        state = back[b][state as usize];
+        if state == NONE && b > 0 {
+            // unreachable: every state of a later bar has a predecessor
+            state = 0;
         }
-        let lo = times.partition_point(|&t| t < b.start + offset - MATCH_WINDOW);
-        let hi = times.partition_point(|&t| t <= b.end + offset + MATCH_WINDOW);
-        let expect: Vec<f64> = notes.iter().map(|n| n.1).collect();
-        let strength: Vec<f64> = onsets.onsets[lo..hi].iter().map(|o| o[1]).collect();
-        let matched = align(&expect, &times[lo..hi], &strength);
-        let found = matched.iter().filter(|m| m.is_some()).count();
-        if found == 0 || (found as f64) < MIN_BAR_MATCH * notes.len() as f64 {
-            continue;
-        }
-        // (expected, heard) anchors, by event index
-        let anchors: Vec<(usize, f64, f64)> = notes
-            .iter()
-            .zip(&matched)
-            .filter_map(|(&(i, e), m)| m.map(|j| (i, e, times[lo + j])))
-            .collect();
-        let mut last = b.start;
-        for i in 0..b.notes.len() {
-            let e = b.notes[i] + offset;
-            let t = match anchors.iter().position(|a| a.0 >= i) {
+    }
+    out
+}
+
+/// The notes of a bar snapped to the onsets (`times`, `strength`) around their
+/// `expected` times: (plucked notes on an onset, the times when enough are). Notes
+/// without an onset (or not plucked) are placed between the matched ones.
+fn snap(
+    expected: &[f64],
+    plucked: &[bool],
+    start: f64,
+    end: f64,
+    times: &[f64],
+    strength: &[f64],
+) -> (usize, Option<Vec<f64>>) {
+    let notes: Vec<(usize, f64)> = (0..expected.len())
+        .filter(|&i| plucked[i])
+        .map(|i| (i, expected[i]))
+        .collect();
+    if notes.is_empty() {
+        return (0, None);
+    }
+    let lo = times.partition_point(|&t| t < start - MATCH_WINDOW);
+    let hi = times.partition_point(|&t| t <= end + MATCH_WINDOW);
+    let expect: Vec<f64> = notes.iter().map(|n| n.1).collect();
+    let matched = align(&expect, &times[lo..hi], &strength[lo..hi]);
+    let found = matched.iter().filter(|m| m.is_some()).count();
+    if found == 0 || (found as f64) < MIN_BAR_MATCH * notes.len() as f64 {
+        return (found, None);
+    }
+    // (event index, expected, heard)
+    let anchors: Vec<(usize, f64, f64)> = notes
+        .iter()
+        .zip(&matched)
+        .filter_map(|(&(i, e), m)| m.map(|j| (i, e, times[lo + j])))
+        .collect();
+    let out = (0..expected.len())
+        .map(|i| {
+            let e = expected[i];
+            match anchors.iter().position(|a| a.0 >= i) {
                 Some(k) if anchors[k].0 == i => anchors[k].2,
                 Some(0) => e + anchors[0].2 - anchors[0].1,
                 None => {
@@ -231,24 +806,10 @@ pub fn refine(timings: &mut Timings, merged: &Merged, onsets: &Onsets) -> Refine
                         a.2
                     }
                 }
-            };
-            last = t.clamp(last, b.end.max(last));
-            b.notes[i] = round2(last);
-        }
-        out.bars += 1;
-    }
-    out
-}
-
-/// Distance from `t` to the nearest of `times` (sorted).
-fn nearest(times: &[f64], t: f64) -> Option<f64> {
-    let i = times.partition_point(|&x| x < t);
-    let after = times.get(i).map(|x| x - t);
-    let before = i.checked_sub(1).map(|j| t - times[j]);
-    match (before, after) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+            }
+        })
+        .collect();
+    (found, Some(out))
 }
 
 /// Monotonic matching of `expected` note times to onset `times` (both sorted, with
@@ -585,13 +1146,26 @@ mod tests {
         b
     }
 
-    fn playing(bar: i64, start: f64, end: f64, notes: &[f64]) -> BarTiming {
-        BarTiming {
-            bar,
-            start,
-            end,
-            page: 0,
-            notes: notes.to_vec(),
+    fn infos(bars: &[(i64, &[bool])]) -> BarInfos {
+        let merged: Merged = bars.iter().map(|&(n, t)| (n, bar(n, t))).collect();
+        infos_from_merged(&merged)
+    }
+
+    /// A bar playing seen on a page without playhead, events evenly spaced.
+    fn seen(bar: i64, start: f64, end: f64, events: usize) -> VideoBar {
+        let x: Vec<f64> = (0..events)
+            .map(|i| 0.1 + 0.9 * i as f64 / events as f64)
+            .collect();
+        VideoBar {
+            timing: BarTiming {
+                bar,
+                start,
+                end,
+                page: 0,
+                notes: x.iter().map(|x| start + (end - start) * x).collect(),
+            },
+            x,
+            playhead: false,
         }
     }
 
@@ -604,47 +1178,122 @@ mod tests {
     }
 
     #[test]
-    fn refine_snaps_notes_to_the_onsets() {
-        let merged: Merged = [
-            (1, bar(1, &[false; 4])),
-            (2, bar(2, &[false, true, false, false])),
-        ]
-        .into_iter()
-        .collect();
-        let mut timings = Timings {
-            bars: vec![
-                playing(1, 0.0, 2.0, &[0.1, 0.6, 1.1, 1.6]),
-                playing(2, 2.0, 4.0, &[2.1, 2.6, 3.1, 3.6]),
-            ],
+    fn refine_follows_the_audio() {
+        // 8 bars of 4 quarter notes at 2 s a bar from 10 s; the image has them a second
+        // early and wide bars longer than narrow ones
+        let truth = |b: usize, k: usize| 10.0 + 2.0 * b as f64 + 0.5 * k as f64;
+        let mut heard: Vec<[f64; 2]> = (0..8)
+            .flat_map(|b| (0..4).map(move |k| [truth(b, k), if k == 0 { 1.0 } else { 0.5 }]))
+            .collect();
+        heard.retain(|o| o[0] != truth(3, 2)); // a note not heard
+        heard.push([truth(5, 1) + 0.25, 0.3]); // and a stray onset
+        heard.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut t = 9.0;
+        let video = VideoTimings {
+            bars: (0..8)
+                .map(|b| {
+                    let len = if b % 2 == 0 { 2.6 } else { 1.4 };
+                    t += len;
+                    seen(b as i64 + 1, t - len, t, 4)
+                })
+                .collect(),
         };
-        // the audio is 0.05 s late on the playhead, with uneven notes, an extra onset
-        // (talking) and a missed one; nothing for the tied note
-        let heard = [0.15, 0.67, 0.9, 1.17, 1.65, 2.14, 3.63];
-        let onsets = Onsets {
-            onsets: heard.iter().map(|&t| [t, 0.8]).collect(),
-        };
-        let r = refine(&mut timings, &merged, &onsets);
-        assert_eq!((r.bars, r.total), (2, 2));
-        assert!((r.offset - 0.05).abs() < 1e-9, "{r:?}");
-        assert_close(&timings.bars[0].notes, &[0.15, 0.67, 1.17, 1.65]);
-        // the tied and the missed notes, placed between the matched ones
-        assert_close(&timings.bars[1].notes, &[2.14, 2.64, 3.13, 3.63]);
+        let all = [false; 4];
+        let infos = infos(&(1..=8).map(|n| (n, &all[..])).collect::<Vec<_>>());
+        let (got, r) = refine(&video, &infos, Some(&Onsets { onsets: heard }));
+        assert!(r.audio && r.bars == 8 && got.version == VERSION, "{r:?}");
+        assert_eq!(got.bars.len(), 8);
+        for (b, timing) in got.bars.iter().enumerate() {
+            assert!((timing.start - truth(b, 0)).abs() < 0.03, "{got:?}");
+            // (the last bar has no next onset: its end comes from the duration grid)
+            assert!((timing.end - truth(b + 1, 0)).abs() < 0.05, "{got:?}");
+            let expected: Vec<f64> = (0..4).map(|k| truth(b, k)).collect();
+            assert_close(&timing.notes, &expected);
+        }
     }
 
     #[test]
-    fn refine_keeps_the_times_when_the_audio_does_not_match() {
-        let merged: Merged = [(1, bar(1, &[false; 4]))].into_iter().collect();
-        let notes = [0.1, 0.6, 1.1, 1.6];
-        let mut timings = Timings {
-            bars: vec![playing(1, 0.0, 2.0, &notes)],
+    fn refine_without_audio_keeps_the_image_times_at_a_steady_tempo() {
+        let video = VideoTimings {
+            bars: (0..6)
+                .map(|b| seen(b + 1, 2.0 * b as f64, 2.0 * b as f64 + 2.0, 2))
+                .collect(),
         };
-        let onsets = Onsets {
-            onsets: vec![[0.35, 1.0]],
+        for onsets in [
+            None,
+            Some(Onsets {
+                onsets: vec![[0.35, 1.0]],
+            }),
+        ] {
+            let (got, r) = refine(&video, &BarInfos::new(), onsets.as_ref());
+            assert!(!r.audio);
+            let starts: Vec<f64> = got.bars.iter().map(|b| b.start).collect();
+            // from the first note (the downbeat)
+            assert_close(&starts, &[0.2, 2.2, 4.2, 6.2, 8.2, 10.2]);
+            assert_close(&got.bars[1].notes, &[2.2, 3.2]);
+        }
+    }
+
+    #[test]
+    fn a_bar_shown_on_two_pages_is_played_once() {
+        let mut video = VideoTimings {
+            bars: vec![
+                seen(1, 0.0, 2.0, 1),
+                seen(2, 2.0, 3.0, 1),
+                seen(2, 3.2, 5.0, 1),
+                seen(3, 5.0, 6.0, 1),
+            ],
         };
-        assert_eq!(refine(&mut timings, &merged, &onsets).bars, 0);
-        assert_eq!(timings.bars[0].notes, notes);
-        assert_eq!(refine(&mut timings, &merged, &Onsets::default()).bars, 0);
-        assert_eq!(timings.bars[0].notes, notes);
+        let one = [false];
+        let numbered = infos(&[(1, &one[..]), (2, &one[..]), (3, &one[..])]);
+        let (got, _) = refine(&video, &numbered, None);
+        let bars: Vec<i64> = got.bars.iter().map(|b| b.bar).collect();
+        assert_eq!(bars, [1, 2, 3]);
+        // unless the tab repeats it, or a playhead played it again
+        let mut repeated = numbered.clone();
+        repeated.get_mut(&2).unwrap().repeat = true;
+        let (got, _) = refine(&video, &repeated, None);
+        assert_eq!(got.bars.len(), 4);
+        for b in &mut video.bars {
+            b.playhead = true;
+        }
+        let (got, _) = refine(&video, &numbered, None);
+        assert_eq!(got.bars.len(), 4);
+    }
+
+    #[test]
+    fn snap_places_unheard_notes_between_heard_ones() {
+        let plucked = [true, false, true, true];
+        let expected = [2.1, 2.6, 3.1, 3.6];
+        let heard = [2.14, 3.13, 3.63];
+        let (found, got) = snap(&expected, &plucked, 2.0, 4.0, &heard, &[0.8; 3]);
+        assert_eq!(found, 3);
+        assert_close(&got.unwrap(), &[2.14, 2.635, 3.13, 3.63]);
+        let (found, got) = snap(&expected, &plucked, 2.0, 4.0, &[3.13], &[0.8]);
+        assert_eq!((found, got), (1, None));
+    }
+
+    #[test]
+    fn video_timings_from_old_timings() {
+        let old = Timings {
+            version: 0,
+            bars: vec![BarTiming {
+                bar: 1,
+                start: 1.0,
+                end: 3.0,
+                page: 0,
+                notes: vec![1.5, 2.0],
+            }],
+        };
+        let v = VideoTimings::from_timings(&old, &[], &Positions::new());
+        // from the first note
+        assert_close(&v.bars[0].x, &[0.0, 1.0 / 3.0]);
+        assert!(!v.bars[0].playhead);
+        assert_eq!(v.to_timings(), old);
+        // the notes' boxes on the strip, up to the next bar's first note
+        let positions: Positions = [(1, (0, vec![0.2, 0.3])), (2, (0, vec![0.6]))].into();
+        let v = VideoTimings::from_timings(&old, &[], &positions);
+        assert_close(&v.bars[0].x, &[0.0, 0.25]);
     }
 
     #[test]
