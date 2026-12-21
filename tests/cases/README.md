@@ -46,7 +46,7 @@ changes the bars of `tab.txt`, renumber this file too.
 | `Cz_ZY6WCGKE` I See The Light (other channel) | standard notation above the tab | snapshot (no chord names read) |
 | `8kkMcTtLUyM` Zombie | hammer-ons (`H`), `sl.` slides | snapshot, `techniques.json` |
 | `UVSQrHJj06Q` Still Loving You | `H`, `P`, `sl.` slides, repeated pages | snapshot, `techniques.json` |
-| `AA1j5TaqRYs` The Unforgiven | `H` and `sl.` on most bars, strum arrows | snapshot (arrows / `H` read as 4), `techniques.json` |
+| `AA1j5TaqRYs` The Unforgiven | `H` and `sl.` on most bars, strum arrows | snapshot, `techniques.json` |
 | `2SnwOmYZ84E` Just The Two Of Us (Kenneth Acoustic) | scrolling tab, grace-note slides, unlabelled arcs, dead notes (`x`) | snapshot (bars of repeated windows merged), `techniques.json` |
 | `z6hea9QIsI4` Flower In A Hurricane (Kenneth Acoustic) | chord diagram box beside the staff, pages starting mid-system (no clef), big digits touching across strings, dead notes (`x`) | snapshot, spot-checked against the strips; known wrong: the tied last notes (`(2/3 11/2)`); `techniques.json` |
 
