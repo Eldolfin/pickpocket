@@ -477,6 +477,10 @@ async fn songs(State(s): State<Shared>) -> ApiResult<Json<Vec<Value>>> {
 
 async fn song(State(s): State<Shared>, UrlPath(id): UrlPath<String>) -> ApiResult<Json<Value>> {
     let d = s.song_dir(&id)?;
+    // timed by an older version: again, on the audio (a few ms, no video needed)
+    if let Err(e) = pipeline::retime_if_stale(&d) {
+        tracing::warn!("could not re-time {id}: {e}");
+    }
     let mut pages = read_pages(&d);
     let bars = read_page_bars(&d);
     for p in &mut pages {

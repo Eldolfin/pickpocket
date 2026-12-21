@@ -6,7 +6,7 @@
 //! (page detection), `ocr/page_NNN.png` + `ocr_sheet.jpg` (what was read, drawn under
 //! each strip), `ocr/bars.json` (bar numbers shown on each page), `tab.txt` +
 //! `confidence.json` (per-note OCR confidence), `timings.json` (when each bar and note
-//! is played), `onsets.json` (note attacks heard in the audio, which is not kept),
+//! is played, from `video_timings.json`: what the video's image shows, see [`retime`]), `onsets.json` (note attacks heard in the audio, which is not kept),
 //! `song.typ`, `song.pdf`, `preview/page-N.svg`, `history/` (versions of
 //! `tab.txt`, see [`crate::history`]) and `ocr/digits.json` (the glyphs of each note,
 //! to learn from corrections, see [`crate::learn`]; the samples learned are kept in
@@ -27,6 +27,7 @@ use crate::ocr::Ocr;
 use crate::onsets;
 use crate::pages;
 use crate::strip::StripTab;
+use crate::tabtext;
 use crate::timing;
 use crate::typst;
 use std::path::{Path, PathBuf};
@@ -301,21 +302,95 @@ pub fn read_pages(
     learn::save_digits(out_dir, &learn::note_digits(&merged, &tab, run))?;
     let text = tab.to_string();
     std::fs::write(out_dir.join("tab.txt"), &text)?;
-    let mut timings = timing::timings(pages, &tabs, &merged);
-    if let Some(onsets) = onsets::load(out_dir) {
-        let r = timing::refine(&mut timings, &merged, &onsets);
-        tracing::info!(
-            "note times refined on the audio in {}/{} bar playings (offset {:+.2}s)",
-            r.bars,
-            r.total,
-            r.offset
-        );
-    }
+    let video = timing::video_timings(pages, &tabs, &merged);
+    std::fs::write(out_dir.join(VIDEO_TIMINGS), serde_json::to_string(&video)?)?;
+    let onsets = onsets::load(out_dir);
+    let (timings, r) = timing::refine(&video, &timing::infos_from_merged(&merged), onsets.as_ref());
+    log_refined(&r);
     std::fs::write(
         out_dir.join("timings.json"),
         serde_json::to_string_pretty(&timings)?,
     )?;
     Ok(text)
+}
+
+/// The bar timings seen in the video, before the audio (see [`timing::VideoTimings`]).
+const VIDEO_TIMINGS: &str = "video_timings.json";
+
+fn log_refined(r: &timing::Refined) {
+    if r.audio {
+        tracing::info!(
+            "bars timed on the audio: {}/{} notes on an onset, {}/{} bar playings \
+             snapped, {:.2}s a bar",
+            r.matched,
+            r.notes,
+            r.bars,
+            r.total,
+            r.bar_duration
+        );
+    } else {
+        tracing::info!(
+            "bars timed on the video only ({:.2}s a bar)",
+            r.bar_duration
+        );
+    }
+}
+
+/// Time the bars of a song again (`timings.json`) from its files, without reading the
+/// video again: the image's timings (`video_timings.json`, else the current
+/// `timings.json` of songs from before it with the notes' positions of
+/// `confidence.json`, kept as `video_timings.json`), `pages.json`,
+/// `onsets.json` and `tab.txt` (with its edits). `None` when the song has no timings.
+pub fn retime(work: &Path) -> Result<Option<timing::Refined>, PipelineError> {
+    let video: timing::VideoTimings = match std::fs::read_to_string(work.join(VIDEO_TIMINGS)) {
+        Ok(s) => serde_json::from_str(&s)?,
+        Err(_) => {
+            let Ok(s) = std::fs::read_to_string(work.join("timings.json")) else {
+                return Ok(None);
+            };
+            let old: timing::Timings = serde_json::from_str(&s)?;
+            let pages: Vec<Page> = std::fs::read_to_string(work.join("pages.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            let positions = std::fs::read_to_string(work.join("confidence.json"))
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .map(|c| timing::strip_positions(&c))
+                .unwrap_or_default();
+            let video = timing::VideoTimings::from_timings(&old, &pages, &positions);
+            std::fs::write(work.join(VIDEO_TIMINGS), serde_json::to_string(&video)?)?;
+            video
+        }
+    };
+    let infos = std::fs::read_to_string(work.join("tab.txt"))
+        .ok()
+        .and_then(|t| tabtext::parse(&t).ok())
+        .map(|t| timing::infos_from_tab(&t))
+        .unwrap_or_default();
+    let (timings, r) = timing::refine(&video, &infos, onsets::load(work).as_ref());
+    log_refined(&r);
+    std::fs::write(
+        work.join("timings.json"),
+        serde_json::to_string_pretty(&timings)?,
+    )?;
+    Ok(Some(r))
+}
+
+/// [`retime`] a song whose timings were written by an older version of the timing
+/// (and that has the audio's onsets: without them there's nothing new to time on).
+pub fn retime_if_stale(work: &Path) -> Result<Option<timing::Refined>, PipelineError> {
+    if !work.join("onsets.json").is_file() {
+        return Ok(None);
+    }
+    let version = std::fs::read_to_string(work.join("timings.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<timing::Timings>(&s).ok())
+        .map(|t| t.version);
+    match version {
+        Some(v) if v < timing::VERSION => retime(work),
+        _ => Ok(None),
+    }
 }
 
 /// The strip with detections drawn on it, above a panel redrawing what was read at the
