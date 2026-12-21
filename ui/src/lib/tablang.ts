@@ -5,6 +5,7 @@
 //   bar   1: |: @G 5/4 7/3 (3/6 0/2) 8/1
 //   bar   2: (7)/3 0/3 :|x2
 //   bar   3: 1/3s 4/3 5/2h 7/2 7/2p 5/2   (slide, hammer-on, pull-off)
+//   bar   4: (x/6 x/5 0/4) 2/4             (dead notes)
 
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete'
 import { HighlightStyle, StreamLanguage, foldService, syntaxHighlighting } from '@codemirror/language'
@@ -46,6 +47,10 @@ export const tabLanguage = StreamLanguage.define<TokState>({
     if (stream.match(/^\d+\/\d+/)) {
       state.note = true
       return 'number'
+    }
+    if (stream.match(/^x\/\d+/)) {
+      state.note = true // (lint flags a technique on it)
+      return 'number' // dead note
     }
     if (stream.match(/^[()]/)) return 'bracket'
     stream.match(/^[^\s()]+/) || stream.next()
@@ -132,7 +137,7 @@ const UINT = /^\+?\d+$/
 const TECHNIQUES: Record<string, string> = { s: 'slide', S: 'shift slide', h: 'hammer-on', p: 'pull-off' }
 
 /** A note read by the lint, for the checks that look at the next note on the string. */
-type LintNote = { fret: number; string: number; technique: string; from: number; to: number }
+type LintNote = { fret: number; string: number; technique: string; dead: boolean; from: number; to: number }
 
 function noteProblem(s: string): { message: string; severity: 'error' | 'warning' } | null {
   const bad = { message: `bad note "${s}" (expected fret/string, e.g. 3/2)`, severity: 'error' as const }
@@ -140,12 +145,18 @@ function noteProblem(s: string): { message: string; severity: 'error' | 'warning
   if (slash < 0) return bad
   let fret = s.slice(0, slash)
   let string = s.slice(slash + 1)
-  if (fret.startsWith('(') && fret.endsWith(')')) fret = fret.slice(1, -1)
+  const tied = fret.startsWith('(') && fret.endsWith(')')
+  if (tied) fret = fret.slice(1, -1)
   const suffix = string.match(/^\+?\d+(\D.*)$/)?.[1]
   if (suffix !== undefined) {
     if (!Object.hasOwn(TECHNIQUES, suffix))
       return { message: `unknown technique "${suffix}" (s: slide, S: shift slide, h: hammer-on, p: pull-off)`, severity: 'error' }
     string = string.slice(0, -suffix.length)
+  }
+  if (fret === 'x' && UINT.test(string)) {
+    if (tied) return { message: `a dead note can't be tied: "${s}"`, severity: 'error' }
+    if (suffix !== undefined) return { message: `a dead note can't slide, hammer or pull: "${s}"`, severity: 'error' }
+    fret = '0'
   }
   if (!UINT.test(fret) || !UINT.test(string)) return bad
   const st = Number(string)
@@ -166,8 +177,11 @@ function lintBar(content: string, offset: number, out: Diagnostic[], notes: Lint
     // an empty note (double space in a group) marks the whole group
     if (p) out.push(s ? { from, to: from + s.length, ...p } : { from: within.from, to: within.to, ...p })
     else {
-      const m = s.match(/^\(?\+?(\d+)\)?\/\+?(\d+)(\D?)$/)
-      if (m) notes.push({ fret: Number(m[1]), string: Number(m[2]), technique: m[3], from, to: from + s.length })
+      const m = s.match(/^\(?\+?(\d+|x)\)?\/\+?(\d+)(\D?)$/)
+      if (m) {
+        const dead = m[1] === 'x'
+        notes.push({ fret: dead ? 0 : Number(m[1]), string: Number(m[2]), technique: m[3], dead, from, to: from + s.length })
+      }
     }
   }
   for (const t of tokenize(content, offset)) {
@@ -250,7 +264,8 @@ export function lintTab(doc: Text): Diagnostic[] {
     const from = pending.get(n.string)
     if (from) {
       const name = TECHNIQUES[from.technique]
-      if (from.fret === n.fret) warn(from, `${name} to the same fret (${n.fret})`)
+      if (n.dead) warn(from, `${name} to a dead note`)
+      else if (from.fret === n.fret) warn(from, `${name} to the same fret (${n.fret})`)
       else if (from.technique === 'h' && n.fret < from.fret) warn(from, `hammer-on down to fret ${n.fret}: a pull-off (p)?`)
       else if (from.technique === 'p' && n.fret > from.fret) warn(from, `pull-off up to fret ${n.fret}: a hammer-on (h)?`)
     }

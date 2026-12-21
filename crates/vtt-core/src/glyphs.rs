@@ -14,6 +14,9 @@
 //! nearest templates (cosine similarity of fixed-scale appearance windows); a low
 //! similarity means junk (clef, line stubs) and leaves the glyph unlabelled.
 //!
+//! Dead notes are told by shape before that: a digit-sized glyph whose line-free ink
+//! lies along both diagonals of its box is an `x` ([`cross_score`]).
+//!
 //! Digit samples learned from manual corrections ([`crate::learn`]) join the seeds,
 //! with a heavier vote ([`LEARNED_WEIGHT`]).
 //!
@@ -59,6 +62,9 @@ pub struct Glyph {
     pub label: String,
     /// How sure the classification is, 0..=1 (see [`knn_label`]).
     pub confidence: f32,
+    /// How much the line-free ink looks like an `x` (a dead note), 0..=1, see
+    /// [`cross_score`].
+    pub cross: f32,
 }
 
 /// A candidate blob: box and pixel count.
@@ -289,9 +295,64 @@ pub fn find_glyphs(
                 kind,
                 label: String::new(),
                 confidence: 1.0,
+                cross: cross_score(clean, bbox),
             }
         })
         .collect()
+}
+
+/// Score at or above which a digit-sized glyph is read as an `x` (dead note).
+pub const CROSS_MIN: f32 = 0.85;
+
+/// How much the ink of `mask` in box `b` looks like an `x`, 0..=1: the lowest of the
+/// share of its pixels lying along the box diagonals and how much of each diagonal is
+/// inked. 0 for boxes far from square. No digit has both diagonals and nothing else.
+pub fn cross_score(mask: &Mask, b: Rect) -> f32 {
+    let (w, h) = (b.w as f64, b.h as f64);
+    if w < 4.0 || h < 4.0 || !(0.55..=1.6).contains(&(w / h)) {
+        return 0.0;
+    }
+    let ink = |x: i64, y: i64| {
+        x >= 0 && y >= 0 && (x as usize) < mask.w && (y as usize) < mask.h && {
+            mask.get(x as usize, y as usize)
+        }
+    };
+    let (mut n, mut near) = (0usize, 0usize);
+    for y in b.y as i64..b.bottom() as i64 {
+        for x in b.x as i64..b.right() as i64 {
+            if ink(x, y) {
+                let u = (x - b.x as i64) as f64 / (w - 1.0);
+                let v = (y - b.y as i64) as f64 / (h - 1.0);
+                n += 1;
+                if (u - v).abs().min((u + v - 1.0).abs()) < 0.2 {
+                    near += 1;
+                }
+            }
+        }
+    }
+    if n == 0 {
+        return 0.0;
+    }
+    // is there ink around each of a few points along a diagonal
+    let (rx, ry) = ((0.12 * w).max(1.0) as i64, (0.12 * h).max(1.0) as i64);
+    let covered = |anti: bool| {
+        let pts = 12;
+        let hits = (0..pts)
+            .filter(|&k| {
+                let t = 0.1 + 0.8 * k as f64 / (pts - 1) as f64;
+                let u = if anti { 1.0 - t } else { t };
+                let (cx, cy) = (
+                    b.x as i64 + (u * (w - 1.0)).round() as i64,
+                    b.y as i64 + (t * (h - 1.0)).round() as i64,
+                );
+                (cy - ry..=cy + ry).any(|y| (cx - rx..=cx + rx).any(|x| ink(x, y)))
+            })
+            .count();
+        hits as f32 / pts as f32
+    };
+    (near as f32 / n as f32)
+        .min(covered(false))
+        .min(covered(true))
 }
 
 /// 1-based index of the staff line nearest to `y` (first one on ties).
@@ -500,16 +561,23 @@ fn vote(feat: &[f32], refs: &[Ref], min_sim: f32) -> (String, f32, bool) {
 }
 
 /// Label digit glyphs in place (kNN over self-labelled seeds and `learned` samples
-/// from manual corrections) and parentheses by shape. Unrecognised glyphs get the
-/// label "".
+/// from manual corrections), dead notes (`x`) and parentheses by shape. Unrecognised
+/// glyphs get the label "".
 pub fn classify_glyphs(
     glyphs: &mut [&mut Glyph],
     ocr: &dyn Ocr,
     min_sim: f32,
     learned: &[Sample],
 ) -> Result<(), NoSeeds> {
+    // an `x` (dead note) is told by its shape, and kept out of the digit vote
+    for g in glyphs.iter_mut() {
+        if g.kind == GlyphKind::Digit && g.cross >= CROSS_MIN {
+            g.label = "x".into();
+            g.confidence = g.cross;
+        }
+    }
     let digit_idx: Vec<usize> = (0..glyphs.len())
-        .filter(|&i| glyphs[i].kind == GlyphKind::Digit)
+        .filter(|&i| glyphs[i].kind == GlyphKind::Digit && glyphs[i].label.is_empty())
         .collect();
     let reads: Vec<(String, String)> = digit_idx
         .par_iter()
@@ -575,6 +643,39 @@ pub fn classify_glyphs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cross_shape() {
+        // 18x22 glyphs drawn 2 px thick at (5, 5) in a 30x32 mask
+        let draw = |ink: &dyn Fn(f64, f64) -> bool| {
+            let mut m = Mask::new(30, 32, 1);
+            for y in 0..22 {
+                for x in 0..18 {
+                    let (u, v) = (x as f64 / 17.0, y as f64 / 21.0);
+                    m.set(x + 5, y + 5, 0, ink(u, v));
+                }
+            }
+            m
+        };
+        let b = Rect::new(5, 5, 18, 22);
+        let x = draw(&|u, v| (u - v).abs() < 0.08 || (u + v - 1.0).abs() < 0.08);
+        assert!(cross_score(&x, b) >= CROSS_MIN, "{}", cross_score(&x, b));
+        // a 0 (ring), a 7 (top bar + diagonal), a 4 (diagonal, bar, stem)
+        let zero = draw(&|u, v| !(0.12..=0.88).contains(&u) || !(0.1..=0.9).contains(&v));
+        let seven = draw(&|u, v| v < 0.1 || (u + v - 1.0).abs() < 0.08);
+        let four = draw(&|u, v| {
+            (u + v * 0.7 - 0.7).abs() < 0.08 || (v - 0.7).abs() < 0.06 || (u - 0.7).abs() < 0.07
+        });
+        for (name, m) in [("0", zero), ("7", seven), ("4", four)] {
+            assert!(
+                cross_score(&m, b) < CROSS_MIN,
+                "{name}: {}",
+                cross_score(&m, b)
+            );
+        }
+        // far from square: a 1, a dash
+        assert_eq!(cross_score(&x, Rect::new(5, 5, 8, 22)), 0.0);
+    }
 
     #[test]
     fn knn_confidence() {
