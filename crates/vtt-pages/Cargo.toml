@@ -1,0 +1,21 @@
+[package]
+name = "vtt-pages"
+description = "video-to-tab: video frames -> distinct tab pages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[dependencies]
+vtt-model.workspace = true
+vtt-cv.workspace = true
+vtt-ocr.workspace = true
+lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
+rayon.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+vtt-ocr = { workspace = true, features = ["tesseract"] }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }

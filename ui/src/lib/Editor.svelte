@@ -159,7 +159,7 @@
   })
   let uncertainNow = untrack(() => uncertain) // read by the CodeMirror field
 
-  // bar content tokens, like `Tokens` in crates/vtt-core/src/tabtext.rs
+  // bar content tokens, like `Tokens` in crates/vtt-model/src/tabtext.rs
   const isTiedNote = (s: string) => {
     const word = s.split(' ')[0]
     const i = word.indexOf(')')

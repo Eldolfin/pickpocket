@@ -65,4 +65,4 @@ find a mistake: the test then fails until the code is fixed.
 
     cargo run --release -- <url>                                  # creates work/<id>/
     # check work/<id>/contact_sheet.jpg, ocr_sheet.jpg and the PDF
-    cargo run --release -p vtt-core --example make_case -- <id>   # creates tests/cases/<id>/
+    cargo run --release -p vtt-pipeline --example make_case -- <id>   # creates tests/cases/<id>/

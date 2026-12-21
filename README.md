@@ -1,4 +1,4 @@
-# <img src="ui/public/favicon.svg" width="34" align="top" alt=""> Pickpocket
+# <img src="ui/public/logo.svg" width="40" align="top" alt=""> Pickpocket
 
 Lifts the tab out of a guitar video. Turns a YouTube guitar tutorial that shows tab on
 screen into a printable tab (PDF, engraved with Typst and
@@ -85,15 +85,20 @@ Output in `work/<video id>/`:
 | `tab.txt` | the tab as text (format below) |
 | `meta.json` | title, artist, tempo, time signature, tuning, capo, tags |
 | `confidence.json` | OCR confidence of each note, where it was read, which were checked |
-| `timings.json` | when each bar and note is played in the video |
-| `onsets.json` | note attacks heard in the audio (used to refine the timings) |
+| `timings.json` | when each bar and note is played in the video, timed on the audio |
+| `onsets.json` | note attacks heard in the audio (the rhythm the timings follow) |
+| `video_timings.json` | when the video's image shows each bar (coarse anchors, the fallback without audio) |
 | `contact_sheet.jpg`, `ocr_sheet.jpg` | detected pages, and what was read under each strip |
 | `history/` | every version of `tab.txt` |
 
+`video-to-tab retime work/<video id>...` times the bars of existing songs again
+(after a timing improvement or a `tab.txt` edit) from their files: no download, no
+OCR. The web UI does it by itself when a song's timings are from an older version.
+
 Options: `RUST_LOG=info` for stage timings, `--log-format json` (or
 `VTT_LOG_FORMAT=json`, also for `serve`) for JSON logs, `--ocr ocrs` for a pure-Rust
-OCR (build with `--features vtt-core/ocrs`; experimental, much less accurate). Cargo
-features of `vtt-core`: `tesseract` and `embedded-typst` (both default; without the
+OCR (build with `--features vtt-pipeline/ocrs`; experimental, much less accurate). Cargo
+features of `vtt-pipeline`: `tesseract` and `embedded-typst` (both default; without the
 latter the `typst` CLI is used).
 
 ### `tab.txt`
@@ -116,13 +121,33 @@ that string.
   sometimes misread (`Em` → `E`). A slide whose slash isn't found reads as a
   hammer-on or pull-off when an arc joins the notes, or not at all.
 - OCR results depend slightly on the tesseract version (expected outputs were checked
-  with 5.5.4 and 5.5.5; see `known_difference` in `crates/vtt-core/tests/cases.rs`).
+  with 5.5.4 and 5.5.5; see `known_difference` in `crates/vtt-pipeline/tests/cases.rs`).
 
 ## Development
 
-Cargo workspace: `crates/vtt-core` (the pipeline), `crates/vtt-server` (axum, progress
-over server-sent events), `crates/vtt-cli` (the binary). How the pipeline works:
-[`docs/pipeline.md`](docs/pipeline.md).
+Cargo workspace, one crate per feature so that a change only rebuilds what depends on
+it (and parallel work touches different crates). Bottom to top:
+
+| crate | what | uses |
+|---|---|---|
+| `vtt-model` | data model, the `tab.txt` format | |
+| `vtt-cv` | image container, OpenCV ports, ink masks, staff geometry, drawing | |
+| `vtt-download` | yt-dlp | |
+| `vtt-history` | versions of `tab.txt` | |
+| `vtt-typst` | tab text -> Typst -> PDF/SVG | |
+| `vtt-ocr` | tesseract / ocrs behind one trait | cv |
+| `vtt-events` | progress events, `meta.json`, job log, error hints, ETAs | model, download |
+| `vtt-pages` | video frames -> tab pages | model, cv, ocr |
+| `vtt-glyphs` | glyph candidates, features, kNN digit vote | model, cv, ocr |
+| `vtt-strip` | one strip: geometry, glyphs, bar numbers, chords; techniques | glyphs, ... |
+| `vtt-bars` | strips -> merged bars -> tab | strip, glyphs, ... |
+| `vtt-timing` | when each bar and note is played (+ audio onsets) | bars, strip, model |
+| `vtt-learn` | digit samples from manual corrections | bars, events, model |
+| `vtt-pipeline` | the whole run, dependency checks | all of the above |
+| `vtt-server` | web UI back-end (axum, server-sent events) | pipeline, ... |
+| `vtt-cli` | the `video-to-tab` binary | pipeline, server |
+
+How the pipeline works: [`docs/pipeline.md`](docs/pipeline.md).
 
     cargo test --release      # ~25 s, offline, data in tests/cases (see its README)
 
@@ -131,7 +156,7 @@ which is committed and embedded in the binary, so Node is only needed to change 
 `cd ui && npm install && npm run dev` with `video-to-tab serve` running, `npm run
 build` to update the embedded copy.
 
-Helpers (`cargo run --release -p vtt-core --example <name>`): `make_case <id>` (turn
+Helpers (`cargo run --release --example <name>`, in `crates/*/examples`): `make_case <id>` (turn
 `work/<id>/` into a test case), `read_strips tests/cases/<id>`, `time_cases`
 (per-stage timings), `dump_strips` / `dump_glyphs` (intermediates as JSON, to diff
 before/after a change).

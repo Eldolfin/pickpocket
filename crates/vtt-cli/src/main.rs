@@ -1,12 +1,18 @@
 //! `video-to-tab <url> [-o work]`: YouTube guitar tutorial -> Typst/PDF tab.
 //!
 //! `video-to-tab serve [-o work] [--host 127.0.0.1] [--port 8737] [--no-browser]`: the web UI.
+//!
+//! `video-to-tab retime <song dir>...`: time the bars of existing songs again on their
+//! audio (no download, no OCR).
 
 use anyhow::Result;
 use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
-use vtt_core::events::{Detail, Event, Stage};
-use vtt_core::{errors, joblog, ocr, pipeline};
+use vtt_events::errors;
+use vtt_events::joblog;
+use vtt_events::{Detail, Event, Stage};
+use vtt_ocr as ocr;
+use vtt_pipeline as pipeline;
 
 #[derive(Parser)]
 #[command(
@@ -50,6 +56,17 @@ struct ServeArgs {
     log_format: LogFormat,
 }
 
+#[derive(Parser)]
+#[command(
+    name = "video-to-tab retime",
+    about = "Time the bars of existing songs again on their audio (no download, no OCR)"
+)]
+struct RetimeArgs {
+    /// Song directories (`work/<video id>`)
+    #[arg(required = true)]
+    songs: Vec<PathBuf>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum LogFormat {
     Text,
@@ -86,6 +103,31 @@ fn main() -> Result<()> {
             &args.ocr,
             !args.no_browser,
         )?;
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("retime") {
+        let args = RetimeArgs::parse_from(
+            std::iter::once("video-to-tab retime".to_string()).chain(std::env::args().skip(2)),
+        );
+        init_logs(LogFormat::Text);
+        for song in &args.songs {
+            match pipeline::retime(song) {
+                Ok(Some(r)) if r.audio => println!(
+                    "{}: {}/{} notes on an onset, {:.2}s a bar",
+                    song.display(),
+                    r.matched,
+                    r.notes,
+                    r.bar_duration
+                ),
+                Ok(Some(r)) => println!(
+                    "{}: no usable audio, timed on the video ({:.2}s a bar)",
+                    song.display(),
+                    r.bar_duration
+                ),
+                Ok(None) => println!("{}: no timings to redo", song.display()),
+                Err(e) => fail(&format!("{}: {e}", song.display())),
+            }
+        }
         return Ok(());
     }
     let args = Args::parse();

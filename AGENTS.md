@@ -22,6 +22,9 @@ up to date.
   ordered by dependencies: cross-cutting changes (restyles, editor rewrites, shared API
   changes) first and alone, then independent issues in parallel. Issues that touch the
   same files go in different waves.
+- The Rust code is one crate per feature (`crates/vtt-*`, table in the README): an issue
+  usually touches one or two crates. Keep new code in the crate of its feature rather
+  than in `vtt-pipeline` or `vtt-server`.
 - One agent per issue, each in its own worktree and branch:
   `.worktrees/issue-<n>-<slug>` (from `origin/master`), launched in a Rex session (one tab
   per agent) so the user can watch. `ui/node_modules` in a worktree is a symlink to the
@@ -49,3 +52,17 @@ up to date.
 - `crates/vtt-server/web/` (the embedded UI build) is only committed by the coordinator
   on `master`, after merging; PRs must not change it (it's the main source of conflicts).
 - Keep PR diffs focused on their issue: no drive-by refactors or reformatting.
+
+## UI PRs: before/after screenshots
+
+- Every PR that changes the UI has before/after screenshots of the changed part in its
+  description (dark and light theme when colours change, mobile when the layout does).
+- "Before" = current `master` (the instance on :8737, read-only GETs are fine); "after" =
+  the branch on a Vite dev server (port 8790+). Headless Chrome:
+  `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new
+  --hide-scrollbars --window-size=1440,600 --virtual-time-budget=5000 --screenshot=out.png URL`
+  (add `--blink-settings=preferredColorScheme=1` for the light theme). Crop to the part
+  that changed.
+- The repo is private and `gh` can't upload images: push them to the orphan branch
+  `pr-assets` (folder `pr-<n>/`, never merged) and link them as
+  `https://github.com/Eldolfin/video-to-tab/blob/pr-assets/pr-<n>/x.png?raw=true`.

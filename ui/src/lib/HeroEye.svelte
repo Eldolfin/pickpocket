@@ -5,7 +5,8 @@
   // valid link is pasted (`excited`). Animations are CSS transforms; the pointer moves one
   // element's style directly (no reactive state per frame). Still with reduced motion.
   import { onMount } from 'svelte'
-  import { EYE, GLINT, PUPIL } from './brand'
+  import { MARK } from './brand'
+  import LogoMark from './LogoMark.svelte'
 
   let { excited = false }: { excited?: boolean } = $props()
   const uid = $props.id()
@@ -15,8 +16,9 @@
   const CX = W / 2
   const CY = H / 2
   const S = 10 // eye scale, 32-unit grid -> figure
-  const STRINGS = [0, 1, 2, 3, 4, 5].map((i) => CY + (i - 2.5) * 17)
-  const toEye = (y: number) => 16 + (y - CY) / S
+  // six strings; the outer two line up with the strings drawn on the mark
+  const GAP = ((MARK.strings.ys[1] - 16) * S) / 2.5
+  const STRINGS = [0, 1, 2, 3, 4, 5].map((i) => CY + (i - 2.5) * GAP)
 
   // a bar or two of fingerpicking, repeated along the staff: [string, x, fret]
   const NOTES: [number, number, string][] = []
@@ -26,7 +28,6 @@
     NOTES.push([s, 10 + i * 20, pattern[(i * 7) % pattern.length]])
   }
 
-  let pupil: SVGGElement
   let svg: SVGSVGElement
   let blinking = $state(false)
 
@@ -44,7 +45,8 @@
       const dy = py - ey
       const d = Math.hypot(dx, dy) || 1
       const reach = Math.min(1, d / 400)
-      pupil.style.transform = `translate(${((dx / d) * 4 * reach).toFixed(2)}px, ${((dy / d) * 2.2 * reach).toFixed(2)}px)`
+      svg.style.setProperty('--lx', `${((dx / d) * 3.5 * reach).toFixed(2)}px`)
+      svg.style.setProperty('--ly', `${((dy / d) * 1.6 * reach).toFixed(2)}px`)
     }
     const onmove = (e: PointerEvent) => {
       px = e.clientX
@@ -85,7 +87,6 @@
   <defs>
     <clipPath id="in-{uid}"><rect width={CX} height={H} /></clipPath>
     <clipPath id="out-{uid}"><rect x={CX} width={CX} height={H} /></clipPath>
-    <clipPath id="eye-{uid}"><path d={EYE} /></clipPath>
     <linearGradient id="fade-{uid}">
       <stop offset="0" stop-color="white" stop-opacity="0" />
       <stop offset="0.18" stop-color="white" />
@@ -104,18 +105,7 @@
   </g>
 
   <g transform="translate({CX - 16 * S} {CY - 16 * S}) scale({S})">
-    <g class={["lid", { blinking }]}>
-      <path d={EYE} class="fill-accent" />
-      <g clip-path="url(#eye-{uid})" class="stroke-on-accent" stroke-opacity="0.3" stroke-width={1.5 / S}>
-        {#each STRINGS as y}<path d="M0 {toEye(y)}h32" />{/each}
-      </g>
-      <g bind:this={pupil} class="look">
-        <g class="iris">
-          <circle {...PUPIL} class="fill-on-accent" />
-          <circle {...GLINT} class="fill-accent" />
-        </g>
-      </g>
-    </g>
+    <LogoMark {blinking} />
   </g>
 </svg>
 
@@ -137,24 +127,25 @@
       transform: translateX(520px);
     }
   }
-  .lid,
-  .iris {
+  .hero-eye :global(.lid),
+  .hero-eye :global(.iris) {
     transform-box: fill-box;
     transform-origin: center;
   }
-  .lid {
+  .hero-eye :global(.lid) {
     transition: transform 0.12s ease-in;
   }
-  .lid.blinking {
+  .hero-eye :global(.lid.blinking) {
     transform: scaleY(0.06);
   }
-  .look {
+  .hero-eye :global(.look) {
+    transform: translate(var(--lx, 0), var(--ly, 0));
     transition: transform 0.25s var(--ease-out);
   }
-  .iris {
+  .hero-eye :global(.iris) {
     transition: transform 0.4s var(--ease-out);
   }
-  .excited .iris {
+  .excited :global(.iris) {
     transform: scale(1.14);
   }
   @media (prefers-reduced-motion: reduce) {

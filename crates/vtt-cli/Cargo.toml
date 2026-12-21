@@ -11,7 +11,9 @@ name = "video-to-tab"
 path = "src/main.rs"
 
 [dependencies]
-vtt-core.workspace = true
+vtt-events.workspace = true
+vtt-ocr.workspace = true
+vtt-pipeline.workspace = true
 vtt-server.workspace = true
 anyhow.workspace = true
 clap.workspace = true

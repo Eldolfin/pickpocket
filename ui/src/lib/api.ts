@@ -71,7 +71,7 @@ export type SongMeta = {
   capo: number
 }
 
-/** Tunings known to the sheet generator (crates/vtt-core/src/typst.rs `TUNINGS`). */
+/** Tunings known to the sheet generator (crates/vtt-typst/src/lib.rs `TUNINGS`). */
 export const TUNINGS = [
   { key: 'standard', label: 'Standard (E A D G B E)' },
   { key: 'drop-d', label: 'Drop D (D A D G B E)' },

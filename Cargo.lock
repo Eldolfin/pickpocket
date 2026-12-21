@@ -3595,6 +3595,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "vtt-bars"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde_json",
+ "thiserror",
+ "tracing",
+ "vtt-cv",
+ "vtt-glyphs",
+ "vtt-model",
+ "vtt-ocr",
+ "vtt-strip",
+]
+
+[[package]]
 name = "vtt-cli"
 version = "0.1.0"
 dependencies = [
@@ -3603,37 +3618,140 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
- "vtt-core",
+ "vtt-events",
+ "vtt-ocr",
+ "vtt-pipeline",
  "vtt-server",
 ]
 
 [[package]]
-name = "vtt-core"
+name = "vtt-cv"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "image",
- "include_dir",
- "libtest-mimic",
- "lz4_flex",
- "ocrs",
- "pkg-config",
- "rayon",
+ "serde_json",
+ "thiserror",
+ "ttf-parser",
+ "typst-assets",
+]
+
+[[package]]
+name = "vtt-download"
+version = "0.1.0"
+dependencies = [
  "regex",
- "rten",
- "rten-imageproc",
  "serde",
  "serde_json",
  "thiserror",
  "tracing",
+]
+
+[[package]]
+name = "vtt-events"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tracing",
+ "vtt-download",
+ "vtt-model",
+]
+
+[[package]]
+name = "vtt-glyphs"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "thiserror",
+ "tracing",
+ "vtt-cv",
+ "vtt-model",
+ "vtt-ocr",
+]
+
+[[package]]
+name = "vtt-history"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "vtt-learn"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tracing",
+ "vtt-bars",
+ "vtt-cv",
+ "vtt-events",
+ "vtt-model",
+ "vtt-ocr",
+]
+
+[[package]]
+name = "vtt-model"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "vtt-ocr"
+version = "0.1.0"
+dependencies = [
+ "ocrs",
+ "pkg-config",
+ "rten",
+ "rten-imageproc",
+ "thiserror",
+ "vtt-cv",
+ "vtt-download",
+]
+
+[[package]]
+name = "vtt-pages"
+version = "0.1.0"
+dependencies = [
+ "lz4_flex",
+ "rayon",
+ "serde_json",
+ "thiserror",
+ "tracing",
  "tracing-subscriber",
- "ttf-parser",
- "typst",
- "typst-assets",
- "typst-kit",
- "typst-layout",
- "typst-pdf",
- "typst-svg",
+ "vtt-cv",
+ "vtt-model",
+ "vtt-ocr",
+]
+
+[[package]]
+name = "vtt-pipeline"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "libtest-mimic",
+ "lz4_flex",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
+ "vtt-bars",
+ "vtt-cv",
+ "vtt-download",
+ "vtt-events",
+ "vtt-glyphs",
+ "vtt-history",
+ "vtt-learn",
+ "vtt-model",
+ "vtt-ocr",
+ "vtt-pages",
+ "vtt-strip",
+ "vtt-timing",
+ "vtt-typst",
 ]
 
 [[package]]
@@ -3650,8 +3768,54 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
- "vtt-core",
+ "vtt-download",
+ "vtt-events",
+ "vtt-history",
+ "vtt-learn",
+ "vtt-model",
+ "vtt-ocr",
+ "vtt-pipeline",
+ "vtt-timing",
+ "vtt-typst",
  "zip",
+]
+
+[[package]]
+name = "vtt-strip"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde_json",
+ "vtt-cv",
+ "vtt-glyphs",
+ "vtt-model",
+ "vtt-ocr",
+]
+
+[[package]]
+name = "vtt-timing"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "vtt-bars",
+ "vtt-model",
+ "vtt-strip",
+]
+
+[[package]]
+name = "vtt-typst"
+version = "0.1.0"
+dependencies = [
+ "include_dir",
+ "regex",
+ "thiserror",
+ "typst",
+ "typst-kit",
+ "typst-layout",
+ "typst-pdf",
+ "typst-svg",
 ]
 
 [[package]]
