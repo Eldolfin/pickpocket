@@ -670,8 +670,8 @@ fn search(plays: &[Playing], duration: f64, field: Option<&Field>) -> Vec<(f64, 
     let mut back: Vec<Vec<u32>> = Vec::with_capacity(plays.len());
     let mut cost = local(0, &offsets(&plays[0]));
     back.push(vec![NONE; ns * nd]);
-    for b in 1..plays.len() {
-        let here = local(b, &offsets(&plays[b]));
+    for (b, play) in plays.iter().enumerate().skip(1) {
+        let here = local(b, &offsets(play));
         let mut best = vec![f64::INFINITY; ns * nd];
         let mut from = vec![NONE; ns * nd];
         // pauses: the best way to have ended by each start of this bar
@@ -713,12 +713,12 @@ fn search(plays: &[Playing], duration: f64, field: Option<&Field>) -> Vec<(f64, 
                 ended[s] = ended[s - 1];
             }
         }
-        for s in 0..ns {
+        for (s, &(ended_cost, ended_from)) in ended.iter().enumerate() {
             for j in 0..nd {
                 let k = s * nd + j;
-                if ended[s].0 + BREAK_COST < best[k] {
-                    best[k] = ended[s].0 + BREAK_COST;
-                    from[k] = ended[s].1;
+                if ended_cost + BREAK_COST < best[k] {
+                    best[k] = ended_cost + BREAK_COST;
+                    from[k] = ended_from;
                 }
                 if escape.0 + ESCAPE_COST < best[k] {
                     best[k] = escape.0 + ESCAPE_COST;
