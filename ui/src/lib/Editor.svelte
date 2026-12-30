@@ -23,7 +23,7 @@
   import { api, file, type NoteConfidence, type SongDetail } from './api'
   import Fretboard from './Fretboard.svelte'
   import { player as synth } from './playback.svelte'
-  import { barAt, barStart, slotAt, timingAt, type YouTubePlayer } from './player.svelte'
+  import { atVideo, barAt, barStart, slotAt, timingAt, type YouTubePlayer } from './player.svelte'
   import ReviewPanel from './ReviewPanel.svelte'
   import SheetPreview from './SheetPreview.svelte'
   import { go } from './state.svelte'
@@ -109,7 +109,8 @@
 
   // video sync: the bar being played is highlighted, a click on a `bar N:` label plays it
   const timings = $derived(song.timings ?? [])
-  const current = $derived(barAt(timings, player.time))
+  const playingBar = atVideo(() => player, (t) => barAt(timings, t))
+  const current = $derived(playingBar.current)
   const BAR_LABEL = /^bar\s+(\d+):/
   const setPlaying = StateEffect.define<number | null>()
   const playingLine = Decoration.line({ class: 'cm-playing-bar' })
@@ -364,6 +365,8 @@
     const slot = bar.slots[slotAt(hit, bar.slots.length, t)]
     return { line: bar.line, start: slot.start, end: slot.end }
   }
+  const sameCursor = (a: SynthCursor, b: SynthCursor) => a === b || (a != null && b != null && a.line === b.line && a.start === b.start && a.end === b.end)
+  const videoAt = atVideo(() => player, videoCursor, sameCursor)
   let lastCursor: SynthCursor = null
   const synthCursor = $derived.by((): SynthCursor => {
     let c: SynthCursor = null
@@ -371,9 +374,9 @@
       const slot = synth.current
       const bar = slot ? synth.score.bars[slot.bar] : null
       c = slot && bar ? { line: bar.line, start: slot.start, end: slot.end } : null
-    } else if (player.playing) c = videoCursor(player.time)
-    // the same cursor: no new decorations (the video's time changes ~10 times a second)
-    if (c && lastCursor && c.line === lastCursor.line && c.start === lastCursor.start && c.end === lastCursor.end) return lastCursor
+    } else if (player.playing) c = videoAt.current
+    // the same cursor: no new decorations
+    if (sameCursor(c, lastCursor)) return lastCursor
     return (lastCursor = c)
   })
 

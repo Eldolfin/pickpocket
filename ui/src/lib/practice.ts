@@ -56,7 +56,7 @@ export function loopBars(player: YouTubePlayer, timings: BarTiming[], a: number,
 
 /** Loop the bar being played. False if there isn't one. */
 export function loopCurrentBar(player: YouTubePlayer, timings: BarTiming[]): boolean {
-  const bar = barAt(timings, player.time)
+  const bar = barAt(timings, player.now())
   return bar != null && loopBars(player, timings, bar)
 }
 

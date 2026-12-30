@@ -114,7 +114,7 @@
         idx = score.bars[bar].slots.indexOf(s)
       }
     } else {
-      const t = player.now()
+      const t = player.shown()
       timing = timingAt(timings, t)
       bar = timing ? (indexOf.get(timing.bar) ?? -1) : -1
       if (timing && bar >= 0) idx = slotAt(timing, score.bars[bar].slots.length, t)
@@ -361,13 +361,16 @@
   }
   /* the playing bar and slot, toggled from the follow loop */
   .bar:global(.cur) {
+    transition: none;
     background: color-mix(in oklab, var(--color-accent) 12%, transparent);
     box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-accent) 45%, transparent);
   }
   .bar:global(.cur) .staff > span:not(:empty) {
     background: transparent;
   }
+  /* (no transition onto the highlight: it would show late) */
   .slot:global(.cur-slot) {
+    transition: none;
     background: color-mix(in oklab, var(--color-accent) 28%, transparent);
   }
   .slot:global(.cur-slot) .staff > span {

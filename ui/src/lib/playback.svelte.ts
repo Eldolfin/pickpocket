@@ -1,10 +1,11 @@
 // Tab playback: a plucked-string synth (Karplus-Strong, rendered into AudioBuffers)
 // and a look-ahead scheduler on the Web Audio clock. Every slot is an eighth note.
 //
-// Linked to the song's video (`follow`), the synth follows the video's clock: each slot is
-// played at its time in the video (bar and note timings), so pausing, seeking, looping or
-// slowing down the video does the same to the synth. Without a video or bar timings it
-// plays on its own at `bpm`, and the video and the synth never play at once.
+// Linked to the song's video (`follow`), the synth and the video never play at once:
+// starting one stops the other. A debug option (`withVideo`, in the command palette) locks
+// the synth to the video's clock instead: each slot is played at its time in the video (bar
+// and note timings), so pausing, seeking, looping or slowing down the video does the same
+// to the synth.
 
 import { untrack } from 'svelte'
 import type { BarTiming } from './api'
@@ -16,6 +17,7 @@ const LOOKAHEAD = 0.15 // seconds scheduled ahead of the audio clock
 const TICK = 25 // ms between scheduler runs
 const JUMP = 0.3 // s: the video this far from the synth's clock was moved (seek, loop, stall)
 const NUDGE = 0.03 // share of the clock error corrected each tick (smooths the player's reports)
+const WITH_VIDEO_KEY = 'vtt.debug.synthWithVideo'
 
 // ---------------------------------------------------------------- synth
 
@@ -78,6 +80,15 @@ class Player {
   current = $derived<Slot | null>(this.playing || this.position > 0 ? (this.score.order[this.position] ?? null) : null)
   /** Following the video's clock: sounds whenever the video plays, until stopped. */
   locked = $state(false)
+  /** Debug: play along with the video, locked to its clock (else they never play at once). */
+  withVideo = $state(localStorage.getItem(WITH_VIDEO_KEY) === '1')
+
+  setWithVideo(on: boolean) {
+    this.withVideo = on
+    if (on) localStorage.setItem(WITH_VIDEO_KEY, '1')
+    else localStorage.removeItem(WITH_VIDEO_KEY)
+    if (!on && this.locked) this.stop()
+  }
 
   private ctx: AudioContext | null = null
   private out: AudioNode | null = null
@@ -183,10 +194,10 @@ class Player {
     await this.start()
   }
 
-  /** The linked video, if the synth can follow it (shown, and the tab has bar timings). */
+  /** The linked video, if the synth plays along (debug option on, shown, the tab has bar timings). */
   private syncable(): YouTubePlayer | null {
     const v = this.video
-    return v && v.attached && this.getCues().length ? v : null
+    return v && this.withVideo && v.attached && this.getCues().length ? v : null
   }
 
   /** The video time of position `index` of score.order, if its bar has timings. */

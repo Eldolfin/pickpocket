@@ -2,14 +2,15 @@
   import { Eye, Image, Pencil, Play } from 'lucide-svelte'
   import { file, fmtTime, type SongDetail } from './api'
   import { go } from './state.svelte'
-  import type { YouTubePlayer } from './player.svelte'
+  import { atVideo, type YouTubePlayer } from './player.svelte'
   import VideoPlayer from './VideoPlayer.svelte'
 
   let { song, player }: { song: SongDetail; player: YouTubePlayer } = $props()
   let showRead = $state(false)
   let clicked = $state<number | null>(null)
   // the page being played (or the last one clicked, until the player reports its time)
-  const active = $derived(song.page_list.find((p) => p.start <= player.time && player.time < p.end)?.index ?? clicked)
+  const playingPage = atVideo(() => player, (t) => song.page_list.find((p) => p.start <= t && t < p.end)?.index)
+  const active = $derived(playingPage.current ?? clicked)
 
   function seek(t: number, index: number) {
     clicked = index
@@ -40,7 +41,7 @@
       {#if p.label && p.label !== song.page_list[i - 1]?.label}
         <h3 class="pt-4 text-sm font-medium text-fg">{p.label}</h3>
       {/if}
-      <div class="overflow-hidden rounded-xl border transition-colors duration-150 ease-out {active === p.index ? 'border-accent/70' : 'border-fg/8 hover:border-fg/20'}">
+      <div class="overflow-hidden rounded-xl border transition-colors duration-150 ease-out {active === p.index ? 'border-accent/70 transition-none' : 'border-fg/8 hover:border-fg/20'}">
         <div class="flex items-center gap-3 bg-surface px-3 py-1.5 text-xs text-fg-3">
           <span>Page {p.index + 1}</span>
           <button class="inline-flex items-center gap-1.5 font-mono tabular-nums transition-colors duration-150 ease-out hover:text-fg" onclick={() => edit(p.index)} title="Edit the bars of this page">

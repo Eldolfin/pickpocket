@@ -42,8 +42,8 @@
 
   // highlight the playing bar and slot by toggling classes on just those two elements: when
   // every slot's markup depended on `current`, each note re-ran ~8 effects per slot of the tab
-  const BAR_ON = ['cur', 'bg-accent/8']
-  const SLOT_ON = ['cur', 'cur-slot', 'bg-accent/25', 'text-fg']
+  const BAR_ON = ['cur', 'bg-accent/8', 'transition-none']
+  const SLOT_ON = ['cur', 'cur-slot', 'bg-accent/25', 'text-fg', 'transition-none']
   $effect(() => {
     const slot = current
     void sections // re-apply after the tab is redrawn

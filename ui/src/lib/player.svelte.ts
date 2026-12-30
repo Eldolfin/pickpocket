@@ -2,7 +2,16 @@
 // script to load): `seek()` commands, and the current time from its `infoDelivery`
 // messages (sent after we say we're `listening`), interpolated between messages.
 
+import { untrack } from 'svelte'
 import type { BarTiming } from './api'
+
+/**
+ * Seconds the highlights (bar, slot, fretboard, page) are shown ahead of the video's time:
+ * better a hair early than late (the screen and the paint come after the time is read).
+ */
+export const VISUAL_LEAD = 0.03
+/** A report this far behind our interpolated time is a jump back (seek in the iframe), not jitter. */
+const BACK_JUMP = 0.5
 
 /** A range of the video played over and over (`from`..`to`: the bars it covers). */
 export type Loop = { start: number; end: number; from: number; to: number }
@@ -19,6 +28,7 @@ export class YouTubePlayer {
   #reported = { time: 0, at: 0, rate: 1 }
   #heard = false
   #pendingRate: number | null = null // asked for, not reported back yet
+  #floor = 0 // latest time handed out by now(): it doesn't go back on a late report
   #looped = 0 // when we last jumped back to the loop start
 
   /** Svelte attachment for the player's iframe (`{@attach player.attach}`). */
@@ -30,7 +40,7 @@ export class YouTubePlayer {
     }
     const onMessage = (e: MessageEvent) => {
       if (e.source !== iframe.contentWindow || typeof e.data !== 'string') return
-      let msg: { event?: string; info?: { currentTime?: number; playerState?: number; playbackRate?: number } }
+      let msg: { event?: string; info?: { currentTime?: number; currentTimeLastUpdated_?: number; playerState?: number; playbackRate?: number } }
       try {
         msg = JSON.parse(e.data)
       } catch {
@@ -53,8 +63,12 @@ export class YouTubePlayer {
         this.playing = info.playerState === 1
       }
       if (typeof info.currentTime === 'number') {
-        this.#reported = { ...this.#reported, time: info.currentTime, at: performance.now() }
-        this.time = info.currentTime
+        // the time was read when the player says (wall clock), not when the message got
+        // through: a busy page handles it late, and the time would be shown late
+        const stamp = info.currentTimeLastUpdated_
+        const age = typeof stamp === 'number' ? Math.max(0, Math.min(1000, Date.now() - stamp * 1000)) : 0
+        this.#reported = { ...this.#reported, time: info.currentTime, at: performance.now() - age }
+        this.time = this.now()
       }
     }
     window.addEventListener('message', onMessage)
@@ -62,7 +76,7 @@ export class YouTubePlayer {
     // the player may not be ready at `load`: keep asking until it answers
     const retry = setInterval(listen, 1000)
     const tick = setInterval(() => {
-      if (this.playing) this.time = this.#now()
+      if (this.playing) this.time = this.now()
       this.#checkLoop()
     }, 100)
     return () => {
@@ -79,9 +93,21 @@ export class YouTubePlayer {
     return this.playing ? r.time + ((performance.now() - r.at) / 1000) * r.rate : r.time
   }
 
-  /** The current time, interpolated between the player's reports (cheap: for animation frames). */
+  /**
+   * The current time, interpolated between the player's reports (cheap: for animation
+   * frames). While playing it never steps back a little: a report a bit behind the
+   * interpolation would move highlights back and forth; it holds until the time catches up.
+   * Seeks, loops and big jumps do go back.
+   */
   now() {
-    return this.#now()
+    const t = this.#now()
+    if (this.playing && t < this.#floor && this.#floor - t < BACK_JUMP) return this.#floor
+    return (this.#floor = t)
+  }
+
+  /** The time highlights show: `now()`, a little ahead while playing (`VISUAL_LEAD`). */
+  shown() {
+    return this.playing ? this.now() + VISUAL_LEAD * this.rate : this.now()
   }
 
   #checkLoop() {
@@ -112,6 +138,7 @@ export class YouTubePlayer {
     this.#command('seekTo', [t, true])
     this.#command('playVideo')
     this.time = t
+    this.#floor = t
     this.#reported = { ...this.#reported, time: t, at: performance.now() }
   }
 
@@ -150,6 +177,37 @@ export class YouTubePlayer {
       this.#looped = performance.now()
       this.#seek(loop.start)
     }
+  }
+}
+
+/**
+ * `f` of the video's time, kept current on animation frames while it plays (from `shown()`,
+ * not the ~10/s `time`), and only changing when its value does (`same`): for highlights.
+ * Call it while a component is created (`of`: the player, read in an effect).
+ */
+export function atVideo<T>(of: () => YouTubePlayer, f: (t: number) => T, same: (a: T, b: T) => boolean = Object.is): { readonly current: T } {
+  let value = $state.raw<T>(untrack(() => f(of().shown())))
+  const set = (v: T) => {
+    if (!same(v, value)) value = v
+  }
+  $effect(() => {
+    const player = of()
+    // tracked: what `f` depends on, whether it plays, and the time while paused (seeks)
+    const v = f(player.playing ? player.shown() : player.time)
+    untrack(() => set(v))
+    if (!player.playing) return
+    let raf = 0
+    const tick = () => {
+      set(f(player.shown()))
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  })
+  return {
+    get current() {
+      return value
+    },
   }
 }
 

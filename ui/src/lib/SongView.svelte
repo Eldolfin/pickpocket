@@ -30,6 +30,18 @@
   const player = new YouTubePlayer()
   // the synth follows this video (every view of the song shares both)
   $effect(() => synth.follow(player, song?.timings ?? []))
+  $effect(() =>
+    registerActions([
+      {
+        id: 'debug.synthWithVideo',
+        group: 'Debug',
+        label: synth.withVideo ? 'Debug: stop playing the synth along with the video' : 'Debug: play the synth along with the video (locked to its clock)',
+        keys: [],
+        keywords: 'sync synth video lock',
+        run: () => synth.setWithVideo(!synth.withVideo),
+      },
+    ]),
+  )
 
   let first = true
   async function load() {

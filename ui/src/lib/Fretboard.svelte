@@ -48,7 +48,7 @@
     }
     let raf = 0
     const tick = () => {
-      const s = videoSlot(video.now())
+      const s = videoSlot(video.shown())
       if (s !== atVideo) atVideo = s
       raf = requestAnimationFrame(tick)
     }
@@ -206,6 +206,7 @@
   }
   .dot.on {
     opacity: 1;
+    transition: none; /* shown at once (it would look late), faded out */
   }
   .dot.glide:not(.still) {
     transition:

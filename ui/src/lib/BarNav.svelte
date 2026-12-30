@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { BarTiming } from './api'
   import { Repeat } from 'lucide-svelte'
-  import { barAt, barStart, type YouTubePlayer } from './player.svelte'
+  import { atVideo, barAt, barStart, type YouTubePlayer } from './player.svelte'
   import { inLoop, loopBars } from './practice'
 
   // The bars of the tab text, by section and tab line: click one to play the video from
@@ -32,7 +32,8 @@
     return out
   })
   const timed = $derived(new Set(timings.map((t) => t.bar)))
-  const current = $derived(barAt(timings, player.time))
+  const playingBar = atVideo(() => player, (t) => barAt(timings, t))
+  const current = $derived(playingBar.current)
 
   let selecting = $state(false) // the next click(s) pick a loop
   let anchor = $state<number | null>(null) // first bar of a loop being picked / last bar clicked
@@ -102,7 +103,7 @@
         {#each row.bars as bar}
           <button
             class="h-7 min-w-9 rounded-md border px-1.5 font-mono text-xs tabular-nums transition-colors duration-150 ease-out disabled:cursor-default disabled:opacity-30 {current === bar
-              ? 'border-accent bg-accent text-on-accent'
+              ? 'border-accent bg-accent text-on-accent transition-none'
               : inLoop(player, bar)
                 ? 'border-accent/40 bg-accent/10 text-accent hover:bg-accent/15'
                 : 'border-fg/8 bg-surface text-fg-2 hover:bg-raised hover:text-fg'}"
