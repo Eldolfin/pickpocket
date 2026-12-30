@@ -29,7 +29,20 @@ export type Song = {
   tags: string[]
   /** A newer reading of the video (history version id), not applied because the tab was edited by hand. */
   newer_reading?: string | null
+  /** YouTube numbers, null for videos downloaded before they were recorded (until re-run). */
+  youtube?: YouTubeStats | null
 }
+
+export type YouTubeStats = {
+  views: number | null
+  likes: number | null
+  comments: number | null // how many the video has
+  followers: number | null // channel subscribers
+  uploaded: string // YYYY-MM-DD, '' if unknown
+}
+export type YouTubeData = YouTubeStats & { description: string; chapters: { start: number; title: string }[] }
+/** A top comment of the video (untrusted text: render as text). */
+export type Comment = { author: string; text: string; likes: number; time: number | null; pinned: boolean; hearted: boolean }
 
 export type Page = {
   index: number
@@ -93,6 +106,8 @@ export type SongDetail = Song & {
   preview: string[]
   timings: BarTiming[]
   confidence: Confidence | null
+  youtube?: YouTubeData | null
+  comments?: Comment[]
 }
 
 export type VersionKind = 'ocr' | 'edit' | 'restore' | 'backup'
@@ -253,3 +268,6 @@ export const fmtEta = (s: number) =>
   s < 10 ? `${Math.max(1, Math.ceil(s))}s` : s < 60 ? `${Math.ceil(s / 5) * 5}s` : `${Math.ceil(s / 60)} min`
 
 export const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+/** A count in short form (12K, 3.4M). */
+export const fmtCount = (n: number) => compact.format(n)

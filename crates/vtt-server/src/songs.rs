@@ -55,6 +55,14 @@ impl AppState {
             "has_pdf": d.join("song.pdf").exists(),
             "running": self.song_status(&id, Status::Running),
             "queued": self.song_status(&id, Status::Queued),
+            // the numbers only: the description and chapters are in the song itself
+            "youtube": download::read_youtube(d).map(|y| json!({
+                "views": y.views,
+                "likes": y.likes,
+                "comments": y.comments,
+                "followers": y.followers,
+                "uploaded": y.uploaded,
+            })),
         });
         merge(&mut v, extra);
         v
@@ -221,6 +229,8 @@ pub(crate) async fn song(
             "typst": read_text(&d.join("song.typ")),
             "preview": preview(&d),
             "timings": read_timings(&d).bars,
+            "youtube": download::read_youtube(&d),
+            "comments": download::read_comments(&d),
         }),
     );
     Ok(Json(v))

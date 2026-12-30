@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Archive, ArrowRight, Clock, FileMusic, Layers, ListPlus, Loader2, Search, Star, TriangleAlert, Upload, X } from 'lucide-svelte'
+  import { Archive, ArrowRight, Clock, Eye, FileMusic, Layers, ListPlus, Loader2, Search, Star, ThumbsUp, TriangleAlert, Upload, X } from 'lucide-svelte'
   import { onMount } from 'svelte'
-  import { api, exportUrl, fmtTime, type Song } from './api'
+  import { api, exportUrl, fmtCount, fmtTime, type Song } from './api'
   import ChannelAvatar from './ChannelAvatar.svelte'
   import HeroEye from './HeroEye.svelte'
   import JobProgress from './JobProgress.svelte'
@@ -40,11 +40,13 @@
 
   // ------------------------------------------------ library: search, sort, filters
 
-  type Sort = 'added' | 'title' | 'artist'
+  type Sort = 'added' | 'title' | 'artist' | 'views' | 'likes'
   const SORTS: { key: Sort; label: string }[] = [
     { key: 'added', label: 'Date added' },
     { key: 'title', label: 'Title' },
     { key: 'artist', label: 'Artist' },
+    { key: 'views', label: 'Views' },
+    { key: 'likes', label: 'Likes' },
   ]
   const savedSort = localStorage.getItem('vtt.sort')
   let sort = $state<Sort>(SORTS.some((s) => s.key === savedSort) ? (savedSort as Sort) : 'added')
@@ -83,7 +85,11 @@
     const byTitle = (a: Song, b: Song) => collator.compare(a.title, b.title)
     if (sort === 'title') list.sort(byTitle)
     else if (sort === 'artist') list.sort((a, b) => collator.compare(artist(a), artist(b)) || byTitle(a, b))
-    else list.sort((a, b) => (b.added ?? 0) - (a.added ?? 0))
+    else if (sort === 'views' || sort === 'likes') {
+      // most first, unknown last
+      const key = sort
+      list.sort((a, b) => (b.youtube?.[key] ?? -1) - (a.youtube?.[key] ?? -1) || byTitle(a, b))
+    } else list.sort((a, b) => (b.added ?? 0) - (a.added ?? 0))
     return list
   })
   const filtering = $derived(!!query.trim() || favoritesOnly || !!tagFilter)
@@ -282,6 +288,12 @@
               <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><Clock size={12} class="text-fg-2" /> Queued</span>
             {:else if s.status === 'error' || (s.warnings?.length ?? 0) > 0}
               <span class="absolute top-3 right-3 inline-flex h-6 items-center gap-1.5 rounded-md bg-ink/85 px-2 text-xs text-fg"><TriangleAlert size={12} class="text-negative" /> Check</span>
+            {/if}
+            {#if s.youtube?.views != null || s.youtube?.likes != null}
+              <span class="absolute bottom-3 left-3 inline-flex h-6 items-center gap-3 rounded-md bg-ink/85 px-2 font-mono text-xs text-fg tabular-nums">
+                {#if s.youtube.views != null}<span class="inline-flex items-center gap-1.5" title="{s.youtube.views.toLocaleString()} views"><Eye size={12} class="text-fg-2" />{fmtCount(s.youtube.views)}</span>{/if}
+                {#if s.youtube.likes != null}<span class="inline-flex items-center gap-1.5" title="{s.youtube.likes.toLocaleString()} likes"><ThumbsUp size={12} class="text-fg-2" />{fmtCount(s.youtube.likes)}</span>{/if}
+              </span>
             {/if}
           </div>
           <div class="px-4 pt-3 pb-4">

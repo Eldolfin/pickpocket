@@ -103,7 +103,15 @@ async fn library_and_song() {
     // channel info missing from meta.json is read from yt-dlp's cached info.json
     std::fs::write(
         c._tmp.0.join(CASE).join("info.json"),
-        json!({"channel": "Some Channel", "avatar": "https://example.com/a.jpg"}).to_string(),
+        json!({"channel": "Some Channel", "avatar": "https://example.com/a.jpg",
+               "youtube": {"views": 1200, "likes": 34, "uploaded": "2024-01-31",
+                           "description": "1:23 solo"}})
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        c._tmp.0.join(CASE).join("comments.json"),
+        json!([{"author": "@a", "text": "<b>hi</b>", "likes": 3}]).to_string(),
     )
     .unwrap();
     let songs = c.json("GET", "/api/songs", None).await;
@@ -115,8 +123,13 @@ async fn library_and_song() {
     assert_eq!(song["running"], false);
     assert_eq!(song["channel"], "Some Channel");
     assert_eq!(song["avatar"], "https://example.com/a.jpg");
+    assert_eq!(song["youtube"]["views"], 1200);
+    assert!(song["youtube"].get("description").is_none());
     let id = song["id"].as_str().unwrap();
     let detail = c.json("GET", &format!("/api/songs/{id}"), None).await;
+    assert_eq!(detail["youtube"]["description"], "1:23 solo");
+    assert_eq!(detail["youtube"]["comments"], Value::Null);
+    assert_eq!(detail["comments"][0]["text"], "<b>hi</b>");
     assert!(detail["tab"].as_str().unwrap().starts_with("== Intro"));
     assert!(detail["confidence"].is_null()); // no confidence.json: not OCR'd here
     let preview = detail["preview"].as_array().unwrap();

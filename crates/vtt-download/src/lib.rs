@@ -12,12 +12,161 @@
 //! The channel (name, URL, avatar) is recorded too, for the library. The avatar isn't
 //! part of a video's metadata: it comes from a second, metadata-only yt-dlp call on the
 //! channel page, best effort (an empty string when it fails).
+//!
+//! So are the video's YouTube numbers and texts (views, likes, description, chapters...,
+//! see [`YouTube`]) and its top comments (`comments.json`). The comments come from a
+//! second yt-dlp call run in the background next to the download, capped in time: it
+//! never fails or holds up a job. A cached video gets them again (in the background too)
+//! when they are missing or over a day old.
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+/// How many top comments are kept.
+pub const MAX_COMMENTS: usize = 20;
+/// Longest a background metadata/comments request may run.
+const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
+/// Age after which a cached video's YouTube data is read again on a re-run.
+const REFRESH_AFTER: u64 = 24 * 3600;
+
+/// A video's YouTube data, from its yt-dlp metadata (kept in `info.json`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct YouTube {
+    pub views: Option<u64>,
+    pub likes: Option<u64>,
+    /// Number of comments on the video.
+    pub comments: Option<u64>,
+    /// Channel subscribers.
+    pub followers: Option<u64>,
+    /// Upload date, `YYYY-MM-DD` ("" if unknown).
+    pub uploaded: String,
+    pub description: String,
+    pub chapters: Vec<Chapter>,
+    /// When this was read (Unix seconds).
+    pub fetched: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chapter {
+    /// Start, in seconds.
+    pub start: f64,
+    pub title: String,
+}
+
+/// A top-level comment (`comments.json` is a list of them, top first).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Comment {
+    pub author: String,
+    pub text: String,
+    pub likes: u64,
+    /// When it was posted (Unix seconds), if known.
+    pub time: Option<i64>,
+    /// Pinned by the uploader.
+    pub pinned: bool,
+    /// Hearted by the uploader.
+    pub hearted: bool,
+}
+
+/// The YouTube data in a yt-dlp info dict.
+pub fn youtube_of(info: &serde_json::Value) -> YouTube {
+    let n = |k: &str| info[k].as_u64();
+    let uploaded = info["upload_date"]
+        .as_str()
+        .filter(|d| d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit()))
+        .map(|d| format!("{}-{}-{}", &d[..4], &d[4..6], &d[6..]))
+        .unwrap_or_default();
+    let chapters = info["chapters"]
+        .as_array()
+        .map(|cs| {
+            cs.iter()
+                .map(|c| Chapter {
+                    start: c["start_time"].as_f64().unwrap_or(0.0),
+                    title: c["title"].as_str().unwrap_or_default().to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    YouTube {
+        views: n("view_count"),
+        likes: n("like_count"),
+        comments: n("comment_count"),
+        followers: n("channel_follower_count"),
+        uploaded,
+        description: info["description"].as_str().unwrap_or_default().to_string(),
+        chapters,
+        fetched: unix_now(),
+    }
+}
+
+/// The top-level comments of a yt-dlp info dict (fetched with `--write-comments`), in
+/// its order (top first), at most [`MAX_COMMENTS`].
+pub fn comments_of(info: &serde_json::Value) -> Vec<Comment> {
+    info["comments"]
+        .as_array()
+        .map(|cs| {
+            cs.iter()
+                .filter(|c| c["parent"].as_str().is_none_or(|p| p == "root"))
+                .map(|c| Comment {
+                    author: c["author"].as_str().unwrap_or_default().to_string(),
+                    text: c["text"].as_str().unwrap_or_default().to_string(),
+                    likes: c["like_count"].as_u64().unwrap_or(0),
+                    time: c["timestamp"].as_i64(),
+                    pinned: c["is_pinned"].as_bool().unwrap_or(false),
+                    hearted: c["is_favorited"].as_bool().unwrap_or(false),
+                })
+                .filter(|c| !c.text.trim().is_empty())
+                .take(MAX_COMMENTS)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The YouTube data of a song folder (from its `info.json`), if recorded.
+pub fn read_youtube(dir: &Path) -> Option<YouTube> {
+    let mut info: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("info.json")).ok()?).ok()?;
+    serde_json::from_value(info.get_mut("youtube")?.take()).ok()
+}
+
+/// The top comments of a song folder (`comments.json`, empty when missing).
+pub fn read_comments(dir: &Path) -> Vec<Comment> {
+    std::fs::read_to_string(dir.join("comments.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
+}
+
+/// Write a file through a temporary one, so readers never see half of it, giving it
+/// modification time `mtime` if set.
+fn write_atomic(
+    path: &Path,
+    text: &str,
+    mtime: Option<std::time::SystemTime>,
+) -> std::io::Result<()> {
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text)?;
+    if let Some(t) = mtime {
+        std::fs::File::options()
+            .write(true)
+            .open(&tmp)?
+            .set_modified(t)?;
+    }
+    std::fs::rename(&tmp, path)
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DownloadedVideo {
@@ -51,10 +200,13 @@ struct CachedInfo {
     width: u32,
     height: u32,
     file: String,
+    /// Missing in videos cached before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    youtube: Option<YouTube>,
 }
 
 impl CachedInfo {
-    fn of(video: &DownloadedVideo) -> Self {
+    fn of(video: &DownloadedVideo, youtube: Option<YouTube>) -> Self {
         Self {
             id: video.id.clone(),
             title: video.title.clone(),
@@ -70,15 +222,25 @@ impl CachedInfo {
                 .file_name()
                 .map(|f| f.to_string_lossy().into_owned())
                 .unwrap_or_default(),
+            youtube,
         }
     }
 
+    /// Write `info.json`, keeping its date if it exists: it stands for when the song
+    /// was first added.
     fn write(&self, dir: &Path) -> std::io::Result<()> {
-        std::fs::write(
-            dir.join("info.json"),
-            serde_json::to_string_pretty(self).expect("json"),
+        let path = dir.join("info.json");
+        let mtime = path.metadata().and_then(|m| m.modified()).ok();
+        write_atomic(
+            &path,
+            &serde_json::to_string_pretty(self).expect("json"),
+            mtime,
         )
     }
+}
+
+fn read_info(dir: &Path) -> Option<CachedInfo> {
+    serde_json::from_str(&std::fs::read_to_string(dir.join("info.json")).ok()?).ok()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -153,11 +315,9 @@ pub fn playlist(url: &str) -> Result<Vec<PlaylistEntry>, DownloadError> {
     Ok(entries)
 }
 
-fn cached(work: &Path) -> Option<DownloadedVideo> {
-    let info: CachedInfo =
-        serde_json::from_str(&std::fs::read_to_string(work.join("info.json")).ok()?).ok()?;
-    let path = work.join(&info.file);
-    path.exists().then_some(DownloadedVideo {
+fn cached(work: &Path) -> Option<(DownloadedVideo, Option<YouTube>)> {
+    let info = read_info(work)?;
+    let video = DownloadedVideo {
         id: info.id,
         title: info.title,
         uploader: info.uploader,
@@ -167,8 +327,9 @@ fn cached(work: &Path) -> Option<DownloadedVideo> {
         duration: info.duration,
         width: info.width,
         height: info.height,
-        path,
-    })
+        path: work.join(&info.file),
+    };
+    video.path.exists().then_some((video, info.youtube))
 }
 
 /// Download the video (no audio needed) at up to `max_height`p into
@@ -180,12 +341,22 @@ pub fn download(
     on_progress: &mut dyn FnMut(f64),
 ) -> Result<DownloadedVideo, DownloadError> {
     std::fs::create_dir_all(out_dir)?;
-    if let Some(mut v) = video_id(url).and_then(|id| cached(&out_dir.join(id))) {
+    if let Some((mut v, youtube)) = video_id(url).and_then(|id| cached(&out_dir.join(id))) {
         if v.channel_url.is_empty() {
             // cached before channels were recorded: look them up once
             backfill_channel(url, &mut v);
         }
+        if youtube.is_none_or(|y| unix_now().saturating_sub(y.fetched) > REFRESH_AFTER)
+            && let Some(dir) = v.path.parent()
+        {
+            refresh_youtube(url, dir);
+        }
         return Ok(v);
+    }
+    if let Some(id) = video_id(url) {
+        let dir = out_dir.join(id);
+        std::fs::create_dir_all(&dir)?;
+        fetch_comments(url, &dir);
     }
     let format = format!(
         "bestvideo[height<={max_height}][ext=mp4]/bestvideo[height<={max_height}]/best[height<={max_height}]/best"
@@ -245,7 +416,7 @@ pub fn download(
         path: file.clone(),
     };
     if let Some(dir) = file.parent() {
-        CachedInfo::of(&video).write(dir)?;
+        CachedInfo::of(&video, Some(youtube_of(&info))).write(dir)?;
     }
     Ok(video)
 }
@@ -355,20 +526,98 @@ fn backfill_channel(url: &str, video: &mut DownloadedVideo) {
     video.channel = channel;
     video.channel_url = channel_url;
     if let Some(dir) = video.path.parent() {
-        // keep its date: it stands for when the song was first added
-        let path = dir.join("info.json");
-        let mtime = path.metadata().and_then(|m| m.modified()).ok();
-        if let Err(e) = CachedInfo::of(video).write(dir) {
+        let youtube = read_info(dir).and_then(|i| i.youtube);
+        if let Err(e) = CachedInfo::of(video, youtube).write(dir) {
             tracing::warn!("could not update info.json: {e}");
-        } else if let Some(t) = mtime
-            && let Err(e) = std::fs::File::options()
-                .write(true)
-                .open(&path)
-                .and_then(|f| f.set_modified(t))
-        {
-            tracing::warn!("could not keep the date of info.json: {e}");
         }
     }
+}
+
+/// The yt-dlp info dict of a video, metadata only (with its top comments if
+/// `comments`), or `None` when that fails or takes longer than [`FETCH_TIMEOUT`].
+fn fetch_info(url: &str, comments: bool) -> Option<serde_json::Value> {
+    use std::io::Read;
+    let mut cmd = yt_dlp().ok()?;
+    cmd.args(["-j", "--skip-download", "--no-playlist", "--no-warnings"])
+        .args(["--socket-timeout", "15"]);
+    if comments {
+        // top-level comments only, sorted by top; a failure there still prints the rest
+        let args =
+            format!("youtube:max_comments={MAX_COMMENTS},{MAX_COMMENTS},0,0;comment_sort=top");
+        cmd.args([
+            "--write-comments",
+            "--ignore-errors",
+            "--extractor-args",
+            &args,
+        ]);
+    }
+    let mut child = cmd
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.read_to_end(&mut out);
+        out
+    });
+    let deadline = Instant::now() + FETCH_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(250)),
+            _ => {
+                // the reader may stay blocked if a grandchild holds the pipe: leave it
+                let _ = child.kill();
+                let _ = child.wait();
+                tracing::warn!("gave up reading the YouTube data of {url}");
+                return None;
+            }
+        }
+    }
+    let out = reader.join().ok()?;
+    serde_json::from_slice(&out).ok()
+}
+
+fn write_comments(dir: &Path, comments: &[Comment]) {
+    let text = serde_json::to_string_pretty(comments).expect("json");
+    if let Err(e) = write_atomic(&dir.join("comments.json"), &text, None) {
+        tracing::warn!("could not write comments.json: {e}");
+    }
+}
+
+/// Fetch the top comments of a video into `dir/comments.json`, in the background (best
+/// effort: nothing is written when it fails).
+fn fetch_comments(url: &str, dir: &Path) {
+    let (url, dir) = (url.to_string(), dir.to_path_buf());
+    std::thread::spawn(move || {
+        if let Some(info) = fetch_info(&url, true) {
+            write_comments(&dir, &comments_of(&info));
+        }
+    });
+}
+
+/// Read a cached video's YouTube data and top comments again, in the background, into
+/// its `info.json` and `comments.json` (best effort).
+fn refresh_youtube(url: &str, dir: &Path) {
+    let (url, dir) = (url.to_string(), dir.to_path_buf());
+    std::thread::spawn(move || {
+        let Some(info) = fetch_info(&url, true) else {
+            return;
+        };
+        if let Some(mut cached) = read_info(&dir) {
+            cached.youtube = Some(youtube_of(&info));
+            if let Err(e) = cached.write(&dir) {
+                tracing::warn!("could not update info.json: {e}");
+            }
+        }
+        if info["comments"].is_array() {
+            write_comments(&dir, &comments_of(&info));
+        }
+    });
 }
 
 /// Cache directory for helper binaries (`~/.cache/video-to-tab`, or the platform's).
@@ -453,8 +702,52 @@ fn yt_dlp() -> Result<Command, DownloadError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{avatar_of, channel_of, playlist_id, video_id};
+    use super::{avatar_of, channel_of, comments_of, playlist_id, video_id, youtube_of};
     use serde_json::json;
+
+    #[test]
+    fn youtube_data() {
+        let info = json!({
+            "view_count": 1234, "like_count": 56, "comment_count": 7,
+            "channel_follower_count": 89000, "upload_date": "20240131",
+            "description": "Tab: https://x\n1:23 solo",
+            "chapters": [{"start_time": 0.0, "end_time": 83.0, "title": "Intro"},
+                         {"start_time": 83.0, "end_time": 120.0, "title": "Solo"}]
+        });
+        let y = youtube_of(&info);
+        assert_eq!(
+            (y.views, y.likes, y.comments),
+            (Some(1234), Some(56), Some(7))
+        );
+        assert_eq!(y.followers, Some(89000));
+        assert_eq!(y.uploaded, "2024-01-31");
+        assert_eq!(y.chapters.len(), 2);
+        assert_eq!(y.chapters[1].title, "Solo");
+        assert_eq!(y.chapters[1].start, 83.0);
+        let y = youtube_of(&json!({"upload_date": "NA"}));
+        assert_eq!((y.views, y.uploaded.as_str()), (None, ""));
+        assert!(y.chapters.is_empty());
+    }
+
+    #[test]
+    fn comments() {
+        let info = json!({"comments": [
+            {"author": "@a", "text": "great", "like_count": 10, "timestamp": 1700000000,
+             "is_pinned": true, "parent": "root"},
+            {"author": "@b", "text": "reply", "like_count": 3, "parent": "abc"},
+            {"author": "@c", "text": "  ", "parent": "root"},
+            {"author": "@d", "text": "thanks", "is_favorited": true, "parent": "root"}
+        ]});
+        let c = comments_of(&info);
+        assert_eq!(c.len(), 2);
+        assert_eq!(
+            (c[0].author.as_str(), c[0].likes, c[0].pinned),
+            ("@a", 10, true)
+        );
+        assert_eq!(c[0].time, Some(1700000000));
+        assert!(c[1].hearted && c[1].time.is_none());
+        assert!(comments_of(&json!({})).is_empty());
+    }
 
     #[test]
     fn channel() {

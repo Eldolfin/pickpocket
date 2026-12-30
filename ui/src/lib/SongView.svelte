@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { Archive, Download, ExternalLink, FileText, Fullscreen, History as HistoryIcon, Layers, Loader2, Pencil, RefreshCw, RotateCcw, Star, Trash2, TriangleAlert, X } from 'lucide-svelte'
+  import { Archive, CalendarDays, Download, ExternalLink, Eye, FileText, Fullscreen, History as HistoryIcon, Layers, Loader2, MessageSquare, Pencil, RefreshCw, RotateCcw, Star, ThumbsUp, Trash2, TriangleAlert, X } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
   import { openPalette, registerActions, shortcutHint } from './actions.svelte'
-  import { api, exportUrl, fmtTime, TUNINGS, type SongDetail, type SongMeta } from './api'
+  import { api, exportUrl, fmtCount, fmtTime, TUNINGS, type SongDetail, type SongMeta } from './api'
   import BarNav from './BarNav.svelte'
   import ChannelAvatar from './ChannelAvatar.svelte'
   import Editor from './Editor.svelte'
@@ -17,6 +17,7 @@
   import TagEditor from './TagEditor.svelte'
   import Teleprompter from './Teleprompter.svelte'
   import TabPlayer from './TabPlayer.svelte'
+  import VideoAbout from './VideoAbout.svelte'
   import VideoPlayer from './VideoPlayer.svelte'
   import { allTags, go, library, refreshLibrary, setLibrary, startJob } from './state.svelte'
 
@@ -150,6 +151,8 @@
   )
 
   const channel = $derived(song ? song.channel || song.uploader : '')
+  const yt = $derived(song?.youtube)
+  const uploaded = $derived(yt?.uploaded ? new Date(`${yt.uploaded}T00:00:00`).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '')
 
   const tabs = [
     { key: 'sheet', label: 'Sheet', icon: FileText },
@@ -208,7 +211,16 @@
             >
               <ChannelAvatar src={song.avatar} name={channel} size={24} />
               <span class="truncate">{channel}</span>
+              {#if yt?.followers != null}<span class="shrink-0 text-fg-3"><span class="font-mono tabular-nums">{fmtCount(yt.followers)}</span> subscribers</span>{/if}
             </svelte:element>
+          {/if}
+          {#if yt && (yt.views != null || yt.likes != null || yt.comments != null || uploaded)}
+            <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-3">
+              {#if yt.views != null}<span class="inline-flex items-center gap-1.5" title="{yt.views.toLocaleString()} views"><Eye size={14} /><span><span class="font-mono tabular-nums">{fmtCount(yt.views)}</span> views</span></span>{/if}
+              {#if yt.likes != null}<span class="inline-flex items-center gap-1.5" title="{yt.likes.toLocaleString()} likes"><ThumbsUp size={14} /><span><span class="font-mono tabular-nums">{fmtCount(yt.likes)}</span> likes</span></span>{/if}
+              {#if yt.comments != null}<span class="inline-flex items-center gap-1.5" title="{yt.comments.toLocaleString()} comments"><MessageSquare size={14} /><span><span class="font-mono tabular-nums">{fmtCount(yt.comments)}</span> comments</span></span>{/if}
+              {#if uploaded}<span class="inline-flex items-center gap-1.5" title="Uploaded on YouTube"><CalendarDays size={14} />{uploaded}</span>{/if}
+            </div>
           {/if}
           <div class="mt-3 flex flex-wrap items-center gap-2">
             <button
@@ -282,6 +294,9 @@
             <VideoPlayer {id} {player} />
             <div class="mt-3"><Fretboard timings={song.timings ?? []} video={player} tuning={song.tuning} capo={song.capo} /></div>
             <div class="mt-3"><BarNav text={song.tab} timings={song.timings ?? []} {player} /></div>
+            {#if song.youtube?.description || song.comments?.length}
+              <div class="mt-3"><VideoAbout youtube={song.youtube} comments={song.comments} duration={song.duration} {player} /></div>
+            {/if}
           </div>
           <SheetPreview song={id} pages={song.preview} version={sheetKey(song)} />
         </div>
