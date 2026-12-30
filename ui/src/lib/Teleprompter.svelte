@@ -4,6 +4,7 @@
   import { registerActions, shortcutHint } from './actions.svelte'
   import type { BarTiming } from './api'
   import { player as synth } from './playback.svelte'
+  import SoundPicker from './SoundPicker.svelte'
   import { slotAt, slotStart, timingAt, type YouTubePlayer } from './player.svelte'
   import type { Bar, Score } from './tab'
 
@@ -292,6 +293,7 @@
       <span class="hidden truncate text-xs text-fg-3 sm:inline">No bar timings for this song: follow the synth instead</span>
     {:else if source === 'synth'}
       <span class="hidden text-xs text-fg-3 tabular-nums sm:inline">{synth.bpm} BPM</span>
+      <SoundPicker compact />
     {/if}
     <div class="ml-auto flex items-center gap-1">
       <button class="grid size-9 place-items-center rounded-lg text-fg-2 transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:opacity-30" onclick={() => resize(-1)} disabled={size <= SIZES[0]} title="Smaller" aria-label="Smaller"><AArrowDown size={18} /></button>

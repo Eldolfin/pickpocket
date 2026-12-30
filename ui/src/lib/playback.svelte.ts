@@ -1,57 +1,13 @@
-// Tab playback: a plucked-string synth (Karplus-Strong, rendered into AudioBuffers)
-// and a look-ahead scheduler on the Web Audio clock. Every slot is an eighth note.
+// Tab playback: a look-ahead scheduler of plucked notes (the guitar sound: sound.svelte.ts)
+// on the Web Audio clock. Every slot is an eighth note.
 
 import { untrack } from 'svelte'
+import { sound } from './sound.svelte'
 import { parseTab, type Score, type Slot } from './tab'
 
 const TUNING = [64, 59, 55, 50, 45, 40] // MIDI notes of strings 1 (high e) .. 6 (low E)
 const LOOKAHEAD = 0.15 // seconds scheduled ahead of the audio clock
 const TICK = 25 // ms between scheduler runs
-
-// ---------------------------------------------------------------- synth
-
-const buffers = new Map<number, AudioBuffer>()
-
-/** Karplus-Strong pluck of a MIDI note, rendered once and cached. `muted`: a dead note,
- * the string damped by the fretting hand: a short dull click. */
-function pluck(ctx: AudioContext, midi: number, muted = false): AudioBuffer {
-  const key = muted ? -midi : midi
-  const cached = buffers.get(key)
-  if (cached) return cached
-  const sr = ctx.sampleRate
-  const freq = 440 * 2 ** ((midi - 69) / 12)
-  const t60 = muted ? 0.05 : Math.min(5, 3.2 * (110 / freq) ** 0.5) // low strings ring longer
-  const dur = muted ? 0.08 : Math.min(4, t60)
-  const len = Math.floor(sr * dur)
-  const out = new Float32Array(len)
-  const period = sr / freq
-  const delay = period - 0.5 // the two-point average adds half a sample
-  const decay = 0.001 ** (1 / (t60 * freq))
-  // excitation: one period of low-passed noise, without DC
-  const init = Math.ceil(period) + 1
-  let lp = 0
-  let mean = 0
-  for (let i = 0; i < init; i++) {
-    lp += (muted ? 0.2 : 0.5) * (Math.random() * 2 - 1 - lp)
-    out[i] = lp
-    mean += lp / init
-  }
-  for (let i = 0; i < init; i++) out[i] = (out[i] - mean) * 0.9
-  for (let n = init; n < len; n++) {
-    const t = n - delay // fractional delay by linear interpolation
-    const i0 = Math.floor(t)
-    const f = t - i0
-    const a = out[i0] * (1 - f) + out[i0 + 1] * f
-    const b = out[i0 - 1] * (1 - f) + out[i0] * f
-    out[n] = decay * 0.5 * (a + b)
-  }
-  const fade = Math.min(len, Math.floor(sr * (muted ? 0.03 : 0.05)))
-  for (let i = 0; i < fade; i++) out[len - 1 - i] *= i / fade
-  const buf = ctx.createBuffer(1, len, sr)
-  buf.copyToChannel(out, 0)
-  buffers.set(key, buf)
-  return buf
-}
 
 // ---------------------------------------------------------------- player
 
@@ -90,16 +46,8 @@ class Player {
   private audio() {
     if (!this.ctx) {
       const ctx = new AudioContext()
-      // a little body and some headroom for six-note chords
-      const tone = ctx.createBiquadFilter()
-      tone.type = 'lowpass'
-      tone.frequency.value = 4500
-      const comp = ctx.createDynamicsCompressor()
-      const master = ctx.createGain()
-      master.gain.value = 0.6
-      tone.connect(comp).connect(master).connect(ctx.destination)
       this.ctx = ctx
-      this.out = tone
+      this.out = sound.output(ctx)
     }
     return this.ctx
   }
@@ -209,7 +157,7 @@ class Player {
           // a muted click, and the string stops ringing
           this.damp(s, this.nextTime)
           const src = ctx.createBufferSource()
-          src.buffer = pluck(ctx, TUNING[s], true)
+          src.buffer = sound.pluck(ctx, TUNING[s], true)
           const g = ctx.createGain()
           g.gain.value = 0.4
           src.connect(g).connect(this.out)
@@ -219,7 +167,7 @@ class Player {
         if (n.into && this.ringing[s] && this.link(s, n.into, TUNING[s] + n.fret, step)) continue
         this.damp(s, this.nextTime)
         const src = ctx.createBufferSource()
-        src.buffer = pluck(ctx, TUNING[s] + n.fret)
+        src.buffer = sound.pluck(ctx, TUNING[s] + n.fret)
         const g = ctx.createGain()
         g.gain.value = 0.5
         src.connect(g).connect(this.out)

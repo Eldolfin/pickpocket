@@ -3,6 +3,7 @@
   import { onDestroy } from 'svelte'
   import { registerActions, shortcutHint } from './actions.svelte'
   import { player } from './playback.svelte'
+  import SoundPicker from './SoundPicker.svelte'
   import type { Bar } from './tab'
 
   // `text`: the tab text to play; `showTab`: also draw the tab with a playback cursor
@@ -113,6 +114,7 @@
       />
       <span class="text-xs">BPM</span>
     </label>
+    <SoundPicker />
     <span class="ml-auto text-xs text-fg-3 tabular-nums">
       {#if curBar}
         {#if curBar.section}<span class="text-fg-2">{curBar.section}</span> ·{/if}
