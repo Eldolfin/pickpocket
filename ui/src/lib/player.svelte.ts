@@ -115,6 +115,19 @@ export class YouTubePlayer {
     this.#reported = { ...this.#reported, time: t, at: performance.now() }
   }
 
+  /** Whether its iframe is shown (it can play). */
+  get attached() {
+    return this.#iframe != null
+  }
+
+  play() {
+    if (!this.playing) this.togglePlay()
+  }
+
+  pause() {
+    if (this.playing) this.togglePlay()
+  }
+
   /** Pause, or play from where it is. */
   togglePlay() {
     this.#reported = { ...this.#reported, time: this.#now(), at: performance.now() }

@@ -176,7 +176,7 @@
 
   function setSource(s: 'video' | 'synth') {
     if (s === source) return
-    if (source === 'synth') synth.pause()
+    if (source === 'synth') synth.locked ? synth.stop() : synth.pause() // (locked: it would come back with the video)
     else if (player.playing) player.togglePlay()
     source = s
   }
@@ -291,7 +291,7 @@
     {#if source === 'video' && timings.length === 0}
       <span class="hidden truncate text-xs text-fg-3 sm:inline">No bar timings for this song: follow the synth instead</span>
     {:else if source === 'synth'}
-      <span class="hidden text-xs text-fg-3 tabular-nums sm:inline">{synth.bpm} BPM</span>
+      <span class="hidden text-xs text-fg-3 tabular-nums sm:inline">{synth.locked ? 'In time with the video' : `${synth.bpm} BPM`}</span>
     {/if}
     <div class="ml-auto flex items-center gap-1">
       <button class="grid size-9 place-items-center rounded-lg text-fg-2 transition-colors duration-150 ease-out hover:bg-raised hover:text-fg disabled:opacity-30" onclick={() => resize(-1)} disabled={size <= SIZES[0]} title="Smaller" aria-label="Smaller"><AArrowDown size={18} /></button>

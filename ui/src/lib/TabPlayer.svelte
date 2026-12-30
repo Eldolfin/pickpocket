@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Gauge, Pause, Play, Square } from 'lucide-svelte'
+  import { Gauge, Pause, Play, Square, Video } from 'lucide-svelte'
   import { onDestroy } from 'svelte'
   import { registerActions, shortcutHint } from './actions.svelte'
   import { player } from './playback.svelte'
@@ -93,12 +93,17 @@
     <button
       class="grid size-8 place-items-center rounded-full border border-fg/8 bg-raised text-fg-2 transition-colors duration-150 ease-out hover:bg-raised-hover hover:text-fg disabled:pointer-events-none disabled:opacity-40"
       onclick={() => player.stop()}
-      disabled={!player.playing && player.position === 0}
+      disabled={!player.playing && !player.locked && player.position === 0}
       title="Stop"
       aria-label="Stop"
     >
       <Square size={12} fill="currentColor" />
     </button>
+    {#if player.locked}
+      <span class="flex h-7 items-center gap-2 text-xs text-fg-3" title="The synth plays each bar at its time in the video: pause, seek, loop and speed apply to both">
+        <Video size={16} /> In time with the video
+      </span>
+    {:else}
     <label class="flex items-center gap-2 text-fg-3" title="Tempo (quarter notes per minute)">
       <Gauge size={16} />
       <input type="range" min="30" max="240" step="1" bind:value={player.bpm} class="w-28 accent-accent sm:w-36" />
@@ -113,6 +118,7 @@
       />
       <span class="text-xs">BPM</span>
     </label>
+    {/if}
     <span class="ml-auto text-xs text-fg-3 tabular-nums">
       {#if curBar}
         {#if curBar.section}<span class="text-fg-2">{curBar.section}</span> ·{/if}

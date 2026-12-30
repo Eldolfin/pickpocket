@@ -11,6 +11,7 @@
   import History from './History.svelte'
   import PagesView from './PagesView.svelte'
   import { dropSong, sheetKey, takeSong } from './prefetch'
+  import { player as synth } from './playback.svelte'
   import { YouTubePlayer } from './player.svelte'
   import { faster, nextSection, previousSection, sectionPlayings, sectionStarts, slower, toggleLoop } from './practice'
   import SheetPreview from './SheetPreview.svelte'
@@ -27,6 +28,8 @@
   let prompter = $state(false) // the fullscreen teleprompter
   let meta = $state<SongMeta>({ title: '', music: '', arranged: '', tempo: null, time: '4/4', tuning: 'standard', capo: 0 })
   const player = new YouTubePlayer()
+  // the synth follows this video (every view of the song shares both)
+  $effect(() => synth.follow(player, song?.timings ?? []))
 
   let first = true
   async function load() {
