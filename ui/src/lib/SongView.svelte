@@ -293,10 +293,10 @@
           <div class="lg:sticky lg:top-5 lg:max-h-[calc(100vh-2.5rem)] lg:self-start lg:overflow-y-auto">
             <VideoPlayer {id} {player} />
             <div class="mt-3"><Fretboard timings={song.timings ?? []} video={player} tuning={song.tuning} capo={song.capo} /></div>
-            <div class="mt-3"><BarNav text={song.tab} timings={song.timings ?? []} {player} /></div>
             {#if song.youtube?.description || song.comments?.length}
               <div class="mt-3"><VideoAbout youtube={song.youtube} comments={song.comments} duration={song.duration} {player} /></div>
             {/if}
+            <div class="mt-3"><BarNav text={song.tab} timings={song.timings ?? []} {player} /></div>
           </div>
           <SheetPreview song={id} pages={song.preview} version={sheetKey(song)} />
         </div>
