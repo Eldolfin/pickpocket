@@ -1,0 +1,12 @@
+{
+  "title": "The Winner Takes It All - ABBA - Synthetic test video",
+  "uploader": "pickpocket",
+  "time_tolerance": 1.0,
+  "pages": [
+    [0.0, 7.75, "Intro"],
+    [8.0, 15.75, "Intro"],
+    [16.0, 23.75, "Verse 1"],
+    [24.0, 31.75, "Verse 1"],
+    [32.0, 39.75, "Chorus"]
+  ]
+}

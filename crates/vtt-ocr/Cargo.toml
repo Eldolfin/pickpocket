@@ -1,0 +1,26 @@
+[package]
+name = "vtt-ocr"
+description = "pickpocket: OCR engines (tesseract, ocrs) behind one trait"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+vtt-cv.workspace = true
+vtt-download = { workspace = true, optional = true }
+ocrs = { version = "0.14", optional = true }
+rten = { version = "0.28", optional = true }
+rten-imageproc = { version = "0.28", optional = true }
+thiserror.workspace = true
+
+[features]
+default = ["tesseract"]
+# OCR with libtesseract (C API, linked via pkg-config)
+tesseract = []
+# OCR with ocrs (pure Rust neural models, fetched on first use); select with VTT_OCR=ocrs
+ocrs = ["dep:ocrs", "dep:rten", "dep:rten-imageproc", "dep:vtt-download"]
+
+[build-dependencies]
+pkg-config = "0.3.34"

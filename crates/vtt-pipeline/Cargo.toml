@@ -1,0 +1,50 @@
+[package]
+name = "vtt-pipeline"
+description = "pickpocket: the whole pipeline, YouTube URL -> tab text -> Typst/PDF"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+vtt-model.workspace = true
+vtt-cv.workspace = true
+vtt-ocr.workspace = true
+vtt-download.workspace = true
+vtt-history.workspace = true
+vtt-typst.workspace = true
+vtt-events.workspace = true
+vtt-pages.workspace = true
+vtt-glyphs.workspace = true
+vtt-strip.workspace = true
+vtt-bars.workspace = true
+vtt-timing.workspace = true
+vtt-learn.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# the test case generator (examples/synth_cases.rs)
+ab_glyph = "0.2.33"
+ttf-parser = "0.25.1"
+typst-assets = { version = "0.15.1", features = ["fonts"] }
+image.workspace = true
+libtest-mimic.workspace = true
+lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
+regex.workspace = true
+
+[[test]]
+name = "cases"
+harness = false
+
+[features]
+default = ["embedded-typst", "tesseract"]
+# OCR with libtesseract (C API, linked via pkg-config)
+tesseract = ["vtt-ocr/tesseract"]
+# OCR with ocrs (pure Rust neural models, fetched on first use); select with VTT_OCR=ocrs
+ocrs = ["vtt-ocr/ocrs"]
+# compile Typst in-process (otherwise the `typst` CLI is used)
+embedded-typst = ["vtt-typst/embedded-typst"]

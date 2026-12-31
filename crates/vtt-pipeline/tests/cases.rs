@@ -1,0 +1,373 @@
+//! End-to-end checks on `tests/cases/*` (language-neutral test data, see
+//! `tests/cases/README.md`); every case/check pair is its own test.
+
+use libtest_mimic::{Arguments, Failed, Trial};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use vtt_bars as bars;
+use vtt_cv::image;
+use vtt_model::Technique as TabTechnique;
+use vtt_model::tabtext;
+use vtt_ocr as ocr;
+use vtt_ocr::Ocr;
+use vtt_pages as pages;
+use vtt_typst as typst;
+
+#[derive(Debug, Deserialize)]
+#[allow(dead_code)]
+struct CaseData {
+    title: String,
+    uploader: String,
+    time_tolerance: f64,
+    pages: Vec<(f64, f64, String)>,
+}
+
+#[derive(Debug, Clone)]
+struct Case {
+    dir: PathBuf,
+}
+
+impl Case {
+    fn name(&self) -> String {
+        self.dir.file_name().unwrap().to_string_lossy().into_owned()
+    }
+    fn data(&self) -> CaseData {
+        serde_json::from_str(&std::fs::read_to_string(self.dir.join("case.json")).unwrap()).unwrap()
+    }
+    fn read(&self, file: &str) -> String {
+        std::fs::read_to_string(self.dir.join(file)).unwrap()
+    }
+}
+
+fn cases() -> Vec<Case> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/cases");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.join("case.json").exists())
+        .collect();
+    dirs.sort();
+    dirs.into_iter().map(|dir| Case { dir }).collect()
+}
+
+fn check(cond: bool, msg: impl FnOnce() -> String) -> Result<(), Failed> {
+    if cond { Ok(()) } else { Err(msg().into()) }
+}
+
+/// Page detection on the small offline clip: same pages (times within tolerance, labels).
+fn pages_found(case: &Case) -> Result<(), Failed> {
+    let data = case.data();
+    let dir = tempdir(&format!("pages-{}", case.name()));
+    let got = pages::extract_pages(
+        &case.dir.join("video.mp4"),
+        &dir,
+        &pages::Options::default(),
+        engine().as_ref(),
+        &mut |_| {},
+        &mut |_| {},
+    )?;
+    let got: Vec<(f64, f64, String)> = got.into_iter().map(|p| (p.start, p.end, p.label)).collect();
+    let tol = data.time_tolerance;
+    check(got.len() == data.pages.len(), || {
+        format!(
+            "{} pages, expected {}: {got:?}",
+            got.len(),
+            data.pages.len()
+        )
+    })?;
+    for (g, e) in got.iter().zip(&data.pages) {
+        let ok = (g.0 - e.0).abs() <= tol && (g.1 - e.1).abs() <= tol && g.2 == e.2;
+        check(ok, || format!("got {g:?}, expected {e:?}"))?;
+    }
+    Ok(())
+}
+
+/// `tab.txt` parses and prints back identically.
+fn tabtext_round_trip(case: &Case) -> Result<(), Failed> {
+    let text = case.read("tab.txt");
+    let tab = tabtext::parse(&text).map_err(|e| e.to_string())?;
+    let printed = tab.to_string();
+    check(printed == text, || diff(&text, &printed))
+}
+
+/// `song.typ` generated from `tab.txt` is identical; it compiles to a PDF.
+fn typst_source(case: &Case) -> Result<(), Failed> {
+    let data = case.data();
+    let (title, music, arranged) = typst::song_meta(&data.title, &data.uploader);
+    let typ = typst::to_typst(&case.read("tab.txt"), &title, &music, &arranged);
+    let expected = case.read("song.typ");
+    check(typ == expected, || diff(&expected, &typ))?;
+    let dir = tempdir(&format!("typst-{}", case.name()));
+    let path = dir.join("song.typ");
+    std::fs::write(&path, &typ)?;
+    let pdf = typst::compile_pdf(&path)?;
+    check(std::fs::read(&pdf)?.starts_with(b"%PDF"), || {
+        "not a PDF".into()
+    })
+}
+
+fn tempdir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("vtt-tests-{}", std::process::id()))
+        .join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// The OCR engine, shared by all tests (dropped before exit, see `main`).
+static OCR: Mutex<Option<Arc<dyn Ocr>>> = Mutex::new(None);
+
+fn engine() -> Arc<dyn Ocr> {
+    OCR.lock()
+        .unwrap()
+        .get_or_insert_with(|| Arc::from(ocr::default_engine().expect("OCR engine")))
+        .clone()
+}
+
+type Shared = Arc<OnceLock<Result<String, String>>>;
+static OCR_TEXT: LazyLock<Mutex<HashMap<String, Shared>>> = LazyLock::new(Default::default);
+
+/// The tab text read from the case's strips (computed once, shared by the OCR tests).
+fn ocr_text(case: &Case) -> Result<String, Failed> {
+    let cell = OCR_TEXT
+        .lock()
+        .unwrap()
+        .entry(case.name())
+        .or_default()
+        .clone();
+    cell.get_or_init(|| {
+        let mut strips: Vec<PathBuf> = std::fs::read_dir(case.dir.join("strips"))
+            .map_err(|e| e.to_string())?
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "webp"))
+            .collect();
+        strips.sort();
+        let images = strips
+            .iter()
+            .map(|p| image::load_bgr(p))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        let mut tabs = bars::read_strips(&images, engine().as_ref()).map_err(|e| e.to_string())?;
+        let (merged, _) = bars::merge_bars(&mut tabs);
+        let labels: Vec<String> = case.data().pages.into_iter().map(|p| p.2).collect();
+        let tab = bars::format_tab(&merged, &tabs, &labels);
+        // the per-note confidences line up with the notes of the tab text
+        let mut confidence = bars::note_confidences(&merged, &tab);
+        // and each is located on a strip (for the review mode)
+        let pages: Vec<usize> = (0..tabs.len()).collect();
+        bars::locate_notes(&mut confidence, &tabs, &pages);
+        if let Some(n) = confidence.notes.iter().find(|n| {
+            n.page.is_none_or(|p| p >= tabs.len())
+                || n.bbox.is_none_or(|[x, y, w, h]| {
+                    !(x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0 && x + w <= 1.0 && y + h <= 1.0)
+                })
+        }) {
+            return Err(format!("note not located on its strip: {n:?}"));
+        }
+        let mut want = vec![];
+        for bar in tab.blocks.iter().flat_map(|b| &b.bars) {
+            for (e, ev) in bar.events.iter().enumerate() {
+                for (k, n) in ev.notes.iter().enumerate() {
+                    want.push((bar.number, e, k, n.fret, n.string));
+                }
+            }
+        }
+        let got: Vec<_> = confidence
+            .notes
+            .iter()
+            .map(|n| (n.bar, n.event, n.note, n.fret, n.string))
+            .collect();
+        if got != want
+            || confidence
+                .notes
+                .iter()
+                .any(|n| !(0.0..=1.0).contains(&n.confidence))
+        {
+            return Err("confidence.json doesn't match the tab".to_string());
+        }
+        Ok(tab.to_string())
+    })
+    .clone()
+    .map_err(Failed::from)
+}
+
+fn without_chords(text: &str) -> String {
+    regex::Regex::new(r"@\S+ ")
+        .unwrap()
+        .replace_all(text, "")
+        .into_owned()
+}
+
+/// Notes, bars, repeats, sections.
+fn ocr_notes(case: &Case) -> Result<(), Failed> {
+    let (got, want) = (
+        without_chords(&ocr_text(case)?),
+        without_chords(&case.read("tab.txt")),
+    );
+    check(got == want, || diff(&want, &got))
+}
+
+/// Everything, chord names included.
+fn ocr_chords(case: &Case) -> Result<(), Failed> {
+    let (got, want) = (ocr_text(case)?, case.read("tab.txt"));
+    check(got == want, || diff(&want, &got))
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Technique {
+    bar: i64,
+    string: u8,
+    from: u32,
+    to: u32,
+    kind: String,
+}
+
+/// `techniques.json` (expected slides / hammer-ons / pull-offs) is well formed and
+/// refers to bars of `tab.txt`.
+fn techniques(case: &Case) -> Result<(), Failed> {
+    let path = case.dir.join("techniques.json");
+    if !path.exists() {
+        return Ok(());
+    }
+    let list: Vec<Technique> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    let tab = tabtext::parse(&case.read("tab.txt")).map_err(|e| e.to_string())?;
+    let bars: Vec<i64> = tab
+        .blocks
+        .iter()
+        .flat_map(|b| &b.bars)
+        .map(|b| b.number)
+        .collect();
+    for t in &list {
+        let ok = bars.contains(&t.bar)
+            && (1..=6).contains(&t.string)
+            && t.from != t.to
+            && match t.kind.as_str() {
+                "slide" => true,
+                "hammer" => t.to > t.from,
+                "pull" => t.to < t.from,
+                _ => false,
+            };
+        check(ok, || format!("invalid technique: {t:?}"))?;
+    }
+    Ok(())
+}
+
+/// The techniques of a tab text, in `techniques.json` form: each note with a technique
+/// joined to the next note on its string in the bar.
+fn tab_techniques(text: &str) -> Result<Vec<Technique>, Failed> {
+    let tab = tabtext::parse(text).map_err(|e| e.to_string())?;
+    let mut out = vec![];
+    for bar in tab.blocks.iter().flat_map(|b| &b.bars) {
+        let notes: Vec<_> = bar.events.iter().flat_map(|e| &e.notes).collect();
+        for (i, n) in notes.iter().enumerate() {
+            let Some(t) = n.technique else { continue };
+            let Some(next) = notes[i + 1..].iter().find(|m| m.string == n.string) else {
+                continue;
+            };
+            let kind = match t {
+                TabTechnique::Slide | TabTechnique::ShiftSlide => "slide",
+                TabTechnique::Hammer => "hammer",
+                TabTechnique::Pull => "pull",
+            };
+            out.push(Technique {
+                bar: bar.number,
+                string: n.string,
+                from: n.fret,
+                to: next.fret,
+                kind: kind.into(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Techniques read by the OCR against `techniques.json`, all cases at once: prints a
+/// precision/recall table and fails unless exactly those drawn are found (cases without
+/// `techniques.json` have none). A detection matches an expected technique of the same
+/// bar, string, kind and frets.
+fn ocr_techniques(cases: &[Case]) -> Result<(), Failed> {
+    let mut failures = vec![];
+    let mut table = format!(
+        "{:<12} {:>8} {:>6} {:>7} {:>9} {:>6}\n",
+        "case", "expected", "found", "matched", "precision", "recall"
+    );
+    for case in cases {
+        let path = case.dir.join("techniques.json");
+        let got = tab_techniques(&ocr_text(case)?)?;
+        let want: Vec<Technique> = if path.exists() {
+            serde_json::from_str(&std::fs::read_to_string(&path)?)?
+        } else {
+            vec![]
+        };
+        let mut used = vec![false; want.len()];
+        let mut matched = 0;
+        for g in &got {
+            if let Some(k) = (0..want.len()).find(|&k| !used[k] && want[k] == *g) {
+                used[k] = true;
+                matched += 1;
+            }
+        }
+        let ratio = |n: usize, d: usize| if d == 0 { 1.0 } else { n as f64 / d as f64 };
+        table += &format!(
+            "{:<12} {:>8} {:>6} {:>7} {:>9.2} {:>6.2}\n",
+            case.name(),
+            want.len(),
+            got.len(),
+            matched,
+            ratio(matched, got.len()),
+            ratio(matched, want.len())
+        );
+        if matched != want.len() || matched != got.len() {
+            failures.push(format!("{}: {got:?}, expected {want:?}", case.name()));
+        }
+    }
+    eprintln!("{table}");
+    check(failures.is_empty(), || failures.join("\n"))
+}
+
+/// First differing line, for readable failures.
+fn diff(expected: &str, got: &str) -> String {
+    for (i, (e, g)) in expected.lines().zip(got.lines()).enumerate() {
+        if e != g {
+            return format!("line {}:\n  expected: {e}\n       got: {g}", i + 1);
+        }
+    }
+    format!(
+        "{} lines expected, {} got",
+        expected.lines().count(),
+        got.lines().count()
+    )
+}
+
+fn main() {
+    let args = Arguments::from_args();
+    let mut trials = vec![];
+    type Check = fn(&Case) -> Result<(), Failed>;
+    let checks: [(&str, Check); 6] = [
+        ("pages", pages_found),
+        ("tabtext", tabtext_round_trip),
+        ("typst", typst_source),
+        ("ocr_notes", ocr_notes),
+        ("ocr_chords", ocr_chords),
+        ("techniques", techniques),
+    ];
+    for case in cases() {
+        for (check, f) in checks {
+            let c = case.clone();
+            let name = format!("{check}::{}", case.name());
+            let trial = Trial::test(name, move || f(&c));
+            trials.push(trial);
+        }
+    }
+    let all = cases();
+    trials.push(Trial::test("ocr_techniques", move || ocr_techniques(&all)));
+    let conclusion = libtest_mimic::run(&args, trials);
+    OCR.lock().unwrap().take(); // shut tesseract down before its static destructors run
+    let _ = std::fs::remove_dir_all(
+        std::env::temp_dir().join(format!("vtt-tests-{}", std::process::id())),
+    );
+    conclusion.exit();
+}

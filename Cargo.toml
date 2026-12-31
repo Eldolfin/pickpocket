@@ -1,0 +1,71 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/vtt-model",
+    "crates/vtt-cv",
+    "crates/vtt-download",
+    "crates/vtt-history",
+    "crates/vtt-typst",
+    "crates/vtt-ocr",
+    "crates/vtt-events",
+    "crates/vtt-pages",
+    "crates/vtt-glyphs",
+    "crates/vtt-strip",
+    "crates/vtt-bars",
+    "crates/vtt-timing",
+    "crates/vtt-learn",
+    "crates/vtt-pipeline",
+    "crates/vtt-server",
+    "crates/vtt-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+repository = "https://github.com/Eldolfin/pickpocket"
+license = "MIT"
+
+[workspace.dependencies]
+# Bottom to top; see the crate graph in README.md. vtt-ocr and vtt-typst don't enable
+# their default features here: vtt-pipeline forwards `tesseract`, `ocrs` and
+# `embedded-typst`.
+vtt-model = { path = "crates/vtt-model" }
+vtt-cv = { path = "crates/vtt-cv" }
+vtt-download = { path = "crates/vtt-download" }
+vtt-history = { path = "crates/vtt-history" }
+vtt-typst = { path = "crates/vtt-typst", default-features = false }
+vtt-ocr = { path = "crates/vtt-ocr", default-features = false }
+vtt-events = { path = "crates/vtt-events" }
+vtt-pages = { path = "crates/vtt-pages" }
+vtt-glyphs = { path = "crates/vtt-glyphs" }
+vtt-strip = { path = "crates/vtt-strip" }
+vtt-bars = { path = "crates/vtt-bars" }
+vtt-timing = { path = "crates/vtt-timing" }
+vtt-learn = { path = "crates/vtt-learn" }
+vtt-pipeline = { path = "crates/vtt-pipeline" }
+vtt-server = { path = "crates/vtt-server" }
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+libtest-mimic = "0.8"
+rayon = "1"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.dev]
+# image processing is unbearably slow unoptimised; keep debug info for our own code
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+# Distributed binaries only (`cargo build --profile dist`): thin LTO re-optimises all of
+# typst & co. at link time, which costs minutes per test/example binary under
+# `cargo test --release`.
+[profile.dist]
+inherits = "release"
+lto = "thin"

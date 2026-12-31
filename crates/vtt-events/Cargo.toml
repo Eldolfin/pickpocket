@@ -1,0 +1,15 @@
+[package]
+name = "vtt-events"
+description = "pickpocket: pipeline progress events, song metadata, job log, error explanations, ETAs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+vtt-model.workspace = true
+vtt-download.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

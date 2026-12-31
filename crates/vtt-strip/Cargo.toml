@@ -1,0 +1,19 @@
+[package]
+name = "vtt-strip"
+description = "pickpocket: read one tab strip (geometry, glyphs, bar numbers, chords) and its techniques"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+vtt-model.workspace = true
+vtt-cv.workspace = true
+vtt-ocr.workspace = true
+vtt-glyphs.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+vtt-ocr = { workspace = true, features = ["tesseract"] }
+serde_json.workspace = true

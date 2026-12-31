@@ -1,0 +1,12 @@
+{
+  "title": "Beautiful in White - Westlife - Synthetic test video",
+  "uploader": "pickpocket",
+  "time_tolerance": 1.0,
+  "pages": [
+    [0.0, 5.75, "Intro"],
+    [6.75, 12.5, "Intro"],
+    [13.5, 19.25, "Verse"],
+    [20.25, 26.0, "Verse"],
+    [27.0, 32.75, "Chorus"]
+  ]
+}

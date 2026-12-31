@@ -1,0 +1,111 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Warm graphite ramp (the dark of a music stand under a lamp), one amber accent. */
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --color-ink: #12110f; /* deepest: inset areas, code */
+  --color-page: #161513;
+  --color-surface: #1c1a18;
+  --color-raised: #262421;
+  --color-raised-hover: #2e2b28;
+  --color-fg: #efe9de;
+  --color-fg-2: #aaa398;
+  --color-fg-3: #8a847a;
+  --color-accent: #f2b544;
+  --color-accent-hover: #f6c76a;
+  --color-positive: #4cc38a;
+  --color-negative: #e5484d;
+  --color-paper: #fdfbf7;
+  --color-on-accent: #12110f; /* text on accent fills, same in both themes */
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/*
+ * Light theme: the same tokens, remapped when <html> lacks `.dark`. The class is set before first
+ * paint by index.html and kept in sync (system preference + header toggle) by
+ * src/lib/theme.svelte.ts. `--syntax-*` are the editor colours (src/lib/tablang.ts) that have no
+ * UI token.
+ */
+@layer base {
+  :root {
+    color-scheme: dark;
+    --syntax-dim: #6f6a62;
+    --syntax-repeat: #7dd3fc;
+    --syntax-chord: #fda4af;
+    --syntax-technique: #c4b5fd;
+  }
+  html:not(.dark) {
+    color-scheme: light;
+    --color-ink: #ebe6dd;
+    --color-page: #f6f3ed;
+    --color-surface: #fdfbf7;
+    --color-raised: #efebe3;
+    --color-raised-hover: #e7e2d8;
+    --color-fg: #1f1b16;
+    --color-fg-2: #5e574c;
+    --color-fg-3: #7b7266;
+    --color-accent: #c98510;
+    --color-accent-hover: #b5760b;
+    --color-positive: #1d8a58;
+    --color-negative: #cf3439;
+    --syntax-dim: #a39b8f;
+    --syntax-repeat: #0369a1;
+    --syntax-chord: #be123c;
+    --syntax-technique: #6d28d9;
+  }
+}
+
+html,
+body {
+  @apply bg-page text-fg antialiased;
+  min-height: 100%;
+}
+
+/* hairlines: primary text at 8% */
+@utility hairline {
+  border-color: color-mix(in oklab, var(--color-fg) 8%, transparent);
+}
+
+@utility panel {
+  @apply hairline rounded-2xl border bg-surface;
+}
+
+@utility btn {
+  @apply inline-flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-medium whitespace-nowrap
+    transition-[color,background-color,border-color,transform] duration-150 ease-out
+    active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40 pointer-coarse:min-h-11;
+}
+@utility btn-primary {
+  @apply btn bg-accent text-on-accent hover:bg-accent-hover;
+}
+@utility btn-ghost {
+  @apply btn hairline border bg-raised text-fg hover:bg-raised-hover;
+}
+
+/* small keycap for shortcuts */
+@utility kbd {
+  @apply hairline inline-flex h-5 items-center rounded border bg-raised px-1.5 font-mono text-[11px] text-fg-2;
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--color-accent) 60%, transparent);
+    outline-offset: 2px;
+  }
+}
+
+/* thin, dark scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--color-fg) 15%, transparent) transparent;
+}
+
+/* one icon stroke everywhere */
+svg.lucide {
+  stroke-width: 1.5;
+}

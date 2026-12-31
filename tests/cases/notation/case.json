@@ -1,0 +1,11 @@
+{
+  "title": "I See The Light - Tangled - Synthetic test video",
+  "uploader": "pickpocket",
+  "time_tolerance": 1.0,
+  "pages": [
+    [0.0, 7.75, ""],
+    [8.0, 15.75, ""],
+    [16.0, 23.75, ""],
+    [24.0, 31.75, ""]
+  ]
+}

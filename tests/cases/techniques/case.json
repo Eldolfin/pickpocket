@@ -1,0 +1,12 @@
+{
+  "title": "Excerpts - Synthetic techniques - Synthetic test video",
+  "uploader": "pickpocket",
+  "time_tolerance": 1.0,
+  "pages": [
+    [0.0, 3.75, "Intro"],
+    [4.0, 11.75, "Intro"],
+    [12.0, 17.75, "Verse"],
+    [18.0, 23.75, "Chorus"],
+    [24.0, 29.75, "Chorus"]
+  ]
+}

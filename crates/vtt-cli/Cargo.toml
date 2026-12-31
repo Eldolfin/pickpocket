@@ -1,0 +1,23 @@
+[package]
+name = "vtt-cli"
+description = "pickpocket command line"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "pickpocket"
+path = "src/main.rs"
+
+[dependencies]
+vtt-events.workspace = true
+vtt-ocr.workspace = true
+vtt-pipeline.workspace = true
+vtt-server.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["json"] }
+serde_json.workspace = true

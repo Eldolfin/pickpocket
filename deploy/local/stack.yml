@@ -1,0 +1,74 @@
+# Local always-on instance: a one-node Docker Swarm stack (see README.md).
+# Updates are blue/green: the new task starts next to the old one and only replaces it
+# once its healthcheck passes; if it doesn't, Swarm rolls back to the previous image.
+# `proxy` (nginx) owns the port and forwards to the healthy `app` container(s).
+services:
+  app:
+    image: ${VTT_IMAGE:?set VTT_IMAGE}
+    # On stop, keep serving for a few seconds: Swarm drops the old container from DNS
+    # first, but the proxy may still send it requests until its DNS cache (2 s) expires.
+    entrypoint:
+      - tini
+      - --
+      - sh
+      - -c
+      - |
+        docker-entrypoint.sh serve --no-browser -o /work & pid=$$!
+        trap 'sleep 5; kill -TERM $$pid' TERM INT
+        wait $$pid; wait $$pid
+    environment:
+      RUST_LOG: info
+      VTT_YTDLP_UPDATE: "1"
+      # deploy.sh's view of main (latest commit, building / failed), for the UI
+      VTT_DEPLOY_STATUS: /status/deploy.json
+    volumes:
+      - ${VTT_DATA:?set VTT_DATA}/work:/work
+      - ${VTT_DATA}/status:/status:ro
+      - cache:/cache
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8737/api/songs"] # cheap; /api/health runs every dependency
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 60s # yt-dlp updates itself first
+    stop_grace_period: 30s
+    deploy:
+      replicas: 1
+      # DNS round-robin instead of Swarm's virtual IP / routing mesh (IPVS), which
+      # doesn't work in Colima's VM; the proxy below resolves `app` itself
+      endpoint_mode: dnsrr
+      update_config:
+        order: start-first
+        parallelism: 1
+        monitor: 20s
+        failure_action: rollback
+      rollback_config:
+        order: start-first
+      restart_policy:
+        condition: any
+        delay: 2s
+
+  proxy:
+    image: nginx:1-alpine
+    ports:
+      - target: 8737
+        published: ${VTT_PORT:-8737}
+        mode: host
+    configs:
+      - source: nginx
+        target: /etc/nginx/conf.d/default.conf
+    deploy:
+      replicas: 1
+      update_config:
+        order: stop-first # it owns the host port
+      restart_policy:
+        condition: any
+        delay: 2s
+
+configs:
+  nginx:
+    file: ./nginx.conf
+    name: vtt_nginx_${VTT_NGINX_HASH:-0}
+
+volumes:
+  cache:
