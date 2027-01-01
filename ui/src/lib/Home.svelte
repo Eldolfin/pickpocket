@@ -10,7 +10,7 @@
   import { allTags, go, isPlaylist, isVideo, job, library, queue, refreshLibrary, setLibrary, submit } from './state.svelte'
 
   let url = $state('')
-  let wholePlaylist = $state(true)
+  let wholePlaylist = $state(false)
   // several links, one per line (or separated by spaces)
   const urls = $derived(url.split(/\s+/).filter(Boolean))
   const valid = $derived(urls.length > 0 && urls.every((u) => isVideo(u) || isPlaylist(u)))
