@@ -8,8 +8,10 @@ binary. File names below are under `crates/vtt-*/src/` (a crate's main file is i
 
 1. `download.rs`: yt-dlp, video only, ≤1080p; `info.json` cached so re-runs don't
    touch the network. The audio track is fetched on its own (smallest format), only to
-   find note onsets (`onsets.rs`: spectral flux peaks, kept in `onsets.json`), then
-   deleted. Also records the channel (name, URL, avatar from a metadata-only
+   find note onsets and the pitches that come in with each (`onsets.rs`, kept in
+   `onsets.json`), then deleted. The notes are timed by matching the tab's pitches to
+   those, in order (`align.rs`); when the audio doesn't follow the tab, from the
+   page times. Also records the channel (name, URL, avatar from a metadata-only
    yt-dlp call on the channel page), shown in the library.
 2. `pages.rs` (+ `video.rs`: ffmpeg): find the tab strip, split the video into
    distinct tab pages in one decoding pass (per-band ink comparison of consecutive

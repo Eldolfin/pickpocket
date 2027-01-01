@@ -14,8 +14,9 @@
 //! covers one occurrence. Each note (event) of a bar gets a time the same way, from its
 //! x on the strip.
 //!
-//! With the audio's onsets ([`crate::onsets`]), [`refine`] then times the bars on the
-//! music: bars last about the same time (tempo continuity), notes sit in their bar as on
+//! With the audio's onsets ([`crate::onsets`]), [`refine`] puts each note of the tab on
+//! the attack that plays its pitch (`align`). When that doesn't work (no pitches kept,
+//! or the audio doesn't follow the tab), it times the bars on the onsets alone: bars last about the same time (tempo continuity), notes sit in their bar as on
 //! the strip, and each plucked note should fall on an onset heard. A dynamic programming
 //! search over every bar's start and duration finds the timing that best explains the
 //! onsets, staying near the image's times (loosely when they come without a playhead);
@@ -23,6 +24,7 @@
 //! backing track that doesn't follow the tab), the image's times are kept, only
 //! smoothed to a steady tempo.
 
+mod align;
 pub mod onsets;
 
 use crate::onsets::Onsets;
@@ -34,7 +36,10 @@ use vtt_strip::StripTab;
 
 /// Version of the timing written in `timings.json`: songs timed by an older one are
 /// re-timed from their files (see `vtt_pipeline::retime`).
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
+
+/// MIDI notes of the open strings 1 (high e) .. 6 (low E) in standard tuning.
+pub const STANDARD: [u8; 6] = [64, 59, 55, 50, 45, 40];
 
 /// One playing of a bar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,6 +84,9 @@ pub struct VideoBar {
     /// time spread over the staff).
     #[serde(default)]
     pub playhead: bool,
+    /// The bar's width as a fraction of the strip's (0: unknown).
+    #[serde(default)]
+    pub width: f64,
 }
 
 /// The bar playings of a song as the video's image shows them, in playing order
@@ -134,6 +142,7 @@ impl VideoTimings {
                     timing: b.clone(),
                     x,
                     playhead,
+                    width: 0.0,
                 }
             })
             .collect();
@@ -187,6 +196,8 @@ pub struct BarInfo {
     pub plucked: Vec<bool>,
     /// Starts or ends a repeat.
     pub repeat: bool,
+    /// Per event: (string, fret) of each plucked note.
+    pub frets: Vec<Vec<(u8, u32)>>,
 }
 
 /// [`BarInfo`] by bar number.
@@ -204,6 +215,14 @@ pub fn infos_from_merged(merged: &Merged) -> BarInfos {
                     .map(|e| e.notes.iter().any(|n| !n.tied))
                     .collect(),
                 repeat: b.repeat_start || b.repeat_end,
+                frets: b
+                    .events
+                    .iter()
+                    .map(|e| {
+                        let plucked = e.notes.iter().filter(|n| !n.tied);
+                        plucked.map(|n| (n.string, n.fret)).collect()
+                    })
+                    .collect(),
             };
             (n, info)
         })
@@ -223,6 +242,14 @@ pub fn infos_from_tab(tab: &Tab) -> BarInfos {
                     .map(|e| e.notes.iter().any(|n| !n.tied))
                     .collect(),
                 repeat: b.repeat_start || b.repeat_end.is_some(),
+                frets: b
+                    .events
+                    .iter()
+                    .map(|e| {
+                        let plucked = e.notes.iter().filter(|n| !n.tied);
+                        plucked.map(|n| (n.string, n.fret)).collect()
+                    })
+                    .collect(),
             };
             (b.number, info)
         })
@@ -301,6 +328,7 @@ pub fn page_timings(page: &Page, tab: &StripTab) -> Vec<VideoBar> {
                 },
                 x,
                 playhead,
+                width: b.map_or(0.0, |b| (b.x1 - b.x0) as f64 / w),
             }
         })
         .collect()
@@ -367,16 +395,22 @@ struct Playing {
     x: Vec<f64>,
     plucked: Vec<bool>,
     playhead: bool,
+    width: f64,
 }
 
 /// Time the bars of `video` (the image's timings) on the audio's `onsets`, for the bars
-/// of the tab (`infos`; all of `video` when empty). See the module doc.
+/// of the tab (`infos`; all of `video` when empty), with the strings tuned to `open`
+/// ([`STANDARD`]). See the module doc.
 pub fn refine(
     video: &VideoTimings,
     infos: &BarInfos,
     onsets: Option<&Onsets>,
+    open: [u8; 6],
 ) -> (Timings, Refined) {
     let plays = playings(video, infos);
+    if let Some(timed) = onsets.and_then(|o| align::timings(&plays, infos, o, open)) {
+        return timed;
+    }
     let mut out = Refined {
         total: plays.len(),
         ..Default::default()
@@ -507,6 +541,7 @@ fn playings(video: &VideoTimings, infos: &BarInfos) -> Vec<Playing> {
                 x,
                 plucked,
                 playhead: b.playhead,
+                width: b.width,
             }
         })
         .collect();
@@ -1166,6 +1201,7 @@ mod tests {
             },
             x,
             playhead: false,
+            width: 0.0,
         }
     }
 
@@ -1200,7 +1236,15 @@ mod tests {
         };
         let all = [false; 4];
         let infos = infos(&(1..=8).map(|n| (n, &all[..])).collect::<Vec<_>>());
-        let (got, r) = refine(&video, &infos, Some(&Onsets { onsets: heard }));
+        let (got, r) = refine(
+            &video,
+            &infos,
+            Some(&Onsets {
+                onsets: heard,
+                pitches: vec![],
+            }),
+            STANDARD,
+        );
         assert!(r.audio && r.bars == 8 && got.version == VERSION, "{r:?}");
         assert_eq!(got.bars.len(), 8);
         for (b, timing) in got.bars.iter().enumerate() {
@@ -1223,9 +1267,10 @@ mod tests {
             None,
             Some(Onsets {
                 onsets: vec![[0.35, 1.0]],
+                pitches: vec![],
             }),
         ] {
-            let (got, r) = refine(&video, &BarInfos::new(), onsets.as_ref());
+            let (got, r) = refine(&video, &BarInfos::new(), onsets.as_ref(), STANDARD);
             assert!(!r.audio);
             let starts: Vec<f64> = got.bars.iter().map(|b| b.start).collect();
             // from the first note (the downbeat)
@@ -1246,18 +1291,18 @@ mod tests {
         };
         let one = [false];
         let numbered = infos(&[(1, &one[..]), (2, &one[..]), (3, &one[..])]);
-        let (got, _) = refine(&video, &numbered, None);
+        let (got, _) = refine(&video, &numbered, None, STANDARD);
         let bars: Vec<i64> = got.bars.iter().map(|b| b.bar).collect();
         assert_eq!(bars, [1, 2, 3]);
         // unless the tab repeats it, or a playhead played it again
         let mut repeated = numbered.clone();
         repeated.get_mut(&2).unwrap().repeat = true;
-        let (got, _) = refine(&video, &repeated, None);
+        let (got, _) = refine(&video, &repeated, None, STANDARD);
         assert_eq!(got.bars.len(), 4);
         for b in &mut video.bars {
             b.playhead = true;
         }
-        let (got, _) = refine(&video, &numbered, None);
+        let (got, _) = refine(&video, &numbered, None, STANDARD);
         assert_eq!(got.bars.len(), 4);
     }
 
@@ -1300,5 +1345,51 @@ mod tests {
     fn align_is_monotonic_and_skips_extras() {
         let got = align(&[1.0, 1.5, 2.0], &[0.98, 1.2, 1.52, 1.55, 2.6], &[1.0; 5]);
         assert_eq!(got, vec![Some(0), Some(2), None]);
+    }
+
+    /// Onsets at `times`, each sounding the MIDI note given.
+    fn pitched(times: &[(f64, u8)]) -> Onsets {
+        Onsets {
+            onsets: times.iter().map(|&(t, _)| [t, 0.5]).collect(),
+            pitches: times
+                .iter()
+                .map(|&(_, m)| {
+                    let mut p = vec![0; 61];
+                    p[(m - onsets::LOWEST) as usize] = 120;
+                    p
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn refine_puts_each_note_on_the_attack_with_its_pitch() {
+        // the image is seconds off; the audio also has attacks of other pitches
+        let video = VideoTimings {
+            bars: (0..4)
+                .map(|b| seen(b + 1, 2.0 * b as f64, 2.0 * b as f64 + 2.0, 3))
+                .collect(),
+        };
+        let bars: BarInfos = (1..=4)
+            .map(|n| {
+                let info = BarInfo {
+                    plucked: vec![true; 3],
+                    frets: (0..3).map(|i| vec![(2, n as u32 + i)]).collect(),
+                    repeat: false,
+                };
+                (n, info)
+            })
+            .collect();
+        let truth = |b: usize, i: usize| 4.0 + 1.5 * b as f64 + 0.5 * i as f64;
+        let mut heard: Vec<(f64, u8)> = (0..4)
+            .flat_map(|b| (0..3).map(move |i| (truth(b, i), STANDARD[1] + (b + 1 + i) as u8)))
+            .collect();
+        heard.extend([(1.0, 40), (4.25, 41), (6.8, 42)]);
+        heard.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (got, r) = refine(&video, &bars, Some(&pitched(&heard)), STANDARD);
+        assert_eq!((r.audio, r.matched, r.notes), (true, 12, 12), "{r:?}");
+        for (b, timing) in got.bars.iter().enumerate() {
+            assert_close(&timing.notes, &[truth(b, 0), truth(b, 1), truth(b, 2)]);
+        }
     }
 }

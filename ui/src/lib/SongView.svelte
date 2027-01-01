@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Archive, CalendarDays, Download, ExternalLink, Eye, FileText, Fullscreen, History as HistoryIcon, Layers, Loader2, MessageSquare, Pencil, RefreshCw, RotateCcw, Star, ThumbsUp, Trash2, TriangleAlert, X } from 'lucide-svelte'
+  import { AudioLines, Archive, CalendarDays, Download, ExternalLink, Eye, FileText, Fullscreen, History as HistoryIcon, Layers, Loader2, MessageSquare, Pencil, RefreshCw, RotateCcw, Star, ThumbsUp, Trash2, TriangleAlert, X } from 'lucide-svelte'
   import { onMount } from 'svelte'
   import { fade } from 'svelte/transition'
   import { openPalette, registerActions, shortcutHint } from './actions.svelte'
@@ -17,6 +17,7 @@
   import SheetPreview from './SheetPreview.svelte'
   import TagEditor from './TagEditor.svelte'
   import Teleprompter from './Teleprompter.svelte'
+  import SyncCheck from './SyncCheck.svelte'
   import TabPlayer from './TabPlayer.svelte'
   import VideoAbout from './VideoAbout.svelte'
   import VideoPlayer from './VideoPlayer.svelte'
@@ -29,8 +30,20 @@
   let prompter = $state(false) // the fullscreen teleprompter
   let meta = $state<SongMeta>({ title: '', music: '', arranged: '', tempo: null, time: '4/4', tuning: 'standard', capo: 0 })
   const player = new YouTubePlayer()
-  // one video for every view of the song: it and the synth never play at once
-  $effect(() => synth.follow(player))
+  // the synth follows this video (every view of the song shares both)
+  $effect(() => synth.follow(player, song?.timings ?? []))
+  $effect(() =>
+    registerActions([
+      {
+        id: 'debug.synthWithVideo',
+        group: 'Debug',
+        label: synth.withVideo ? 'Debug: stop playing the synth along with the video' : 'Debug: play the synth along with the video (locked to its clock)',
+        keys: [],
+        keywords: 'sync synth video lock',
+        run: () => synth.setWithVideo(!synth.withVideo),
+      },
+    ]),
+  )
 
   let first = true
   async function load() {
@@ -276,6 +289,14 @@
       {/each}
       </div>
       <div class="flex shrink-0 gap-2 pb-2">
+        <button
+          class={['btn-ghost h-8 px-3 text-xs', synth.withVideo && 'border-accent/50 text-accent']}
+          onclick={() => {
+            synth.setWithVideo(!synth.withVideo)
+            if (synth.withVideo) go(`#/song/${id}/sheet`)
+          }}
+          title="Play the video and the synth together to check the timings"
+          aria-pressed={synth.withVideo}><AudioLines size={14} class="text-fg-2" /> <span class="hidden sm:inline">Sync check</span></button>
         <button class="btn-ghost h-8 px-3 text-xs" onclick={openPrompter} title={`Fullscreen sheet in large type that follows the video or synth${shortcutHint('song.teleprompter')}`} aria-label="Teleprompter"><Fullscreen size={14} class="text-fg-2" /> <span class="hidden sm:inline">Teleprompter</span></button>
         <a class="btn-ghost h-8 px-3 text-xs" href={exportUrl(id)} title="Back up this song (zip, without the video)" aria-label="Export"><Archive size={14} class="text-fg-2" /> <span class="hidden sm:inline">Export</span></a>
         <button class="btn-ghost h-8 px-3 text-xs" onclick={rerun} title="Process the video again" aria-label="Re-run"><RotateCcw size={14} class="text-fg-2" /> <span class="hidden sm:inline">Re-run</span></button>
@@ -290,6 +311,12 @@
         <PagesView {song} {player} />
       {:else if tab === 'history'}
         <History {song} onRestored={() => { dropSong(id); load() }} />
+      {:else if synth.withVideo}
+        <div class="mb-5 grid scroll-mt-3 items-start gap-5 lg:grid-cols-2" {@attach (el: HTMLElement) => el.scrollIntoView({ behavior: 'smooth' })}>
+          <div><VideoPlayer {id} {player} /></div>
+          <SyncCheck {id} timings={song.timings ?? []} video={player} />
+        </div>
+        <TabPlayer text={song.tab} showTab />
       {:else}
         <div class="mb-5"><TabPlayer text={song.tab} showTab /></div>
         <div class="grid gap-5 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">

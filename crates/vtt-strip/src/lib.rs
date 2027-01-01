@@ -124,6 +124,22 @@ pub fn analyse_strip(img: &Bgr, ocr: &dyn Ocr) -> Result<StripTab, NoStaff> {
         })
         .collect();
     read_bar_numbers(&mut bars, &clean, &gray, &lines, s, ocr);
+    // a page laid out in whole bars (it ends on a barline) that starts mid-system has its
+    // first bar left of the first barline, the previous page's last one closing it
+    if let (Some(&first), Some(&last)) = (barlines.first(), barlines.last())
+        && sx1 - last as f64 <= s
+        && (first as f64 - sx0) > 2.0 * s
+        && geometry::staff_continues_left(&gray, &lines, first as usize)
+        && glyphs
+            .iter()
+            .any(|g| g.kind == glyphs::GlyphKind::Digit && g.bbox.right() < first)
+    {
+        let mut b = Bar::new(None, sx0 as i32, first);
+        b.repeat_end = marks[0].0;
+        // its number is the one before the next bar's
+        b.number = bars.first().and_then(|n| n.number).map(|n| n - 1);
+        bars.insert(0, b);
+    }
     let chord_boxes: Vec<(Rect, String)> = read_chords(&ink, &gray, &lines, s, ocr)
         .into_iter()
         .filter(|(b, _)| sx0 - s <= b.x as f64 && (b.x as f64) < sx1)

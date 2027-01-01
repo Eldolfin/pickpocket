@@ -213,6 +213,12 @@ pub fn erase_staff_rows(ink: &Mask, lines: &[f64]) -> Mask {
         let thin: Vec<bool> = (0..w)
             .map(|x| !ink.get(x, y0 - 2) && !ink.get(x, y1 + 2) && (y0..=y1).any(|y| ink.get(x, y)))
             .collect();
+        // the rows the line itself covers: ink on other rows of the band is a stroke
+        // crossing it at a slant (the diagonal of a 2, which erasing would cut in half)
+        let line_rows: Vec<bool> = (y0..=y1)
+            .map(|y| 2 * (0..w).filter(|&x| ink.get(x, y)).count() > w)
+            .collect();
+        let stroke = |x: usize| (y0..=y1).any(|y| !line_rows[y - y0] && ink.get(x, y));
         // erase only long runs of thin columns: a digit stroke crossing the line is short
         let mut x = 0;
         while x < w {
@@ -225,8 +231,30 @@ pub fn erase_staff_rows(ink: &Mask, lines: &[f64]) -> Mask {
                 x += 1;
             }
             if x - a >= min_run {
-                for y in y0..=y1 {
-                    out.row_mut(y)[a..x].iter_mut().for_each(|v| *v = false);
+                // a stroke crossing at a slant inside a digit: ink close by above and
+                // below, and the line interrupted around it (a slide crosses a whole
+                // line, which is erased with it)
+                let blank = |x: usize| (y0..=y1).all(|y| !ink.get(x, y));
+                let reach = (0.6 * spacing(lines)) as usize;
+                let digit = |x: usize| {
+                    (x.saturating_sub(reach)..x).any(blank)
+                        && (x + 1..(x + reach + 1).min(w)).any(blank)
+                };
+                let near = |x: usize, y: usize| {
+                    (x.saturating_sub(8)..(x + 9).min(w)).any(|x| ink.get(x, y))
+                };
+                for x in a..x {
+                    // (and its neighbours: where the stroke runs along the line)
+                    if (x.saturating_sub(1)..(x + 2).min(w)).any(stroke)
+                        && digit(x)
+                        && near(x, y0 - 2)
+                        && near(x, y1 + 2)
+                    {
+                        continue;
+                    }
+                    for y in y0..=y1 {
+                        out.row_mut(y)[x] = false;
+                    }
                 }
             }
         }

@@ -685,6 +685,33 @@ pub fn seeds(reads: &[(String, String)]) -> Vec<usize> {
         .collect()
 }
 
+/// A glyph less similar than this to every template is read again (digits of the same
+/// font are above 0.95).
+const ODD_BELOW: f32 = 0.9;
+/// Glyphs this similar are the same digit.
+const SAME_GLYPH: f32 = 0.97;
+
+fn best_similarity(feat: &[f32], refs: &[Ref]) -> f32 {
+    refs.iter()
+        .map(|r| feat.iter().zip(r.feat).map(|(a, b)| a * b).sum())
+        .fold(0.0, f32::max)
+}
+
+/// The digit the OCR reads at other sizes than [`seed_reads`]', when all its reads
+/// agree.
+fn reread(g: &Glyph, ocr: &dyn Ocr) -> Option<String> {
+    let reads: Vec<String> = [2.0, 4.0]
+        .into_iter()
+        .flat_map(|scale| {
+            [Psm::Char, Psm::Word].map(|psm| ocr_crop(ocr, &g.crop, "0123456789", psm, scale))
+        })
+        .filter(|r| !r.is_empty())
+        .collect();
+    let first = reads.first()?;
+    (reads.len() >= 2 && first.chars().count() == 1 && reads.iter().all(|r| r == first))
+        .then(|| first.clone())
+}
+
 /// Similarity-weighted vote of the 5 most similar seeds (cosine similarity, features
 /// are L2-normalised). "" when even the best match is below `min_sim`. Also returns
 /// the confidence: the winner's share of the total vote weight (1 = unanimous).
@@ -924,6 +951,15 @@ pub fn classify_glyphs(
         .par_iter()
         .map(|&i| vote(&glyphs[i].feat, &refs, min_sim))
         .collect();
+    // a digit unlike every template may be one the video has no template of (a lone
+    // 9 read as the nearest 0): ask the OCR again, at other sizes
+    let odd: Vec<(usize, String)> = digit_idx
+        .par_iter()
+        .zip(&labels)
+        .filter(|(i, l)| !l.0.is_empty() && best_similarity(&glyphs[**i].feat, &refs) < ODD_BELOW)
+        .filter_map(|(&i, _)| Some((i, reread(glyphs[i], ocr)?)))
+        .filter(|(_, read)| !refs.iter().any(|r| r.label == read))
+        .collect();
     for ((&i, (label, confidence, taught)), read) in digit_idx.iter().zip(labels).zip(&reads) {
         // both OCR modes agree on another digit: the neighbours may well be wrong
         // (unless a learned sample says so: then it's the OCR that was wrong before)
@@ -938,6 +974,17 @@ pub fn classify_glyphs(
             confidence
         };
         glyphs[i].label = label;
+    }
+    // and the same digit elsewhere is read the same
+    for (i, read) in odd {
+        let feat = glyphs[i].feat.clone();
+        for &j in &digit_idx {
+            let same: f32 = glyphs[j].feat.iter().zip(&feat).map(|(a, b)| a * b).sum();
+            if same >= SAME_GLYPH {
+                glyphs[j].label = read.clone();
+                glyphs[j].confidence = 0.5; // worth checking
+            }
+        }
     }
     for g in glyphs.iter_mut().filter(|g| g.kind == GlyphKind::Paren) {
         // which half of the centred window holds more ink tells "(" from ")"

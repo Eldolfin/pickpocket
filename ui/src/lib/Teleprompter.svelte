@@ -31,6 +31,11 @@
   // the synth plays this text while the teleprompter is open (the editor's TabPlayer may have
   // loaded unsaved text: it's put back on close)
   const previous = untrack(() => synth.score)
+  // here the synth keeps the video's timing (when known), not a fixed tempo
+  untrack(() => {
+    synth.stop()
+    synth.timed = true
+  })
   synth.load(untrack(() => text))
   const score: Score = untrack(() => synth.score)
 
@@ -177,7 +182,7 @@
 
   function setSource(s: 'video' | 'synth') {
     if (s === source) return
-    if (source === 'synth') synth.pause()
+    if (source === 'synth') synth.locked ? synth.stop() : synth.pause() // (locked: it would come back with the video)
     else if (player.playing) player.togglePlay()
     source = s
   }
@@ -256,6 +261,7 @@
       lock?.release().catch(() => {})
       html.style.overflow = overflow
       if (source === 'synth') synth.pause()
+      synth.timed = false
       if (previous !== synth.score && previous.order.length) {
         synth.score = previous
         if (synth.position >= previous.order.length) synth.position = 0
@@ -292,7 +298,15 @@
     {#if source === 'video' && timings.length === 0}
       <span class="hidden truncate text-xs text-fg-3 sm:inline">No bar timings for this song: follow the synth instead</span>
     {:else if source === 'synth'}
-      <span class="hidden text-xs text-fg-3 tabular-nums sm:inline">{synth.bpm} BPM</span>
+      {#if timings.length}
+        <div class="inline-flex items-center gap-0.5 rounded-lg border border-fg/8 bg-surface p-0.5 text-xs" role="group" aria-label="Speed" title="The synth plays in the video's timing">
+          {#each [0.5, 0.75, 1] as r}
+            <button class="h-7 rounded-md px-2 font-mono tabular-nums pointer-coarse:h-9 {synth.speed === r ? 'bg-raised text-fg' : 'text-fg-3 hover:text-fg-2'}" aria-pressed={synth.speed === r} onclick={() => synth.setSpeed(r)}>{r}×</button>
+          {/each}
+        </div>
+      {:else}
+        <span class="hidden text-xs text-fg-3 tabular-nums sm:inline">{synth.bpm} BPM</span>
+      {/if}
       <SoundPicker compact />
     {/if}
     <div class="ml-auto flex items-center gap-1">

@@ -71,6 +71,13 @@ export function openPalette(action: string | null = null) {
   palette.open = true
 }
 
+export function runAction(id: string): boolean {
+  const a = registered.find((a) => a.id === id)
+  if (!a || (a.enabled && !a.enabled())) return false
+  a.run()
+  return true
+}
+
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
 type Spec = { mod: boolean; alt: boolean; shift: boolean; key: string }

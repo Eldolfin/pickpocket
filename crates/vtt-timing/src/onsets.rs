@@ -22,11 +22,39 @@ const MEAN_BEFORE: usize = 13;
 const MEAN_AFTER: usize = 4;
 /// ... by this much (the envelope is normalized to its 98th percentile).
 const DELTA: f32 = 0.1;
+/// Lowest MIDI note looked for (C2: any usual tuning), and how many from there.
+pub const LOWEST: u8 = 36;
+const NOTES: usize = 61;
+/// Frame for telling pitches apart, in samples (186 ms at [`RATE`]).
+const PITCH_FRAME: usize = 2048;
+/// [`Onsets::pitches`] of a clearly heard note: the 95th percentile of the notes played.
+const CLEAR: f32 = 120.0;
 
 /// `onsets.json`: `[time (s), strength (0..1)]` of each onset, in time order.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Onsets {
     pub onsets: Vec<[f64; 2]>,
+    /// For each onset, how strongly each MIDI note from [`LOWEST`] up came in with it
+    /// (0..=255, see [`Onsets::heard`]). Empty in files from before.
+    #[serde(default)]
+    pub pitches: Vec<Vec<u8>>,
+}
+
+impl Onsets {
+    /// How well onset `j` sounds like the notes `midi` being plucked: 1 for a clear one.
+    pub fn heard(&self, j: usize, midi: &[u8]) -> f32 {
+        let Some(at) = self.pitches.get(j) else {
+            return 0.0;
+        };
+        let sum: f32 = midi
+            .iter()
+            .map(|&m| {
+                let i = m.checked_sub(LOWEST);
+                i.and_then(|i| at.get(i as usize)).copied().unwrap_or(0) as f32
+            })
+            .sum();
+        (sum / midi.len().max(1) as f32 / CLEAR).min(1.2)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -99,12 +127,91 @@ pub fn detect(samples: &[f32], rate: u32) -> Onsets {
     // the flux of frame k measures the change between frames k-1 and k: it peaks when
     // the attack is a little past the middle of frame k (measured on synthetic plucks)
     let lag = (FRAME / 2 + HOP * 3 / 4) as f64 / rate as f64;
-    Onsets {
-        onsets: peaks(&env)
-            .into_iter()
-            .map(|(k, s)| [round3(k as f64 * hop + lag), round2(s as f64)])
-            .collect(),
-    }
+    let onsets: Vec<[f64; 2]> = peaks(&env)
+        .into_iter()
+        .map(|(k, s)| [round3(k as f64 * hop + lag), round2(s as f64)])
+        .collect();
+    let pitches = pitches(samples, rate, &onsets);
+    Onsets { onsets, pitches }
+}
+
+/// The log-magnitude spectrum of the frame centred on `t` seconds.
+fn spectrum(samples: &[f32], rate: u32, t: f64) -> Vec<f32> {
+    let start = (t * rate as f64) as i64 - (PITCH_FRAME / 2) as i64;
+    let mut re: Vec<f32> = (0..PITCH_FRAME)
+        .map(|i| {
+            let w = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / PITCH_FRAME as f32).cos();
+            usize::try_from(start + i as i64)
+                .ok()
+                .and_then(|j| samples.get(j))
+                .map_or(0.0, |s| s * w)
+        })
+        .collect();
+    let mut im = vec![0f32; PITCH_FRAME];
+    fft(&mut re, &mut im);
+    (0..PITCH_FRAME / 2)
+        .map(|b| (1.0 + 40.0 * re[b].hypot(im[b])).ln())
+        .collect()
+}
+
+/// For each onset and MIDI note: how much its harmonics rose from just before the
+/// attack to just after, scaled so that the loud ones are near [`CLEAR`].
+fn pitches(samples: &[f32], rate: u32, onsets: &[[f64; 2]]) -> Vec<Vec<u8>> {
+    let mean = |t: f64, offsets: &[f64]| {
+        let mut sum = vec![0f32; PITCH_FRAME / 2];
+        for o in offsets {
+            for (s, v) in sum.iter_mut().zip(spectrum(samples, rate, t + o)) {
+                *s += v / offsets.len() as f32;
+            }
+        }
+        sum
+    };
+    let bin = rate as f64 / PITCH_FRAME as f64;
+    let rise: Vec<Vec<f32>> = onsets
+        .iter()
+        .map(|&[t, _]| {
+            let before = mean(t, &[-0.14, -0.10, -0.06]);
+            let after = mean(t, &[0.04, 0.08, 0.12, 0.16]);
+            let rise: Vec<f32> = after
+                .iter()
+                .zip(before)
+                .map(|(a, b)| (a - b).max(0.0))
+                .collect();
+            (0..NOTES)
+                .map(|n| {
+                    let f = 440.0 * 2f64.powf((LOWEST as f64 + n as f64 - 69.0) / 12.0);
+                    (1..=4)
+                        .map(|h| {
+                            let lo = (f * h as f64 * 0.982 / bin).floor() as usize;
+                            let hi = (f * h as f64 * 1.018 / bin).ceil() as usize;
+                            let peak = rise
+                                .get(lo..=hi.min(rise.len() - 1))
+                                .map_or(0.0, |r| r.iter().copied().fold(0.0, f32::max));
+                            peak / h as f32
+                        })
+                        .sum()
+                })
+                .collect()
+        })
+        .collect();
+    // the loudest note of a usual onset
+    let mut loudest: Vec<f32> = rise
+        .iter()
+        .map(|r| r.iter().copied().fold(0.0, f32::max))
+        .collect();
+    loudest.sort_by(f32::total_cmp);
+    let top = loudest
+        .get(loudest.len() * 3 / 4)
+        .copied()
+        .unwrap_or(0.0)
+        .max(1e-3);
+    rise.iter()
+        .map(|r| {
+            r.iter()
+                .map(|v| (v / top * CLEAR).min(255.0) as u8)
+                .collect()
+        })
+        .collect()
 }
 
 fn round2(x: f64) -> f64 {

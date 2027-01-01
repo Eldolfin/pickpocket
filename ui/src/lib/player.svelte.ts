@@ -142,6 +142,20 @@ export class YouTubePlayer {
     this.#reported = { ...this.#reported, time: t, at: performance.now() }
   }
 
+  /** Whether its iframe is shown (it can play). */
+  get attached() {
+    return this.#iframe != null
+  }
+
+  play() {
+    if (!this.playing) this.togglePlay()
+  }
+
+  /** 0 to 100. */
+  setVolume(volume: number) {
+    this.#command('setVolume', [volume])
+  }
+
   pause() {
     if (this.playing) this.togglePlay()
   }

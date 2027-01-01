@@ -176,7 +176,8 @@ pub fn run_with(
 /// audio, so unless it has a track, the audio is downloaded on its own, read and
 /// deleted.
 fn audio_onsets(url: &str, video: &Path, work: &Path) {
-    if onsets::load(work).is_some() {
+    // (files from before the pitches were kept are made again)
+    if onsets::load(work).is_some_and(|o| o.pitches.len() == o.onsets.len()) {
         return;
     }
     let t0 = std::time::Instant::now();
@@ -390,7 +391,12 @@ pub fn read_pages(
     let video = timing::video_timings(pages, &tabs, &merged);
     std::fs::write(out_dir.join(VIDEO_TIMINGS), serde_json::to_string(&video)?)?;
     let onsets = onsets::load(out_dir);
-    let (timings, r) = timing::refine(&video, &timing::infos_from_merged(&merged), onsets.as_ref());
+    let (timings, r) = timing::refine(
+        &video,
+        &timing::infos_from_merged(&merged),
+        onsets.as_ref(),
+        open_strings(&load_meta(out_dir)),
+    );
     log_refined(&r);
     std::fs::write(
         out_dir.join("timings.json"),
@@ -401,6 +407,30 @@ pub fn read_pages(
 
 /// The bar timings seen in the video, before the audio (see [`timing::VideoTimings`]).
 const VIDEO_TIMINGS: &str = "video_timings.json";
+
+/// MIDI notes of the song's open strings 1..6, capo included: what is heard.
+fn open_strings(meta: &SongMeta) -> [u8; 6] {
+    // "E A D G B E", low to high
+    let (_, _, names) = typst::tuning(&meta.tuning);
+    let mut out = timing::STANDARD;
+    for (string, name) in out.iter_mut().rev().zip(names.split_whitespace()) {
+        let mut chars = name.chars();
+        let Some(class) = chars.next().and_then(|c| "C D EF G A B".find(c)) else {
+            continue;
+        };
+        let class = class as i32
+            + match chars.next() {
+                Some('#' | '♯') => 1,
+                Some('b' | '♭') => -1,
+                _ => 0,
+            };
+        // the octave nearest to standard tuning
+        let off = (class - *string as i32).rem_euclid(12);
+        let off = if off > 6 { off - 12 } else { off };
+        *string = (*string as i32 + off + meta.capo as i32) as u8;
+    }
+    out
+}
 
 fn log_refined(r: &timing::Refined) {
     if r.audio {
@@ -453,7 +483,8 @@ pub fn retime(work: &Path) -> Result<Option<timing::Refined>, PipelineError> {
         .and_then(|t| tabtext::parse(&t).ok())
         .map(|t| timing::infos_from_tab(&t))
         .unwrap_or_default();
-    let (timings, r) = timing::refine(&video, &infos, onsets::load(work).as_ref());
+    let open = open_strings(&load_meta(work));
+    let (timings, r) = timing::refine(&video, &infos, onsets::load(work).as_ref(), open);
     log_refined(&r);
     std::fs::write(
         work.join("timings.json"),
