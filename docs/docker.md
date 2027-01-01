@@ -34,6 +34,13 @@ To only expose it on one interface of the host (e.g. a VPN's), publish the port 
 that address: `-p 100.64.0.2:8737:8737`. With `--network host`, set `VTT_HOST`
 to that address instead.
 
+## YouTube refusing the server
+
+On a cloud host, YouTube may answer every download with "Sign in to confirm you're not
+a bot". [deploy/youtube](../deploy/youtube/README.md) is a Compose override that gets
+past it without cookies (a Cloudflare WARP proxy and a proof-of-origin token provider
+for yt-dlp).
+
 ## Command line
 
 The arguments replace `serve --no-browser -o /work`, so the command-line pipeline

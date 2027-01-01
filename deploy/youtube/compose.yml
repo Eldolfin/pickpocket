@@ -1,0 +1,56 @@
+# YouTube access for a server whose IP YouTube refuses ("Sign in to confirm you're not
+# a bot"), e.g. a cloud host. No cookies, no account, nothing pasted by hand. See README.md.
+#
+# An override for the compose file that runs `app`: copy this directory next to it as
+# `youtube/` and run `docker compose -f docker-compose.yml -f youtube/compose.yml up -d`
+# (or link it: `ln -s youtube/compose.yml docker-compose.override.yml`).
+#
+#   warp    Cloudflare WARP as a SOCKS5 proxy: yt-dlp's traffic (only) leaves through it
+#   pot     makes YouTube "proof of origin" tokens (BotGuard), as Invidious does
+#   plugin  puts the yt-dlp plugin that asks `pot` for tokens in a volume (runs once)
+# BGUTIL_VERSION: the version of `pot` and of its yt-dlp plugin (they go together).
+
+services:
+  app:
+    depends_on:
+      warp: { condition: service_healthy }
+      pot: { condition: service_started }
+      plugin: { condition: service_completed_successfully }
+    volumes:
+      - ./youtube/yt-dlp.conf:/etc/yt-dlp.conf:ro
+      - ytdlp-plugins:/etc/yt-dlp/plugins:ro
+
+  warp:
+    build: ./youtube/warp
+    image: pickpocket-warp
+    restart: unless-stopped
+    volumes:
+      - warp:/data # the WARP registration (made on first start, renewed if it dies)
+    healthcheck:
+      test: ["CMD", "warp-check"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    logging: # wireproxy logs a line per check
+      options: { max-size: 1m, max-file: "2" }
+
+  pot:
+    image: brainicism/bgutil-ytdlp-pot-provider:${BGUTIL_VERSION:-2.0.2}
+    restart: unless-stopped
+
+  plugin:
+    image: pickpocket-warp
+    depends_on:
+      warp: { condition: service_started } # only for its image
+    restart: "no"
+    environment:
+      BGUTIL_VERSION: ${BGUTIL_VERSION:-2.0.2}
+    entrypoint: ["fetch-plugin"]
+    volumes:
+      - ytdlp-plugins:/plugins
+
+volumes:
+  warp:
+  ytdlp-plugins:
